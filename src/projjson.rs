@@ -39,6 +39,22 @@ pub fn projjson_unit_to_degrees(unit: Option<&Value>) -> f64 {
     }
 }
 
+/// Convert an angle `value` expressed in PROJJSON `unit` to degrees.
+///
+/// For `{conversion_factor}` units the value is scaled to radians *before* converting to
+/// degrees, so a huge factor paired with a tiny value does not overflow in the intermediate.
+fn projjson_angle_to_degrees(value: f64, unit: Option<&Value>) -> f64 {
+    if let Some(Value::Object(obj)) = unit
+        && let Some(f) = obj
+            .get("conversion_factor")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    {
+        return (value * f).to_degrees();
+    }
+    value * projjson_unit_to_degrees(unit)
+}
+
 /// Extract [`DeclaredCrsParams`] from a PROJJSON object, converting units.
 pub fn extract_params_from_projjson(val: &Value) -> DeclaredCrsParams {
     let mut out = DeclaredCrsParams::default();
@@ -150,9 +166,14 @@ pub fn extract_params_from_projjson(val: &Value) -> DeclaredCrsParams {
                     continue;
                 };
                 let norm = name.trim().to_ascii_lowercase().replace(['_', '-'], " ");
-                let deg_per_unit = projjson_unit_to_degrees(pobj.get("unit"));
                 let m_per_unit = projjson_unit_to_metres(pobj.get("unit")).unwrap_or(crs_unit_m);
-                out.apply_named_parameter(&norm, raw, deg_per_unit, m_per_unit);
+                let unit = pobj.get("unit");
+                out.apply_named_parameter_with(
+                    &norm,
+                    raw,
+                    |v| projjson_angle_to_degrees(v, unit),
+                    m_per_unit,
+                );
             }
         }
     }
@@ -199,6 +220,20 @@ pub fn extract_epsg_from_projjson(val: &Value) -> Option<u16> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn angular_conversion_does_not_clamp_factor_before_multiplying() {
+        let v = json!({
+            "type": "ProjectedCRS",
+            "conversion": {"method": {"name": "Transverse Mercator"}, "parameters": [
+                {"name": "Longitude of natural origin", "value": 1e-308,
+                 "unit": {"type": "AngularUnit", "name": "x", "conversion_factor": 1e308}}
+            ]}
+        });
+        let p = extract_params_from_projjson(&v);
+        let lon0 = p.lon0_deg.expect("lon0");
+        assert!((lon0 - 57.29577951308232).abs() < 1e-6, "got {lon0}");
+    }
 
     fn all_finite(p: &DeclaredCrsParams) -> bool {
         let opts = [

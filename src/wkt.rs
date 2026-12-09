@@ -76,6 +76,25 @@ impl DeclaredCrsParams {
         degrees_per_unit: f64,
         metres_per_unit: f64,
     ) {
+        let degrees_per_unit = degrees_per_unit.clamp(-f64::MAX, f64::MAX);
+        self.apply_named_parameter_with(
+            normalized_name,
+            raw,
+            |v| v * degrees_per_unit,
+            metres_per_unit,
+        );
+    }
+
+    /// Like [`Self::apply_named_parameter`], but angular values are converted by `to_degrees`
+    /// (applied to the already-finite raw value), so callers can scale in an order that avoids
+    /// intermediate overflow.
+    pub(crate) fn apply_named_parameter_with(
+        &mut self,
+        normalized_name: &str,
+        raw: f64,
+        to_degrees: impl Fn(f64) -> f64,
+        metres_per_unit: f64,
+    ) {
         // Saturate overflowing products (e.g. a huge value times a large unit factor) to
         // `±f64::MAX` so extracted parameters stay finite yet still contradict any real CRS.
         let sat = |v: f64| {
@@ -85,10 +104,9 @@ impl DeclaredCrsParams {
                 v.clamp(-f64::MAX, f64::MAX)
             }
         };
-        let degrees_per_unit = sat(degrees_per_unit);
         let metres_per_unit = sat(metres_per_unit);
         let raw = sat(raw);
-        let ang = |v: f64| Some(sat(v * degrees_per_unit));
+        let ang = |v: f64| Some(sat(to_degrees(v)));
         let lin = |v: f64| Some(sat(v * metres_per_unit));
         match normalized_name {
             "central meridian"
