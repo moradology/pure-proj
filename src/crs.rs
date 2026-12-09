@@ -1261,9 +1261,11 @@ impl CrsModel {
         })
     }
 
+    /// Web Mercator (EPSG:3857) metres to this CRS. Same math as the private `from_3857`, but
+    /// kept out of line on `wasm32` so per-pixel plan builders do not bloat the caller.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(crate) fn project_from_3857_outlined(&self, mx: f64, my: f64) -> (f64, f64) {
+    pub fn project_from_3857_outlined(&self, mx: f64, my: f64) -> (f64, f64) {
         self.from_3857(mx, my)
     }
 
