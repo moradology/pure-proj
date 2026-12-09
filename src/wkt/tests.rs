@@ -1344,3 +1344,27 @@ fn from_wkt_error_does_not_echo_huge_input() {
         other => panic!("expected InvalidCrsString, got {other:?}"),
     }
 }
+
+#[test]
+fn quoted_or_nested_unit_factor_is_not_silently_dropped() {
+    let m32632 = CrsModel::from_epsg(32632).unwrap();
+    let base = r#"PROJCS["WGS 84 / UTM zone 32N",
+            GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
+                PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],
+            PROJECTION["Transverse_Mercator"],
+            PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],
+            PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],
+            PARAMETER["false_northing",0],
+            UNIT["metre",1],AUTHORITY["EPSG","32632"]]"#;
+    validate_wkt_against_epsg(base, 32632, &m32632).unwrap();
+
+    // Quoted factor must still be compared against the EPSG unit (foot != metre).
+    let quoted = base.replace(r#"UNIT["metre",1]"#, r#"UNIT["foot","0.3048"]"#);
+    let err = validate_wkt_against_epsg(&quoted, 32632, &m32632).unwrap_err();
+    assert!(err.contains("linear unit"), "{err}");
+
+    // A nested node in the factor position is rejected outright.
+    let nested = base.replace(r#"UNIT["metre",1]"#, r#"UNIT["foot",ID["EPSG",9002]]"#);
+    let err = validate_wkt_against_epsg(&nested, 32632, &m32632).unwrap_err();
+    assert!(err.contains("conversion factor"), "{err}");
+}

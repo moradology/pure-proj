@@ -1026,6 +1026,19 @@ impl<'a> WktNode<'a> {
         })
     }
 
+    /// Conversion factor of a unit node: accepts quoted or unquoted numerics, matching
+    /// [`validate_unit_factors`], so a quoted factor is never silently treated as absent.
+    fn unit_factor(&self) -> Option<f64> {
+        self.args
+            .get(1)
+            .and_then(|a| match a {
+                WktArg::Atom(s) => s.trim().parse::<f64>().ok(),
+                WktArg::Str(s) => s.trim().parse::<f64>().ok(),
+                WktArg::Node(_) => None,
+            })
+            .filter(|v| v.is_finite())
+    }
+
     fn children(&self) -> impl Iterator<Item = &WktNode<'a>> {
         self.args.iter().filter_map(|a| match a {
             WktArg::Node(n) => Some(n),
@@ -1688,7 +1701,14 @@ fn validate_unit_factors(node: &WktNode<'_>) -> PResult<()> {
         let raw = match node.args.get(1) {
             Some(WktArg::Atom(s)) => Some(*s),
             Some(WktArg::Str(s)) => Some(s.as_str()),
-            Some(WktArg::Node(_)) | None => None,
+            Some(WktArg::Node(_)) => {
+                let name = node.first_str().unwrap_or("");
+                return Err(WktParseError::Invalid(format!(
+                    "invalid {} conversion factor for unit '{name}' (expected a number, found a nested node)",
+                    node.keyword
+                )));
+            }
+            None => None,
         };
         if let Some(raw) = raw {
             let factor = raw.trim().parse::<f64>().ok();
@@ -1770,7 +1790,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
             out.base_geog_epsg = geog.epsg_code();
         }
         if let Some(u) = geog.find_child(&["UNIT", "ANGLEUNIT"])
-            && let Some(rad_per_unit) = u.arg_f64(1)
+            && let Some(rad_per_unit) = u.unit_factor()
             && rad_per_unit > 0.0
         {
             geog_angle_to_deg = rad_per_unit.to_degrees();
@@ -1787,7 +1807,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
                 if let (Some(a), Some(rf)) = (ellip.arg_f64(1), ellip.arg_f64(2)) {
                     let a_scale = ellip
                         .find_child(&["LENGTHUNIT", "UNIT"])
-                        .and_then(|u| u.arg_f64(1))
+                        .and_then(|u| u.unit_factor())
                         .unwrap_or(1.0);
                     out.ellipsoid = Some((a * a_scale, rf));
                 }
@@ -1811,7 +1831,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
         {
             let scale_to_deg = pm
                 .find_child(&["ANGLEUNIT", "UNIT"])
-                .and_then(|u| u.arg_f64(1))
+                .and_then(|u| u.unit_factor())
                 .map(|r| r.to_degrees())
                 .unwrap_or(geog_angle_to_deg);
             out.prime_meridian_deg = Some(val * scale_to_deg);
@@ -1825,7 +1845,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
     // Projected linear unit: direct UNIT/LENGTHUNIT child of PROJCS/PROJCRS, or AXIS/CS LENGTHUNIT.
     out.linear_unit_m = root
         .find_child(&["UNIT", "LENGTHUNIT"])
-        .and_then(|u| u.arg_f64(1))
+        .and_then(|u| u.unit_factor())
         .or_else(|| {
             root.children()
                 .filter(|c| {
@@ -1833,7 +1853,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
                 })
                 .find_map(|c| {
                     c.find_child(&["LENGTHUNIT", "UNIT"])
-                        .and_then(|u| u.arg_f64(1))
+                        .and_then(|u| u.unit_factor())
                 })
         });
 
@@ -1900,16 +1920,16 @@ fn apply_wkt_parameter(
     let norm = normalize_label(name);
     let angle_scale = param
         .find_child(&["ANGLEUNIT", "UNIT"])
-        .and_then(|u| u.arg_f64(1))
+        .and_then(|u| u.unit_factor())
         .map(|r| r.to_degrees())
         .unwrap_or(default_angle_to_deg);
     let len_scale = param
         .find_child(&["LENGTHUNIT", "UNIT"])
-        .and_then(|u| u.arg_f64(1))
+        .and_then(|u| u.unit_factor())
         .unwrap_or(default_len_to_m);
     let scale = param
         .find_child(&["SCALEUNIT"])
-        .and_then(|u| u.arg_f64(1))
+        .and_then(|u| u.unit_factor())
         .unwrap_or(1.0);
     out.apply_named_parameter(&norm, raw_val * scale, angle_scale, len_scale);
 }
