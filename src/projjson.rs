@@ -32,7 +32,8 @@ pub fn projjson_unit_to_degrees(unit: Option<&Value>) -> f64 {
             .get("conversion_factor")
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|r| r.to_degrees())
+            // Saturate: `to_degrees()` of a huge radian factor overflows to `inf`.
+            .map(|r| r.to_degrees().min(f64::MAX))
             .unwrap_or(1.0),
         _ => 1.0,
     }
@@ -89,10 +90,17 @@ pub fn extract_params_from_projjson(val: &Value) -> DeclaredCrsParams {
                         .and_then(Value::as_f64)
                         .filter(|v| v.is_finite())
                     {
-                        if (a - b).abs() < 1e-9 {
+                        let rf = if (a - b).abs() < 1e-9 {
                             0.0
                         } else {
                             a / (a - b)
+                        };
+                        // Guard against overflow for degenerate axes (e.g. `a` huge, `a - b`
+                        // subnormal or `inf`): saturate so the value stays finite.
+                        if rf.is_finite() {
+                            rf
+                        } else {
+                            f64::MAX.copysign(rf)
                         }
                     } else {
                         0.0
@@ -185,4 +193,64 @@ pub fn extract_epsg_from_projjson(val: &Value) -> Option<u16> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn all_finite(p: &DeclaredCrsParams) -> bool {
+        let opts = [
+            p.prime_meridian_deg,
+            p.lon0_deg,
+            p.lat0_deg,
+            p.k0,
+            p.std_parallel_1_deg,
+            p.std_parallel_2_deg,
+            p.false_easting_m,
+            p.false_northing_m,
+            p.linear_unit_m,
+            p.satellite_height_m,
+        ];
+        opts.iter().flatten().all(|v| v.is_finite())
+            && p.ellipsoid
+                .is_none_or(|(a, rf)| a.is_finite() && rf.is_finite())
+    }
+
+    #[test]
+    fn extracted_params_stay_finite_under_overflowing_units() {
+        let v = json!({
+            "type": "ProjectedCRS",
+            "base_crs": {"datum": {"ellipsoid": {"semi_major_axis": 1e308, "semi_minor_axis": 1e-308}}},
+            "coordinate_system": {"axis": [{"unit": {"conversion_factor": 1e308}}]},
+            "conversion": {"parameters": [
+                {"name": "Longitude of natural origin", "value": 1e308,
+                 "unit": {"conversion_factor": 1e307}},
+                {"name": "False easting", "value": 1e308},
+                {"name": "False northing", "value": -1e308,
+                 "unit": {"conversion_factor": 1e308}}
+            ]}
+        });
+        let p = extract_params_from_projjson(&v);
+        assert!(all_finite(&p), "{p:?}");
+        assert_eq!(p.lon0_deg, Some(f64::MAX));
+        assert_eq!(p.false_northing_m, Some(-f64::MAX));
+    }
+
+    #[test]
+    fn epsg_id_round_trips() {
+        for code in [1u16, 4326, 32632, u16::MAX] {
+            let v = json!({"id": {"authority": "EPSG", "code": code}});
+            assert_eq!(extract_epsg_from_projjson(&v), Some(code));
+        }
+        assert_eq!(
+            extract_epsg_from_projjson(&json!({"id": {"authority": "EPSG", "code": 0}})),
+            None
+        );
+        assert_eq!(
+            extract_epsg_from_projjson(&json!({"id": {"authority": "EPSG", "code": 65536}})),
+            None
+        );
+    }
 }

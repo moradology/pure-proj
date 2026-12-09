@@ -66,7 +66,9 @@ impl DeclaredCrsParams {
     /// `normalized_name` must be lower-case, space-separated (e.g. `"central meridian"`,
     /// `"false easting"`). Angular values are scaled by `degrees_per_unit`; linear values (false
     /// easting/northing, satellite height) are scaled by `metres_per_unit`; dimensionless scale
-    /// factors are stored as-is; unrecognized parameter names are ignored.
+    /// factors are stored as-is; unrecognized parameter names are ignored. Results that would
+    /// overflow to `±inf` are saturated to `±f64::MAX` so stored values are always finite for
+    /// finite input.
     pub fn apply_named_parameter(
         &mut self,
         normalized_name: &str,
@@ -74,6 +76,20 @@ impl DeclaredCrsParams {
         degrees_per_unit: f64,
         metres_per_unit: f64,
     ) {
+        // Saturate overflowing products (e.g. a huge value times a large unit factor) to
+        // `±f64::MAX` so extracted parameters stay finite yet still contradict any real CRS.
+        let sat = |v: f64| {
+            if v.is_nan() {
+                v
+            } else {
+                v.clamp(-f64::MAX, f64::MAX)
+            }
+        };
+        let degrees_per_unit = sat(degrees_per_unit);
+        let metres_per_unit = sat(metres_per_unit);
+        let raw = sat(raw);
+        let ang = |v: f64| Some(sat(v * degrees_per_unit));
+        let lin = |v: f64| Some(sat(v * metres_per_unit));
         match normalized_name {
             "central meridian"
             | "longitude of natural origin"
@@ -81,34 +97,32 @@ impl DeclaredCrsParams {
             | "longitude of origin"
             | "longitude of projection centre"
             | "longitude of projection center"
-            | "longitude of center" => self.lon0_deg = Some(raw * degrees_per_unit),
+            | "longitude of center" => self.lon0_deg = ang(raw),
             "latitude of origin"
             | "latitude of natural origin"
             | "latitude of false origin"
             | "latitude of projection centre"
             | "latitude of projection center"
-            | "latitude of center" => self.lat0_deg = Some(raw * degrees_per_unit),
+            | "latitude of center" => self.lat0_deg = ang(raw),
             "scale factor" | "scale factor at natural origin" | "scale factor on initial line" => {
                 self.k0 = Some(raw)
             }
             "standard parallel 1" | "latitude of 1st standard parallel" => {
-                self.std_parallel_1_deg = Some(raw * degrees_per_unit);
+                self.std_parallel_1_deg = ang(raw);
             }
             "standard parallel 2" | "latitude of 2nd standard parallel" => {
-                self.std_parallel_2_deg = Some(raw * degrees_per_unit);
+                self.std_parallel_2_deg = ang(raw);
             }
             "false easting"
             | "easting at false origin"
             | "easting at projection centre"
-            | "easting at projection center" => self.false_easting_m = Some(raw * metres_per_unit),
+            | "easting at projection center" => self.false_easting_m = lin(raw),
             "false northing"
             | "northing at false origin"
             | "northing at projection centre"
-            | "northing at projection center" => {
-                self.false_northing_m = Some(raw * metres_per_unit)
-            }
+            | "northing at projection center" => self.false_northing_m = lin(raw),
             "satellite height" | "perspective point height" | "height" => {
-                self.satellite_height_m = Some(raw * metres_per_unit);
+                self.satellite_height_m = lin(raw);
             }
             _ => {}
         }

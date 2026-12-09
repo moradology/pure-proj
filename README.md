@@ -56,6 +56,22 @@ fn main() -> Result<(), pure_proj::ProjError> {
 }
 ```
 
+## Fuzzing
+
+`fuzz/` is a standalone [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) crate (not published, not part of the package) with two targets:
+
+- `wkt_crs` drives `CrsModel::from_wkt` / `extract_epsg_from_wkt` with raw text and with structured mutations of authority, unit factor, quoting, nesting depth, and sibling width. Invariants: no panics; inputs over `MAX_WKT_BYTES` are rejected by the byte budget; accepted CRSs have finite, positive unit factors; invalid unit factors are always rejected; EPSG authority codes round-trip through `CrsModel::from_epsg`.
+- `projjson_crs` drives `extract_epsg_from_projjson` / `extract_params_from_projjson` (`projjson` feature). Invariants: no panics on arbitrary JSON; extracted parameters are finite; EPSG ids round-trip; PROJJSON and WKT validation agree for equivalent CRSs.
+
+```sh
+cargo install cargo-fuzz
+mkdir -p fuzz/corpus/wkt_crs
+cargo +nightly fuzz run wkt_crs fuzz/corpus/wkt_crs fuzz/seeds/wkt_crs -- -max_total_time=60
+# same for projjson_crs; add `--target x86_64-unknown-linux-gnu` if your default target is musl
+```
+
+Seeds in `fuzz/seeds/` come from the unit-test WKT fixtures and `fuzz/projjson_fixtures/`; regenerate them with `python3 fuzz/make_seeds.py`. CI runs each target for 60 seconds on every push.
+
 ## What this is not
 
 **Not a replacement for `libproj` on survey-grade datum transformations.**

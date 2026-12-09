@@ -1,0 +1,32 @@
+[package]
+name = "pure-proj-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+pure-proj = { path = "..", features = ["projjson"] }
+# Exact float parsing so PROJJSON and WKT see bit-identical values in consistency checks.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# Keep this crate out of any parent workspace.
+[workspace]
+
+[[bin]]
+name = "wkt_crs"
+path = "fuzz_targets/wkt_crs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "projjson_crs"
+path = "fuzz_targets/projjson_crs.rs"
+test = false
+doc = false
+bench = false
