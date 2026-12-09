@@ -1,0 +1,44 @@
+pure-proj — Third-Party Notices and Data Attribution
+===================================================
+
+pure-proj is licensed under the MIT License (see LICENSE).
+
+
+-------------------------------------------------------------------------------
+1. Embedded EPSG Geodetic Parameters (`src/epsg_table.rs`, `src/epsg_extended_table.rs`)
+-------------------------------------------------------------------------------
+
+The projected and geographic CRS parameter tables in
+`src/epsg_table.rs`, `src/epsg_extended_table.rs` (and the reference test points in
+`tests/data/*.csv`) are extracted from PROJ
+9.8.1's EPSG database by `scripts/gen_epsg_table.py`.
+
+  EPSG Geodetic Parameter Dataset (IOGP)
+  This software incorporates data derived from the EPSG Geodetic Parameter
+  Dataset, which is maintained by and is the property of the International
+  Association of Oil & Gas Producers (IOGP).
+  https://epsg.org/
+
+  PROJ (MIT License)
+  https://proj.org/
+  Copyright (c) 2000, Frank Warmerdam
+  Copyright (c) 2009-2025, PROJ contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+

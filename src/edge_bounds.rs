@@ -1,0 +1,135 @@
+//! Raster edge-walk bounding-box accumulation shared by `crs` and `rpc`.
+
+/// Bounding-box accumulator for sampling raster edges and polylines in a target CRS.
+///
+/// Tracks the accumulated `[min_x, min_y, max_x, max_y]` extent, whether every sampled
+/// point projected to finite coordinates (`all_ok`), and whether consecutive finite samples
+/// along any edge jumped by more than `jump_threshold` in `x` (`crosses_seam`, e.g. `180.0`
+/// for geographic degrees or `ORIGIN_SHIFT` for Web Mercator metres).
+#[derive(Debug, Clone, Copy)]
+pub struct EdgeBoundsAcc {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub all_ok: bool,
+    pub crosses_seam: bool,
+    jump_threshold: f64,
+}
+
+impl EdgeBoundsAcc {
+    #[inline]
+    pub fn new(jump_threshold: f64) -> Self {
+        Self {
+            min_x: f64::INFINITY,
+            min_y: f64::INFINITY,
+            max_x: f64::NEG_INFINITY,
+            max_y: f64::NEG_INFINITY,
+            all_ok: true,
+            crosses_seam: false,
+            jump_threshold,
+        }
+    }
+
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+    }
+
+    #[inline]
+    pub fn bounds(&self) -> [f64; 4] {
+        [self.min_x, self.min_y, self.max_x, self.max_y]
+    }
+
+    /// Accumulate a single projected point without seam-jump tracking.
+    #[inline]
+    pub fn push_point(&mut self, pt: Option<(f64, f64)>) {
+        if let Some((x, y)) = pt
+            && x.is_finite()
+            && y.is_finite()
+        {
+            self.min_x = self.min_x.min(x);
+            self.max_x = self.max_x.max(x);
+            self.min_y = self.min_y.min(y);
+            self.max_y = self.max_y.max(y);
+        } else {
+            self.all_ok = false;
+        }
+    }
+
+    /// Walk a sequence of `(col, row)` points, resetting seam-jump tracking at the start of the
+    /// sequence and flagging `crosses_seam` whenever consecutive finite `x` samples jump by more
+    /// than `jump_threshold`.
+    #[inline]
+    pub fn walk_polyline<I, F>(&mut self, pts: I, mut project: F)
+    where
+        I: IntoIterator<Item = (f64, f64)>,
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        let mut prev_x: Option<f64> = None;
+        for (col, row) in pts {
+            if let Some((x, y)) = project(col, row)
+                && x.is_finite()
+                && y.is_finite()
+            {
+                if let Some(px) = prev_x
+                    && (x - px).abs() > self.jump_threshold
+                {
+                    self.crosses_seam = true;
+                }
+                prev_x = Some(x);
+                self.min_x = self.min_x.min(x);
+                self.max_x = self.max_x.max(x);
+                self.min_y = self.min_y.min(y);
+                self.max_y = self.max_y.max(y);
+            } else {
+                self.all_ok = false;
+            }
+        }
+    }
+
+    /// Walk all four edges of `[0..width] × [0..height]` with `steps` segments per edge.
+    pub fn walk_edges<F>(&mut self, width: f64, height: f64, steps: usize, mut project: F)
+    where
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        let denom = steps.max(1) as f64;
+        for edge in 0..4 {
+            self.walk_polyline(
+                (0..=steps).map(|i| {
+                    let t = (i as f64) / denom;
+                    match edge {
+                        0 => (t * width, 0.0),
+                        1 => (t * width, height),
+                        2 => (0.0, t * height),
+                        _ => (width, t * height),
+                    }
+                }),
+                &mut project,
+            );
+        }
+    }
+}
+
+/// Walk all four edges of a `[0..width] × [0..height]` raster with `steps` segments per edge,
+/// projecting each sample via `project` and flagging `x` jumps exceeding `jump_threshold`.
+pub fn walk_edge_bounds<F>(
+    width: f64,
+    height: f64,
+    steps: usize,
+    jump_threshold: f64,
+    project: F,
+) -> EdgeBoundsAcc
+where
+    F: FnMut(f64, f64) -> Option<(f64, f64)>,
+{
+    let mut acc = EdgeBoundsAcc::new(jump_threshold);
+    acc.walk_edges(width, height, steps, project);
+    acc
+}
+
+#[cfg(test)]
+mod tests;
