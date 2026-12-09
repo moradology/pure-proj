@@ -217,6 +217,15 @@ fn validate_crs_params_against_expected(
     expected: &ExpectedEpsgParams,
     params: &DeclaredCrsParams,
 ) -> Result<(), String> {
+    // 0. Declared linear unit factor must be finite and strictly positive.
+    if let Some(unit) = params.linear_unit_m
+        && (!unit.is_finite() || unit <= 0.0)
+    {
+        return Err(format!(
+            "invalid linear unit ({unit} m): must be finite and > 0"
+        ));
+    }
+
     // 1. Geographic vs Projected CRS kind
     if let Some(wkt_is_geo) = params.is_geographic
         && wkt_is_geo != expected.is_geographic
@@ -319,7 +328,6 @@ fn validate_crs_params_against_expected(
 
     // 8. Linear unit (projected CRSes)
     if let (Some(wkt_unit), Some(exp_unit)) = (params.linear_unit_m, expected.linear_unit_m)
-        && wkt_unit > 0.0
         && (wkt_unit - exp_unit).abs() / exp_unit > 1e-6
     {
         return Err(format!(
@@ -876,7 +884,87 @@ fn classify_projection_method(name: &str) -> Option<ExpectedMethod> {
 // WKT1 / WKT2 lightweight recursive-descent node parser
 // ---------------------------------------------------------------------------
 
-const MAX_WKT_DEPTH: usize = 64;
+/// Maximum WKT node nesting depth accepted by the parser.
+pub const MAX_WKT_DEPTH: usize = 64;
+/// Maximum total WKT input length in bytes accepted by the parser (256 KiB).
+///
+/// Real-world WKT2 definitions (including `BOUNDCRS` wrappers) are a few tens of kilobytes at
+/// most; larger inputs are rejected up front with [`WktLimit::Bytes`] before any parsing.
+pub const MAX_WKT_BYTES: usize = 256 * 1024;
+/// Maximum total number of WKT nodes and arguments (summed over the whole tree).
+pub const MAX_WKT_ITEMS: usize = 16_384;
+/// Maximum number of arguments (siblings) inside a single WKT node.
+pub const MAX_WKT_NODE_ARGS: usize = 1_024;
+
+/// Resource budget exceeded while parsing WKT. See [`crate::ProjError::WktLimitExceeded`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WktLimit {
+    /// Input exceeds [`MAX_WKT_BYTES`].
+    Bytes,
+    /// Node nesting exceeds [`MAX_WKT_DEPTH`].
+    Depth,
+    /// Total node/argument count exceeds [`MAX_WKT_ITEMS`].
+    Items,
+    /// A single node has more than [`MAX_WKT_NODE_ARGS`] arguments.
+    NodeArgs,
+}
+
+impl WktLimit {
+    /// The configured maximum for this limit.
+    pub const fn max(self) -> usize {
+        match self {
+            Self::Bytes => MAX_WKT_BYTES,
+            Self::Depth => MAX_WKT_DEPTH,
+            Self::Items => MAX_WKT_ITEMS,
+            Self::NodeArgs => MAX_WKT_NODE_ARGS,
+        }
+    }
+}
+
+impl std::fmt::Display for WktLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self {
+            Self::Bytes => "input size in bytes",
+            Self::Depth => "nesting depth",
+            Self::Items => "total node/argument count",
+            Self::NodeArgs => "arguments per node",
+        };
+        write!(f, "WKT {what} exceeds limit of {}", self.max())
+    }
+}
+
+/// Internal typed WKT parse failure.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WktParseError {
+    /// A resource budget was exceeded.
+    Limit(WktLimit),
+    /// Syntax or semantic error with a human-readable reason.
+    Invalid(String),
+}
+
+impl std::fmt::Display for WktParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Limit(l) => l.fmt(f),
+            Self::Invalid(s) => f.write_str(s),
+        }
+    }
+}
+
+impl From<WktParseError> for String {
+    fn from(e: WktParseError) -> Self {
+        e.to_string()
+    }
+}
+
+type PResult<T> = Result<T, WktParseError>;
+
+fn malformed<T>() -> PResult<T> {
+    Err(WktParseError::Invalid(
+        "malformed or incomplete WKT node".to_string(),
+    ))
+}
 
 #[derive(Debug)]
 pub(crate) struct WktNode<'a> {
@@ -1351,6 +1439,7 @@ struct WktParser<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    items: usize,
 }
 
 impl<'a> WktParser<'a> {
@@ -1359,6 +1448,7 @@ impl<'a> WktParser<'a> {
             src,
             bytes: src.as_bytes(),
             pos: 0,
+            items: 0,
         }
     }
 
@@ -1368,10 +1458,19 @@ impl<'a> WktParser<'a> {
         }
     }
 
-    fn parse_node(&mut self, depth: usize) -> Option<WktNode<'a>> {
-        if depth > MAX_WKT_DEPTH {
-            return None;
+    fn bump_items(&mut self) -> PResult<()> {
+        self.items += 1;
+        if self.items > MAX_WKT_ITEMS {
+            return Err(WktParseError::Limit(WktLimit::Items));
         }
+        Ok(())
+    }
+
+    fn parse_node(&mut self, depth: usize) -> PResult<WktNode<'a>> {
+        if depth > MAX_WKT_DEPTH {
+            return Err(WktParseError::Limit(WktLimit::Depth));
+        }
+        self.bump_items()?;
         self.skip_ws();
         let kw_start = self.pos;
         while self.pos < self.bytes.len()
@@ -1380,26 +1479,31 @@ impl<'a> WktParser<'a> {
             self.pos += 1;
         }
         if self.pos == kw_start {
-            return None;
+            return malformed();
         }
-        let keyword = self.src.get(kw_start..self.pos)?;
+        let Some(keyword) = self.src.get(kw_start..self.pos) else {
+            return malformed();
+        };
         self.skip_ws();
-        let close = match self.bytes.get(self.pos).copied()? {
-            b'[' => b']',
-            b'(' => b')',
-            _ => return None,
+        let close = match self.bytes.get(self.pos).copied() {
+            Some(b'[') => b']',
+            Some(b'(') => b')',
+            _ => return malformed(),
         };
         self.pos += 1;
 
         let mut args = Vec::new();
         self.skip_ws();
         if self.pos >= self.bytes.len() {
-            return None;
+            return malformed();
         }
         if self.bytes[self.pos] == close {
             self.pos += 1;
         } else {
             loop {
+                if args.len() >= MAX_WKT_NODE_ARGS {
+                    return Err(WktParseError::Limit(WktLimit::NodeArgs));
+                }
                 let arg = self.parse_arg(depth + 1)?;
                 args.push(arg);
                 self.skip_ws();
@@ -1411,19 +1515,25 @@ impl<'a> WktParser<'a> {
                         self.pos += 1;
                         break;
                     }
-                    _ => return None,
+                    _ => return malformed(),
                 }
             }
         }
 
-        Some(WktNode { keyword, args })
+        Ok(WktNode { keyword, args })
     }
 
-    fn parse_arg(&mut self, depth: usize) -> Option<WktArg<'a>> {
+    fn parse_arg(&mut self, depth: usize) -> PResult<WktArg<'a>> {
         self.skip_ws();
-        let b = self.bytes.get(self.pos).copied()?;
+        let Some(b) = self.bytes.get(self.pos).copied() else {
+            return malformed();
+        };
         if b == b'"' {
-            return self.parse_quoted_string().map(WktArg::Str);
+            self.bump_items()?;
+            return self
+                .parse_quoted_string()
+                .map(WktArg::Str)
+                .map_or_else(malformed, Ok);
         }
 
         // Look ahead to distinguish child node `IDENT[` / `IDENT(` from bare atom.
@@ -1444,19 +1554,22 @@ impl<'a> WktParser<'a> {
             }
         }
 
+        self.bump_items()?;
         self.pos = saved;
         let start = self.pos;
         while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b',' | b']' | b')') {
             if matches!(self.bytes[self.pos], b'[' | b'(' | b'"') {
-                return None;
+                return malformed();
             }
             self.pos += 1;
         }
-        let atom = self.src.get(start..self.pos)?.trim();
+        let Some(atom) = self.src.get(start..self.pos).map(str::trim) else {
+            return malformed();
+        };
         if atom.is_empty() {
-            return None;
+            return malformed();
         }
-        Some(WktArg::Atom(atom))
+        Ok(WktArg::Atom(atom))
     }
 
     fn parse_quoted_string(&mut self) -> Option<String> {
@@ -1520,22 +1633,75 @@ fn is_valid_wkt_crs_root_keyword(kw: &str) -> bool {
     VALID_ROOTS.iter().any(|&v| kw.eq_ignore_ascii_case(v))
 }
 
-pub(crate) fn parse_wkt(wkt: &str) -> Result<WktNode<'_>, String> {
+/// `true` for WKT1/WKT2 unit keywords whose second argument is a conversion factor.
+fn is_unit_keyword(kw: &str) -> bool {
+    const UNIT_KEYWORDS: &[&str] = &[
+        "UNIT",
+        "LENGTHUNIT",
+        "ANGLEUNIT",
+        "SCALEUNIT",
+        "TIMEUNIT",
+        "TEMPORALUNIT",
+        "PARAMETRICUNIT",
+    ];
+    UNIT_KEYWORDS.iter().any(|&u| kw.eq_ignore_ascii_case(u))
+}
+
+/// Reject any unit node whose conversion factor is non-numeric, non-finite, zero, or negative.
+///
+/// Runs once at parse time so every downstream consumer (EPSG validation, authority-free model
+/// building, parameter extraction) can rely on unit factors being finite and `> 0`.
+fn validate_unit_factors(node: &WktNode<'_>) -> PResult<()> {
+    if is_unit_keyword(node.keyword) {
+        let raw = match node.args.get(1) {
+            Some(WktArg::Atom(s)) => Some(*s),
+            Some(WktArg::Str(s)) => Some(s.as_str()),
+            Some(WktArg::Node(_)) | None => None,
+        };
+        if let Some(raw) = raw {
+            let factor = raw.trim().parse::<f64>().ok();
+            if !factor.is_some_and(|f| f.is_finite() && f > 0.0) {
+                let name = node.first_str().unwrap_or("");
+                return Err(WktParseError::Invalid(format!(
+                    "invalid {} conversion factor '{raw}' for unit '{name}' (must be finite and > 0)",
+                    node.keyword
+                )));
+            }
+        }
+    }
+    for child in node.children() {
+        validate_unit_factors(child)?;
+    }
+    Ok(())
+}
+
+/// Parse a WKT1/WKT2 CRS string into a node tree, enforcing [`MAX_WKT_BYTES`],
+/// [`MAX_WKT_DEPTH`], [`MAX_WKT_ITEMS`] and [`MAX_WKT_NODE_ARGS`] and validating unit factors.
+pub(crate) fn parse_wkt_typed(wkt: &str) -> PResult<WktNode<'_>> {
+    if wkt.len() > MAX_WKT_BYTES {
+        return Err(WktParseError::Limit(WktLimit::Bytes));
+    }
     let mut parser = WktParser::new(wkt);
-    let root = parser
-        .parse_node(0)
-        .ok_or_else(|| "malformed or incomplete WKT node".to_string())?;
+    let root = parser.parse_node(0)?;
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
-        return Err("unexpected trailing characters after WKT root node".to_string());
-    }
-    if !is_valid_wkt_crs_root_keyword(root.keyword) {
-        return Err(format!(
-            "unsupported or unrecognized WKT root keyword '{}'",
-            root.keyword
+        return Err(WktParseError::Invalid(
+            "unexpected trailing characters after WKT root node".to_string(),
         ));
     }
+    if !is_valid_wkt_crs_root_keyword(root.keyword) {
+        return Err(WktParseError::Invalid(format!(
+            "unsupported or unrecognized WKT root keyword '{}'",
+            root.keyword
+        )));
+    }
+    validate_unit_factors(&root)?;
     Ok(root)
+}
+
+/// [`parse_wkt_typed`] with a stringified error.
+pub(crate) fn parse_wkt(wkt: &str) -> Result<WktNode<'_>, String> {
+    parse_wkt_typed(wkt).map_err(String::from)
 }
 
 fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {

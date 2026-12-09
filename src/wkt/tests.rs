@@ -878,7 +878,7 @@ fn non_numeric_and_non_finite_parameter_values_are_ignored() {
                         SPHEROID["WGS 84",NaN,inf],
                         TOWGS84[NaN,0,0,0,0,0,0]],
                     PRIMEM["Greenwich",not_a_number],
-                    UNIT["degree",NaN]],
+                    UNIT["degree"]],
                 PROJECTION["Transverse_Mercator"],
                 PARAMETER["central_meridian",NaN],
                 PARAMETER["latitude_of_origin",Infinity],
@@ -887,8 +887,11 @@ fn non_numeric_and_non_finite_parameter_values_are_ignored() {
                 PARAMETER["false_easting",abc],
                 PARAMETER["false_northing"],
                 PARAMETER[123, 456],
-                UNIT["metre",NaN]]
+                UNIT["metre"]]
         "#;
+    // Non-finite *unit* factors are rejected at parse time (#1).
+    assert!(parse_wkt(&wkt.replace(r#"UNIT["metre"]"#, r#"UNIT["metre",NaN]"#)).is_err());
+    assert!(parse_wkt(&wkt.replace(r#"UNIT["degree"]"#, r#"UNIT["degree",NaN]"#)).is_err());
     let root = parse_wkt(wkt).unwrap();
     let p = extract_params_from_wkt_node(&root);
     assert_eq!(p.ellipsoid, None);
@@ -1150,4 +1153,191 @@ fn validate_wkt_against_model_with_explicit_sphere_ellipsoid() {
     let epsg_err =
         validate_wkt_against_epsg(gfs_sphere_wkt, 4326, &CrsModel::Geographic).unwrap_err();
     assert!(epsg_err.contains("ellipsoid"), "{epsg_err}");
+}
+
+// -----------------------------------------------------------------------
+// Regression (#1): nonpositive / nonfinite unit factors, parser budgets
+// -----------------------------------------------------------------------
+
+const UTM32N_WKT: &str = r#"PROJCS["WGS 84 / UTM zone 32N",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","32632"]]"#;
+
+const MOLLWEIDE_NO_AUTH_WKT: &str = r#"PROJCS["World_Mollweide",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],UNIT["Meter",1.0]]"#;
+
+const BAD_UNIT_FACTORS: &[&str] = &[
+    "0", "0.0", "-0", "-1", "-0.3048", "NaN", "nan", "inf", "-inf", "Infinity", "1e999", "abc",
+];
+
+#[test]
+fn from_wkt_rejects_nonpositive_and_nonfinite_linear_unit_on_epsg_path() {
+    assert!(CrsModel::from_wkt(UTM32N_WKT).is_ok());
+    for bad in BAD_UNIT_FACTORS {
+        let wkt = UTM32N_WKT.replace(r#"UNIT["metre",1,"#, &format!(r#"UNIT["x",{bad},"#));
+        assert!(
+            CrsModel::from_wkt(&wkt).is_err(),
+            "UNIT factor {bad} must be rejected"
+        );
+        assert!(crate::extract_epsg_from_wkt(&wkt).is_none(), "{bad}");
+        let model = CrsModel::from_epsg(32632).unwrap();
+        assert!(validate_wkt_against_epsg(&wkt, 32632, &model).is_err());
+        assert!(validate_wkt_against_model(&wkt, "x", &model).is_err());
+    }
+}
+
+#[test]
+fn from_wkt_rejects_bad_angular_unit_factor() {
+    for bad in BAD_UNIT_FACTORS {
+        let wkt = UTM32N_WKT.replace(
+            r#"UNIT["degree",0.0174532925199433]"#,
+            &format!(r#"UNIT["degree",{bad}]"#),
+        );
+        assert!(CrsModel::from_wkt(&wkt).is_err(), "angular {bad}");
+    }
+}
+
+#[test]
+fn from_wkt_rejects_bad_unit_on_authority_free_path() {
+    assert!(CrsModel::from_wkt(MOLLWEIDE_NO_AUTH_WKT).is_ok());
+    for bad in BAD_UNIT_FACTORS {
+        let wkt = MOLLWEIDE_NO_AUTH_WKT
+            .replace(r#"UNIT["Meter",1.0]"#, &format!(r#"UNIT["Meter",{bad}]"#));
+        assert!(CrsModel::from_wkt(&wkt).is_err(), "Mollweide unit {bad}");
+    }
+}
+
+#[test]
+fn from_wkt_rejects_bad_wkt2_lengthunit() {
+    let wkt2 = r#"PROJCRS["x",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]]],CONVERSION["UTM zone 32N",METHOD["Transverse Mercator"]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]],ID["EPSG",32632]]"#;
+    assert!(CrsModel::from_wkt(wkt2).is_ok());
+    for bad in ["0", "-1", "NaN", "inf"] {
+        let w = wkt2.replace(
+            r#"ORDER[1],LENGTHUNIT["metre",1]"#,
+            &format!(r#"ORDER[1],LENGTHUNIT["metre",{bad}]"#),
+        );
+        assert!(CrsModel::from_wkt(&w).is_err(), "LENGTHUNIT {bad}");
+    }
+}
+
+#[test]
+fn validate_crs_params_rejects_nonpositive_or_nonfinite_linear_unit() {
+    let model = CrsModel::from_epsg(32632).unwrap();
+    for bad in [0.0, -0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let params = DeclaredCrsParams {
+            linear_unit_m: Some(bad),
+            ..Default::default()
+        };
+        let err = validate_crs_params_against_epsg(32632, &model, &params).unwrap_err();
+        assert!(err.contains("invalid linear unit"), "{bad}: {err}");
+        assert!(validate_crs_params_against_model("x", &model, &params).is_err());
+    }
+    let ok = DeclaredCrsParams {
+        linear_unit_m: Some(1.0),
+        ..Default::default()
+    };
+    validate_crs_params_against_epsg(32632, &model, &ok).unwrap();
+}
+
+fn limit_of(wkt: &str) -> Option<WktLimit> {
+    match parse_wkt_typed(wkt) {
+        Err(WktParseError::Limit(l)) => Some(l),
+        _ => None,
+    }
+}
+
+#[test]
+fn parse_wkt_rejects_multi_megabyte_input_fast() {
+    let mut big = String::from(r#"GEOGCS["#);
+    big.push('"');
+    big.push_str(&"a".repeat(4 * 1024 * 1024));
+    big.push_str("\"]");
+    let t = std::time::Instant::now();
+    assert_eq!(limit_of(&big), Some(WktLimit::Bytes));
+    assert!(matches!(
+        CrsModel::from_wkt(&big),
+        Err(crate::ProjError::WktLimitExceeded {
+            limit: WktLimit::Bytes
+        })
+    ));
+    assert!(crate::extract_epsg_from_wkt(&big).is_none());
+    assert!(t.elapsed() < std::time::Duration::from_millis(500));
+
+    // Exactly at the limit is not rejected for size (it is syntactically fine but unknown root).
+    let mut at_limit = String::from("GEOGCS[\"");
+    at_limit.push_str(&"a".repeat(MAX_WKT_BYTES - at_limit.len() - 2));
+    at_limit.push_str("\"]");
+    assert_eq!(at_limit.len(), MAX_WKT_BYTES);
+    assert!(parse_wkt_typed(&at_limit).is_ok());
+}
+
+#[test]
+fn parse_wkt_rejects_too_many_siblings_in_one_node() {
+    let mut wide = String::from("GEOGCS[\"x\"");
+    for _ in 0..MAX_WKT_NODE_ARGS {
+        wide.push_str(",1");
+    }
+    wide.push(']');
+    assert_eq!(limit_of(&wide), Some(WktLimit::NodeArgs));
+    assert!(matches!(
+        CrsModel::from_wkt(&wide),
+        Err(crate::ProjError::WktLimitExceeded {
+            limit: WktLimit::NodeArgs
+        })
+    ));
+
+    // One below the per-node cap still parses.
+    let mut ok = String::from("GEOGCS[\"x\"");
+    for _ in 0..MAX_WKT_NODE_ARGS - 2 {
+        ok.push_str(",1");
+    }
+    ok.push(']');
+    assert!(parse_wkt_typed(&ok).is_ok());
+}
+
+#[test]
+fn parse_wkt_rejects_too_many_total_items_with_bounded_width_and_depth() {
+    // 64-deep chain where every level has many siblings: each node stays under the per-node
+    // cap, but the total item budget is exceeded well before the byte budget.
+    let per_level = MAX_WKT_NODE_ARGS / 2;
+    let mut s = String::new();
+    for _ in 0..MAX_WKT_DEPTH {
+        s.push_str("GEOGCS[");
+        for _ in 0..per_level {
+            s.push_str("1,");
+        }
+    }
+    s.push('1');
+    for _ in 0..MAX_WKT_DEPTH {
+        s.push(']');
+    }
+    assert!(s.len() <= MAX_WKT_BYTES, "{}", s.len());
+    let t = std::time::Instant::now();
+    assert_eq!(limit_of(&s), Some(WktLimit::Items));
+    assert!(t.elapsed() < std::time::Duration::from_millis(500));
+}
+
+#[test]
+fn parse_wkt_depth_limit_is_typed() {
+    let mut deep = String::new();
+    for _ in 0..=MAX_WKT_DEPTH + 2 {
+        deep.push_str("PROJCS[");
+    }
+    deep.push_str("\"x\"");
+    for _ in 0..=MAX_WKT_DEPTH + 2 {
+        deep.push(']');
+    }
+    assert_eq!(limit_of(&deep), Some(WktLimit::Depth));
+    let err = CrsModel::from_wkt(&deep).unwrap_err();
+    assert_eq!(err.kind(), crate::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn from_wkt_error_does_not_echo_huge_input() {
+    let mut s = String::from("PROJCS[\"");
+    s.push_str(&"b".repeat(100_000));
+    s.push_str("\",UNIT[\"m\",0]]");
+    match CrsModel::from_wkt(&s) {
+        Err(crate::ProjError::InvalidCrsString { input, .. }) => {
+            assert!(input.chars().count() <= 257, "{}", input.len());
+        }
+        other => panic!("expected InvalidCrsString, got {other:?}"),
+    }
 }

@@ -72,8 +72,8 @@ pub use georef::{GeoKeys, SHIFTED_GCS, WGS84_LIKE_GCS, is_geographic_epsg};
 pub use vocab::{Bounds, Crs, LonSpan, ParseEnumError, Size, ValueRange};
 
 pub use crs::{
-    CrsModel, EdgeBoundsAcc, ErrorKind, LonDomain, ProjError, geodetic_datum_epsg,
-    parse_linear_unit_metres, walk_edge_bounds,
+    CrsModel, EdgeBoundsAcc, ErrorKind, LonDomain, ProjError, TransformFailure,
+    geodetic_datum_epsg, parse_linear_unit_metres, walk_edge_bounds,
 };
 pub use ellipsoid::{
     AlbersEqualArea, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular, Geostationary,
@@ -89,9 +89,9 @@ pub use geodesic::{
 };
 pub use local_frame::LocalFrame;
 pub use mercator::{
-    ORIGIN_SHIFT, TileCoord, WEB_MERCATOR_MAX_LAT, WEB_MERCATOR_R, lonlat_deg_to_mercator_checked,
-    mercator_cos_lat, mercator_to_lonlat_deg, mercator_to_lonlat_rad, tile_bounds_3857,
-    tile_ground_dxy_3857,
+    MAX_TILE_ZOOM, ORIGIN_SHIFT, TileCoord, WEB_MERCATOR_MAX_LAT, WEB_MERCATOR_R,
+    lonlat_deg_to_mercator_checked, mercator_cos_lat, mercator_to_lonlat_deg,
+    mercator_to_lonlat_rad, tile_bounds_3857, tile_bounds_3857_checked, tile_ground_dxy_3857,
 };
 pub use parse::{extract_epsg_from_wkt, parse_coord_crs_with_epsg};
 pub use projection_spec::{ProjectionMethod, ProjectionSpec};
@@ -103,7 +103,8 @@ pub use shift_grid::{
     GeoidGrid, Lattice as GridLattice, ShiftGrid, VerticalDatum, metres_to_degrees,
 };
 pub use wkt::{
-    DeclaredCrsParams, validate_crs_params_against_epsg, validate_crs_params_against_model,
+    DeclaredCrsParams, MAX_WKT_BYTES, MAX_WKT_DEPTH, MAX_WKT_ITEMS, MAX_WKT_NODE_ARGS, WktLimit,
+    validate_crs_params_against_epsg, validate_crs_params_against_model,
     validate_crs_params_against_model_with_ellipsoid, validate_wkt_against_epsg,
     validate_wkt_against_model, validate_wkt_against_model_with_ellipsoid,
 };

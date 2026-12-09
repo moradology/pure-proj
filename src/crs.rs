@@ -26,6 +26,40 @@ pub enum ErrorKind {
     InvalidInput,
     /// The CRS, projection, or operation is not supported.
     Unsupported,
+    /// A coordinate fell outside a projection's valid domain or did not transform to a finite
+    /// result.
+    OutOfDomain,
+}
+
+/// Reason a fallible point or bounding-box transform failed.
+///
+/// Returned inside [`ProjError::TransformFailed`] by [`CrsModel::try_transform_point`] and
+/// [`CrsModel::try_transform_bbox`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TransformFailure {
+    /// An input coordinate was NaN or infinite.
+    NonFiniteInput,
+    /// A geographic latitude (input or intermediate) was outside `[-90°, +90°]`.
+    LatitudeOutOfRange,
+    /// The source CRS inverse produced a non-finite longitude or latitude.
+    InverseNotFinite,
+    /// The destination projection rejected the point (outside its domain or non-finite output).
+    OutsideDestinationDomain,
+    /// No sampled bounding-box point transformed to finite coordinates.
+    NoFiniteSamples,
+}
+
+impl std::fmt::Display for TransformFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NonFiniteInput => "non-finite input coordinate",
+            Self::LatitudeOutOfRange => "latitude outside [-90, 90] degrees",
+            Self::InverseNotFinite => "source CRS inverse produced a non-finite coordinate",
+            Self::OutsideDestinationDomain => "point outside the destination projection domain",
+            Self::NoFiniteSamples => "no sampled bounding-box point transformed to finite values",
+        })
+    }
 }
 
 #[derive(Debug, Error)]
@@ -42,6 +76,18 @@ pub enum ProjError {
     },
     #[error("unsupported CRS '{input}': {reason}")]
     InvalidCrsString { input: String, reason: String },
+    /// A WKT input exceeded a parser resource budget (size, depth, or node count).
+    #[error("{limit}")]
+    WktLimitExceeded {
+        /// Which budget was exceeded; [`crate::WktLimit::max`] gives the configured maximum.
+        limit: crate::WktLimit,
+    },
+    /// A point or bounding-box transform failed.
+    #[error("coordinate transform failed: {reason}")]
+    TransformFailed {
+        /// Why the transform failed.
+        reason: TransformFailure,
+    },
 }
 
 impl ProjError {
@@ -49,7 +95,10 @@ impl ProjError {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::UnsupportedCrs { .. } => ErrorKind::Unsupported,
-            Self::InvalidCrsString { .. } => ErrorKind::InvalidInput,
+            Self::InvalidCrsString { .. } | Self::WktLimitExceeded { .. } => {
+                ErrorKind::InvalidInput
+            }
+            Self::TransformFailed { .. } => ErrorKind::OutOfDomain,
         }
     }
 }
@@ -1447,20 +1496,55 @@ impl CrsModel {
     ///   projection's valid domain.
     #[inline]
     pub fn transform_point(&self, dst: &CrsModel, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.try_transform_point(dst, x, y).ok()
+    }
+
+    /// Fallible variant of [`Self::transform_point`] that reports *why* a transform failed.
+    ///
+    /// Applies exactly the same checks as [`Self::transform_point`] and returns
+    /// [`ProjError::TransformFailed`] with a [`TransformFailure`] reason instead of `None`.
+    pub fn try_transform_point(
+        &self,
+        dst: &CrsModel,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), ProjError> {
+        let fail = |reason| Err(ProjError::TransformFailed { reason });
         if !x.is_finite() || !y.is_finite() {
-            return None;
+            return fail(TransformFailure::NonFiniteInput);
         }
         if self.is_geographic() && !(-90.0..=90.0).contains(&y) {
-            return None;
+            return fail(TransformFailure::LatitudeOutOfRange);
         }
         if self == dst {
-            return Some((x, y));
+            return Ok((x, y));
         }
         let (lon, lat) = self.to_lonlat_deg(x, y);
-        if !lon.is_finite() || !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
-            return None;
+        if !lon.is_finite() || !lat.is_finite() {
+            return fail(TransformFailure::InverseNotFinite);
+        }
+        if !(-90.0..=90.0).contains(&lat) {
+            return fail(TransformFailure::LatitudeOutOfRange);
         }
         dst.project_lonlat_deg_checked(lon, lat)
+            .map_or_else(|| fail(TransformFailure::OutsideDestinationDomain), Ok)
+    }
+
+    /// Fallible variant of [`Self::transform_bbox`] that reports *why* a transform failed.
+    pub fn try_transform_bbox(
+        &self,
+        dst: &CrsModel,
+        bbox: [f64; 4],
+    ) -> Result<[f64; 4], ProjError> {
+        if bbox.iter().any(|v| !v.is_finite()) {
+            return Err(ProjError::TransformFailed {
+                reason: TransformFailure::NonFiniteInput,
+            });
+        }
+        self.transform_bbox(dst, bbox)
+            .ok_or(ProjError::TransformFailed {
+                reason: TransformFailure::NoFiniteSamples,
+            })
     }
 
     /// Transform an axis-aligned bounding box `[min_x, min_y, max_x, max_y]` from `self` into
@@ -1763,7 +1847,12 @@ impl CrsModel {
     /// Affine-only fast path for [`Self::wgs84_bounds`] (edge samples + pole check).
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub fn wgs84_bounds_affine(&self, pixel_to_crs: &Affine2D, width: u32, height: u32) -> [f64; 4] {
+    pub fn wgs84_bounds_affine(
+        &self,
+        pixel_to_crs: &Affine2D,
+        width: u32,
+        height: u32,
+    ) -> [f64; 4] {
         let w = width as f64;
         let h = height as f64;
         if self.is_wgs84_degrees() {

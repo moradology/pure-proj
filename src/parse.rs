@@ -3,13 +3,25 @@
 use crate::crs::{CrsModel, ProjError};
 use crate::ellipsoid::{Ellipsoid, SweepAxis};
 
+/// Maximum number of input characters echoed back in a [`ProjError::InvalidCrsString`].
+const MAX_ERROR_INPUT_CHARS: usize = 256;
+
+/// Copy at most [`MAX_ERROR_INPUT_CHARS`] characters of `input` into an error message so that
+/// oversized hostile inputs are not duplicated wholesale into error values.
+pub(crate) fn truncate_for_error(input: &str) -> String {
+    match input.char_indices().nth(MAX_ERROR_INPUT_CHARS) {
+        Some((idx, _)) => format!("{}…", &input[..idx]),
+        None => input.to_string(),
+    }
+}
+
 impl CrsModel {
     /// Parse a user CRS string (`EPSG:32610`, `EPSG:900913`, `CRS84`, `http://.../EPSG/0/32610`,
     /// `urn:ogc:def:crs:EPSG::32610`, common PROJ4 fragments, etc.) into `(CrsModel, epsg_code)`
     /// using the built-in 3,260+ EPSG table.
     pub fn from_user_str(raw: &str) -> Result<(Self, u16), ProjError> {
         let invalid = |reason: String| ProjError::InvalidCrsString {
-            input: raw.to_string(),
+            input: truncate_for_error(raw),
             reason,
         };
         let raw_trimmed = raw.trim();
@@ -71,9 +83,12 @@ impl CrsModel {
     /// unclosed brackets or trailing unparsed tokens), has no top-level EPSG authority code, or
     /// when its explicit parameters contradict the named EPSG code.
     pub fn from_wkt(wkt: &str) -> Result<(Self, u16), ProjError> {
-        let root = crate::wkt::parse_wkt(wkt).map_err(|detail| ProjError::InvalidCrsString {
-            input: wkt.to_string(),
-            reason: format!("invalid WKT syntax: {detail}"),
+        let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| match e {
+            crate::wkt::WktParseError::Limit(limit) => ProjError::WktLimitExceeded { limit },
+            crate::wkt::WktParseError::Invalid(detail) => ProjError::InvalidCrsString {
+                input: truncate_for_error(wkt),
+                reason: format!("invalid WKT syntax: {detail}"),
+            },
         })?;
         if let Some(code) = root.top_level_epsg_code() {
             let model = Self::from_epsg(code)?;
@@ -98,11 +113,11 @@ impl CrsModel {
         match crate::wkt::model_from_wkt_node(&root) {
             Ok(Some(resolved)) => Ok(resolved),
             Ok(None) => Err(ProjError::InvalidCrsString {
-                input: wkt.to_string(),
+                input: truncate_for_error(wkt),
                 reason: "WKT does not contain a top-level EPSG authority code".into(),
             }),
             Err(detail) => Err(ProjError::InvalidCrsString {
-                input: wkt.to_string(),
+                input: truncate_for_error(wkt),
                 reason: detail,
             }),
         }

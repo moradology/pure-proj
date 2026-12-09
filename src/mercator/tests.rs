@@ -157,3 +157,64 @@ fn mercator_forward_inverse_roundtrip_and_scale_clamping() {
     let (dx512, _) = tile_ground_dxy_3857(t, 512);
     assert!((dx256 - 2.0 * dx512).abs() < 1e-9);
 }
+
+// Regression (#1): `1u64 << z` overflowed for z >= 64.
+#[test]
+fn tile_bounds_never_panic_for_any_zoom() {
+    for z in [0u8, 1, 31, 32, 33, 62, 63, 64, 65, 128, 254, 255] {
+        let t = TileCoord { z, x: 0, y: 0 };
+        let (x0, y0, x1, y1) = tile_bounds_3857(t);
+        assert!(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite());
+        assert!(x1 >= x0 && y1 >= y0, "z={z}");
+        let _ = tile_ground_dxy_3857(t, 256);
+        let max = TileCoord {
+            z,
+            x: u32::MAX,
+            y: u32::MAX,
+        };
+        let _ = tile_bounds_3857(max);
+        let _ = tile_bounds_3857_checked(max);
+    }
+    for z in 0..=u8::MAX {
+        let _ = tile_bounds_3857(TileCoord { z, x: 1, y: 1 });
+        let _ = TileCoord::new(z, 0, 0);
+    }
+}
+
+#[test]
+fn tile_bounds_exact_at_62_and_63() {
+    for z in [0u8, 62, 63, 64, 255] {
+        assert_eq!(tiles_per_axis(z), 2f64.powi(i32::from(z)));
+    }
+    assert_eq!(tiles_per_axis(62), (1u64 << 62) as f64);
+    assert_eq!(tiles_per_axis(63), (1u64 << 63) as f64);
+    // At MAX_TILE_ZOOM the easternmost addressable column ends at the antimeridian.
+    let (_, _, x1, _) = tile_bounds_3857(TileCoord {
+        z: MAX_TILE_ZOOM,
+        x: u32::MAX,
+        y: 0,
+    });
+    assert!((x1 - ORIGIN_SHIFT).abs() < 1e-6);
+}
+
+#[test]
+fn tile_coord_validation_and_checked_bounds() {
+    assert_eq!(
+        TileCoord::new(0, 0, 0),
+        Some(TileCoord { z: 0, x: 0, y: 0 })
+    );
+    assert!(TileCoord::new(0, 1, 0).is_none());
+    assert!(TileCoord::new(1, 1, 1).is_some());
+    assert!(TileCoord::new(1, 2, 0).is_none());
+    assert!(TileCoord::new(MAX_TILE_ZOOM, u32::MAX, u32::MAX).is_some());
+    for z in [MAX_TILE_ZOOM + 1, 62, 63, 64, 255] {
+        assert!(TileCoord::new(z, 0, 0).is_none(), "z={z}");
+        assert!(tile_bounds_3857_checked(TileCoord { z, x: 0, y: 0 }).is_none());
+    }
+    let t = TileCoord { z: 3, x: 2, y: 5 };
+    assert_eq!(tile_bounds_3857_checked(t), Some(tile_bounds_3857(t)));
+    assert_eq!(
+        tile_bounds_3857(TileCoord { z: 0, x: 0, y: 0 }),
+        (-ORIGIN_SHIFT, -ORIGIN_SHIFT, ORIGIN_SHIFT, ORIGIN_SHIFT)
+    );
+}

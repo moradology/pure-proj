@@ -844,6 +844,18 @@ fn proj_error_kind_classifies_every_variant() {
             },
             ErrorKind::InvalidInput,
         ),
+        (
+            ProjError::WktLimitExceeded {
+                limit: crate::WktLimit::Bytes,
+            },
+            ErrorKind::InvalidInput,
+        ),
+        (
+            ProjError::TransformFailed {
+                reason: TransformFailure::NonFiniteInput,
+            },
+            ErrorKind::OutOfDomain,
+        ),
     ];
 
     for (err, expected) in cases {
@@ -1060,5 +1072,63 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
             if g.sweep == SweepAxis::X
                 && (g.h - 35_786_023.0).abs() < 1e-3
                 && (g.unit - 1000.0).abs() < 1e-9
+    ));
+}
+
+// Regression (#1 item 4): fallible transforms report a reason and agree with Option variants.
+#[test]
+fn try_transform_point_reports_failure_reasons() {
+    let geo = CrsModel::Geographic;
+    let merc = CrsModel::Epsg3857;
+    let utm = CrsModel::from_epsg(32632).unwrap();
+    let reason = |r: Result<(f64, f64), ProjError>| match r {
+        Err(ProjError::TransformFailed { reason }) => Some(reason),
+        _ => None,
+    };
+    assert_eq!(
+        reason(geo.try_transform_point(&merc, f64::NAN, 0.0)),
+        Some(TransformFailure::NonFiniteInput)
+    );
+    assert_eq!(
+        reason(geo.try_transform_point(&merc, 0.0, 95.0)),
+        Some(TransformFailure::LatitudeOutOfRange)
+    );
+    assert_eq!(
+        reason(geo.try_transform_point(&merc, 0.0, 90.0)),
+        Some(TransformFailure::OutsideDestinationDomain)
+    );
+    let err = geo.try_transform_point(&merc, 0.0, 90.0).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::OutOfDomain);
+    assert!(err.to_string().contains("destination"));
+
+    for (src, dst, x, y) in [
+        (&geo, &merc, 10.0, 45.0),
+        (&geo, &utm, 9.0, 45.0),
+        (&utm, &geo, 500_000.0, 5_000_000.0),
+        (&geo, &merc, 0.0, 90.0),
+        (&geo, &geo, 0.0, 95.0),
+        (&merc, &geo, f64::INFINITY, 0.0),
+    ] {
+        assert_eq!(
+            src.transform_point(dst, x, y),
+            src.try_transform_point(dst, x, y).ok()
+        );
+    }
+}
+
+#[test]
+fn try_transform_bbox_reports_failure_reasons() {
+    let geo = CrsModel::Geographic;
+    let merc = CrsModel::Epsg3857;
+    let bbox = [-10.0, -10.0, 10.0, 10.0];
+    assert_eq!(
+        geo.try_transform_bbox(&merc, bbox).ok(),
+        geo.transform_bbox(&merc, bbox)
+    );
+    assert!(matches!(
+        geo.try_transform_bbox(&merc, [f64::NAN, 0.0, 1.0, 1.0]),
+        Err(ProjError::TransformFailed {
+            reason: TransformFailure::NonFiniteInput
+        })
     ));
 }
