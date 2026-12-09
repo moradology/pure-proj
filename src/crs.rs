@@ -1761,7 +1761,7 @@ impl CrsModel {
     /// Affine-only fast path for [`Self::wgs84_bounds`] (edge samples + pole check).
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    fn wgs84_bounds_affine(&self, pixel_to_crs: &Affine2D, width: u32, height: u32) -> [f64; 4] {
+    pub fn wgs84_bounds_affine(&self, pixel_to_crs: &Affine2D, width: u32, height: u32) -> [f64; 4] {
         let w = width as f64;
         let h = height as f64;
         if self.is_wgs84_degrees() {
@@ -1893,7 +1893,7 @@ impl CrsModel {
     }
 
     /// Check whether the North and/or South Pole lies inside the `[0..w] × [0..h]` raster.
-    fn poles_inside_raster(
+    pub fn poles_inside_raster(
         &self,
         pixel_to_crs: &Affine2D,
         w: f64,
