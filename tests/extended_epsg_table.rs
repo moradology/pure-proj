@@ -5,6 +5,8 @@
 //! admitted code's area of use. Regenerate both the table and fixtures with:
 //!   `.venv/bin/python scripts/gen_epsg_table.py --extended-only --max-accuracy 2.0`
 
+#![cfg(feature = "epsg-extended")]
+
 use std::collections::{HashMap, HashSet};
 
 use pure_proj::{

@@ -4,13 +4,19 @@ use super::Ellipsoid;
 /// (EPSG method 9606).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HelmertTransform {
+    /// Ellipsoid of the local (source) datum.
     pub local_ellip: Ellipsoid,
+    /// X-axis translation, in metres (local → WGS84).
     pub dx: f64,
+    /// Y-axis translation, in metres (local → WGS84).
     pub dy: f64,
+    /// Z-axis translation, in metres (local → WGS84).
     pub dz: f64,
     /// Rotation angles in radians (Position Vector convention, local → WGS84).
     pub rx: f64,
+    /// Rotation about the Y axis, in radians (Position Vector convention, local → WGS84).
     pub ry: f64,
+    /// Rotation about the Z axis, in radians (Position Vector convention, local → WGS84).
     pub rz: f64,
     /// Scale factor `1 + ds_ppm * 1e-6`.
     pub scale: f64,

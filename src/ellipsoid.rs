@@ -37,21 +37,37 @@ pub use pseudocylindrical::{EqualEarth, Mollweide, Sinusoidal};
 /// Ellipsoid parameters for closed-form geodetic projections.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ellipsoid {
+    /// Semi-major axis (equatorial radius), in metres.
     pub a: f64,
+    /// Flattening `f = (a - b) / a` (dimensionless; `0` for a sphere).
     pub f: f64,
+    /// First eccentricity `e = sqrt(e2)`.
     pub e: f64,
+    /// First eccentricity squared `e2 = f * (2 - f)`.
     pub e2: f64,
 }
 
 impl Ellipsoid {
+    /// WGS 84 ellipsoid (`a = 6378137 m`, `1/f = 298.257223563`).
     pub const WGS84: Self = Self::from_a_inv_f(6_378_137.0, 298.257_223_563);
+    /// GRS 1980 ellipsoid (`a = 6378137 m`, `1/f = 298.257222101`).
     pub const GRS80: Self = Self::from_a_inv_f(6_378_137.0, 298.257_222_101);
+    /// Airy 1830 ellipsoid (`a = 6377563.396 m`, `1/f = 299.3249646`).
     pub const AIRY_1830: Self = Self::from_a_inv_f(6_377_563.396, 299.324_964_6);
+    /// Bessel 1841 ellipsoid (`a = 6377397.155 m`, `1/f = 299.1528128`).
     pub const BESSEL_1841: Self = Self::from_a_inv_f(6_377_397.155, 299.152_812_8);
+    /// Clarke 1866 ellipsoid (`a = 6378206.4 m`, `1/f = 294.9786982138982`).
     pub const CLARKE_1866: Self = Self::from_a_inv_f(6_378_206.4, 294.978_698_213_898_2);
+    /// International 1924 (Hayford) ellipsoid (`a = 6378388 m`, `1/f = 297`).
     pub const INTL_1924: Self = Self::from_a_inv_f(6_378_388.0, 297.0);
+    /// Everest 1830 (RSO 1969) ellipsoid (`a = 6377295.664 m`, `1/f = 300.8017`).
     pub const EVEREST_1830_RSO: Self = Self::from_a_inv_f(6_377_295.664, 300.8017);
 
+    /// Build an ellipsoid from semi-major axis `a` (metres) and inverse flattening `inv_f`, usable
+    /// in `const` contexts.
+    ///
+    /// `inv_f` must be non-zero; unlike [`Ellipsoid::new`], `0.0` is not mapped to a sphere
+    /// (use [`Ellipsoid::sphere`] instead).
     pub const fn from_a_inv_f(a: f64, inv_f: f64) -> Self {
         let f = 1.0 / inv_f;
         let e2 = f * (2.0 - f);
@@ -111,6 +127,9 @@ impl Ellipsoid {
         }
     }
 
+    /// Build an ellipsoid from semi-major axis `a` (metres) and inverse flattening `inv_f`.
+    ///
+    /// An `inv_f` of `0.0` yields a sphere of radius `a`.
     pub fn new(a: f64, inv_f: f64) -> Self {
         if inv_f == 0.0 {
             return Self::sphere(a);

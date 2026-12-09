@@ -6,21 +6,35 @@ use super::{
 /// Krüger 4th-order Transverse Mercator (exact to < 5 nm across UTM zones, matching PROJ).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransverseMercator {
+    /// Central meridian (longitude of natural origin), in radians.
     pub lon0: f64,
+    /// Scale factor on the central meridian (dimensionless).
     pub k0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// Rectifying radius `A` (meridian arc per radian of rectifying latitude), in metres.
     pub rect_a: f64,
+    /// Krüger forward series coefficients (conformal → transverse Mercator).
     pub alpha: [f64; 4],
+    /// Krüger inverse series coefficients (transverse Mercator → conformal).
     pub beta: [f64; 4],
+    /// Series coefficients taking conformal latitude back to geodetic latitude.
     pub delta: [f64; 4],
+    /// Projected northing (metres, including `k0`) of the latitude of origin on the central meridian,
+    /// subtracted from all northings; `0.0` when the origin is on the equator.
     pub m0: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl TransverseMercator {
+    /// Construct a Transverse Mercator projection on `ellip` with central meridian `lon0_deg`,
+    /// latitude of origin `lat0_deg` (degrees), scale factor `k0` on the central meridian, and false
+    /// easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lon0_deg: f64,
@@ -76,6 +90,8 @@ impl TransverseMercator {
         tm
     }
 
+    /// Construct a UTM projection for `zone` (1-60) in the northern or southern (`south`)
+    /// hemisphere: `k0 = 0.9996`, false easting 500 000 m, false northing 10 000 000 m in the south.
     pub fn utm(ellip: Ellipsoid, zone: u8, south: bool) -> Self {
         let lon0_deg = (zone as f64) * 6.0 - 183.0;
         let fn_m = if south { 10_000_000.0 } else { 0.0 };
@@ -155,19 +171,30 @@ impl TransverseMercator {
 /// Ellipsoidal Lambert Conformal Conic (1SP and 2SP, e.g. EPSG:2154 Lambert-93).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LambertConformalConic {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// Central meridian (longitude of false origin), in radians.
     pub lon0: f64,
+    /// Cone constant `n` (Snyder 15-8), dimensionless.
     pub n: f64,
+    /// Snyder's constant `F` (Snyder 15-10), dimensionless; includes `k0` for 1SP variants.
     pub f_const: f64,
+    /// Radius of the latitude of origin on the projected cone, in metres.
     pub rho0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl LambertConformalConic {
+    /// Two standard parallels `lat1_deg`/`lat2_deg`, latitude of false origin `lat0_deg` and
+    /// central meridian `lon0_deg` (all in degrees), with false easting/northing in CRS linear units
+    /// (EPSG method 9802, GeoTIFF `CT_LambertConfConic_2SP`; `unit` defaults to metres).
     pub fn new_2sp(
         ellip: Ellipsoid,
         lat1_deg: f64,
@@ -296,18 +323,29 @@ impl LambertConformalConic {
 /// Ellipsoidal Polar Stereographic (e.g. EPSG:3413 Arctic, EPSG:3031 Antarctic).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PolarStereographic {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// Straight vertical longitude (central meridian), in radians.
     pub lon0: f64,
+    /// `true` for the south polar aspect, `false` for the north polar aspect.
     pub south: bool,
+    /// Radial scale `rho / t`, in metres: projected distance from the pole is
+    /// `scale_factor * t(lat)`. Folds in `a` and the scale at the pole / latitude of true scale.
     pub scale_factor: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl PolarStereographic {
+    /// Latitude of true scale `lat_ts_deg` (its sign selects the north/south aspect; `±90` means
+    /// unit scale at the pole) and straight vertical longitude `lon0_deg` (degrees), with false
+    /// easting/northing in CRS linear units (EPSG method 9829, "variant B"; `unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat_ts_deg: f64,
@@ -411,16 +449,23 @@ impl PolarStereographic {
 /// Covers `EPSG:3395`, `EPSG:3832` (PDC Mercator), `EPSG:3994` (Mercator 41), and user-defined Mercator CRSes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mercator {
+    /// First eccentricity.
     pub e: f64,
+    /// Central meridian, in radians.
     pub lon0: f64,
     /// `a * k0` (metres)
     pub ak: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl Mercator {
+    /// Mercator with scale factor `k0` on the equator and central meridian `lon0_deg` (degrees), with
+    /// false easting/northing in CRS linear units (EPSG method 9804; `unit` defaults to metres).
     pub fn new_1sp(
         ellip: Ellipsoid,
         lon0_deg: f64,
@@ -438,6 +483,8 @@ impl Mercator {
         }
     }
 
+    /// Mercator with latitude of true scale `lat_ts_deg` and central meridian `lon0_deg` (degrees),
+    /// with false easting/northing in CRS linear units (EPSG method 9805; `unit` defaults to metres).
     pub fn new_2sp(
         ellip: Ellipsoid,
         lat_ts_deg: f64,

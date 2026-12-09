@@ -5,18 +5,42 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/moradology/pure-proj"
-description = "Pure-Rust CRS engine: 3,280+ EPSG codes, WKT/PROJJSON, closed-form projections, geodesics, Helmert shifts, RPC and GCP sensor models. No libproj, no unsafe, WASM-ready."
+description = "Pure-Rust CRS engine: 4,000+ EPSG codes, WKT/PROJJSON, closed-form projections, geodesics, Helmert shifts, RPC and GCP sensor models. No libproj, no unsafe, WASM-ready."
 readme = "README.md"
 keywords = ["gis", "crs", "epsg", "projection", "geodesic"]
 categories = ["science::geo", "mathematics", "algorithms", "wasm"]
+# Explicit allow-list: excludes `fuzz/**`, CI config, and build artefacts from the package.
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/tests/data/**",
+    "/examples/**/*.rs",
+    "/scripts/gen_epsg_table.py",
+    "/scripts/requirements-epsg.txt",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+default = ["epsg-extended"]
+# ~135 KB of generated datum-shifted (Helmert) projected and geographic EPSG tables
+# (`epsg_extended_table`). Disable to shrink binaries; extended codes then fail to resolve.
+epsg-extended = []
 # PROJJSON parameter/identifier extraction (needs serde_json).
 projjson = ["dep:serde_json"]
 
 [dependencies]
 serde_json = { version = "1", optional = true }
 thiserror = "2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 [lints.clippy]
 needless_range_loop = "allow"

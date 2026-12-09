@@ -9,11 +9,17 @@ pub const DEFAULT_SUBPIXEL_TOLERANCE: f64 = 1e-6;
 /// `y = d * col + e * row + f`
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Affine2D {
+    /// Scale of `x` per column (CRS units per pixel; GDAL `pixel_w`).
     pub a: f64,
+    /// Contribution of `x` per row (CRS units per pixel; GDAL `row_rot`).
     pub b: f64,
+    /// `x` of the upper-left corner of pixel `(0, 0)` (CRS units; GDAL `origin_x`).
     pub c: f64,
+    /// Contribution of `y` per column (CRS units per pixel; GDAL `col_rot`).
     pub d: f64,
+    /// Scale of `y` per row (CRS units per pixel; GDAL `pixel_h`, negative for north-up).
     pub e: f64,
+    /// `y` of the upper-left corner of pixel `(0, 0)` (CRS units; GDAL `origin_y`).
     pub f: f64,
 }
 
@@ -45,6 +51,7 @@ impl Affine2D {
         [self.c, self.a, self.b, self.f, self.d, self.e]
     }
 
+    /// Map pixel coordinates `(col, row)` to source-CRS coordinates `(x, y)`.
     #[inline(always)]
     pub fn forward(&self, col: f64, row: f64) -> (f64, f64) {
         (
@@ -53,6 +60,10 @@ impl Affine2D {
         )
     }
 
+    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
+    ///
+    /// Returns `None` if any coefficient is non-finite, the transform is singular
+    /// (`|det| < 1e-30`), or the inverse has non-finite coefficients.
     pub fn invert(&self) -> Option<Self> {
         if !self.a.is_finite()
             || !self.b.is_finite()
@@ -86,6 +97,7 @@ impl Affine2D {
         Some(Self { a, b, c, d, e, f })
     }
 
+    /// Returns `true` when the transform has no rotation or shear terms (`b == 0.0 && d == 0.0`).
     #[inline(always)]
     pub fn is_axis_aligned(&self) -> bool {
         self.b == 0.0 && self.d == 0.0

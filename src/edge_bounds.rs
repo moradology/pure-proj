@@ -8,16 +8,24 @@
 /// for geographic degrees or `ORIGIN_SHIFT` for Web Mercator metres).
 #[derive(Debug, Clone, Copy)]
 pub struct EdgeBoundsAcc {
+    /// Minimum accumulated `x` (`+inf` until a finite point is pushed).
     pub min_x: f64,
+    /// Minimum accumulated `y` (`+inf` until a finite point is pushed).
     pub min_y: f64,
+    /// Maximum accumulated `x` (`-inf` until a finite point is pushed).
     pub max_x: f64,
+    /// Maximum accumulated `y` (`-inf` until a finite point is pushed).
     pub max_y: f64,
+    /// `true` while every pushed point was `Some` with finite coordinates.
     pub all_ok: bool,
+    /// `true` once consecutive finite edge samples jumped in `x` by more than the jump threshold.
     pub crosses_seam: bool,
     jump_threshold: f64,
 }
 
 impl EdgeBoundsAcc {
+    /// Create an empty accumulator. `jump_threshold` is the `x` distance (in target CRS units)
+    /// between consecutive edge samples above which `crosses_seam` is set.
     #[inline]
     pub fn new(jump_threshold: f64) -> Self {
         Self {
@@ -31,6 +39,7 @@ impl EdgeBoundsAcc {
         }
     }
 
+    /// Returns `true` when all four accumulated bounds are finite (at least one finite point was pushed).
     #[inline]
     pub fn is_valid(&self) -> bool {
         self.min_x.is_finite()
@@ -39,6 +48,7 @@ impl EdgeBoundsAcc {
             && self.max_y.is_finite()
     }
 
+    /// Accumulated bounds as `[min_x, min_y, max_x, max_y]` in target CRS units.
     #[inline]
     pub fn bounds(&self) -> [f64; 4] {
         [self.min_x, self.min_y, self.max_x, self.max_y]

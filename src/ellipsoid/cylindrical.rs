@@ -9,10 +9,15 @@ use super::{Ellipsoid, conformal_m, eval_sin2_series, meridional_arc_series, wra
 /// reduces to the spherical equations when `e^2 == 0`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Equirectangular {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Central meridian (longitude of natural origin), in radians.
     pub lon0: f64,
+    /// Latitude of origin, in radians.
     pub lat0: f64,
+    /// Cosine of the latitude of true scale `lat_ts`.
     pub cos_lat_ts: f64,
     /// Radius of the parallel at `lat_ts`: `a * cos(lat_ts) / sqrt(1 - e^2 * sin^2(lat_ts))` (m).
     pub r_parallel: f64,
@@ -22,13 +27,20 @@ pub struct Equirectangular {
     pub m0: f64,
     /// Series taking geodetic latitude to rectifying latitude, and back.
     pub to_mu: [f64; 4],
+    /// Series coefficients taking rectifying latitude `mu` back to geodetic latitude.
     pub from_mu: [f64; 4],
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl Equirectangular {
+    /// Construct an Equirectangular projection on `ellip` with latitude of true scale `lat_ts_deg`,
+    /// latitude of origin `lat0_deg` and central meridian `lon0_deg` (all in degrees), and false
+    /// easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat_ts_deg: f64,

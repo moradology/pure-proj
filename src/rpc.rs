@@ -190,16 +190,19 @@ impl RpcModel {
         rpc_is_valid(&coeffs).then_some(Self { coeffs })
     }
 
+    /// The validated RPC00B coefficients backing this model.
     #[inline(always)]
     pub fn coeffs(&self) -> &RpcCoeffs {
         &self.coeffs
     }
 
+    /// Default ellipsoidal height in metres (`HEIGHT_OFF`) used when no DEM height is supplied.
     #[inline(always)]
     pub fn default_height(&self) -> f64 {
         self.coeffs.height_off
     }
 
+    /// Whether image coordinates use the pixel-is-area convention (GDAL `RPC_PIXEL_IS_AREA=YES`).
     #[inline(always)]
     pub fn pixel_is_area(&self) -> bool {
         self.coeffs.pixel_is_area

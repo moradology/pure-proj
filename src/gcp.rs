@@ -22,8 +22,12 @@ pub fn gcp_scaled_for_overview(poly: &GcpPoly, scale_x: f64, scale_y: f64) -> Gc
 
 /// Convenience extension trait providing evaluation and overview-scaling methods on [`GcpPoly`].
 pub trait GcpPolyExt {
+    /// Evaluate the forward polynomial: pixel `(col, row)` to CRS `(x, y)`.
     fn pixel_to_crs(&self, col: f64, row: f64) -> (f64, f64);
+    /// Evaluate the inverse polynomial: CRS `(x, y)` to pixel `(col, row)`.
     fn crs_to_pixel(&self, x: f64, y: f64) -> (f64, f64);
+    /// Rescale the polynomial for an overview where `col_full = col_ov * scale_x` and
+    /// `row_full = row_ov * scale_y`.
     fn scaled_for_overview(&self, scale_x: f64, scale_y: f64) -> GcpPoly;
 }
 

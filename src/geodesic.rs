@@ -83,6 +83,15 @@ fn sincosd(x_deg: f64) -> (f64, f64) {
     )
 }
 
+/// `max(v, +0.0)` that always yields `+0.0` (never `-0.0`) for zero or negative `v`.
+///
+/// `f64::max(-0.0, 0.0)` may return either signed zero (Rust 1.88 returns `-0.0`); feeding `-0.0`
+/// into `atan2(y, -1)` gives `-pi` instead of `pi`, which collapsed exact antipodal distances to 0.
+#[inline]
+fn clamp_nonneg(v: f64) -> f64 {
+    if v > 0.0 { v } else { 0.0 }
+}
+
 /// `atan2(y, x)` in degrees in `[-180, 180]` with exact quadrant symmetry.
 #[inline]
 fn atan2d(mut y: f64, mut x: f64) -> f64 {
@@ -375,7 +384,7 @@ fn eval_lambda12(
     };
     let salp2 = if cbet2 != cbet1 { salp0 / cbet2 } else { salp1 };
     let calp2 = if cbet2 != cbet1 || sbet2.abs() != -sbet1 {
-        ((calp1 * cbet1).powi(2) + cbet2_sq_m_cbet1_sq.max(0.0)).sqrt() / cbet2
+        ((calp1 * cbet1).powi(2) + clamp_nonneg(cbet2_sq_m_cbet1_sq)).sqrt() / cbet2
     } else {
         calp1.abs()
     };
@@ -384,11 +393,11 @@ fn eval_lambda12(
     let somg2 = salp0 * ssig2;
     let comg2 = csig2;
 
-    let ssig12 = (csig1 * ssig2 - ssig1 * csig2).max(0.0);
+    let ssig12 = clamp_nonneg(csig1 * ssig2 - ssig1 * csig2);
     let csig12 = csig1 * csig2 + ssig1 * ssig2;
     let sig12 = ssig12.atan2(csig12);
 
-    let somg12 = (comg1 * somg2 - somg1 * comg2).max(0.0);
+    let somg12 = clamp_nonneg(comg1 * somg2 - somg1 * comg2);
     let comg12 = comg1 * comg2 + somg1 * somg2;
 
     let k2 = calp0 * calp0 * EP2;
@@ -499,7 +508,7 @@ fn inverse_start(
 
     if y > -TOL1 && x > -1.0 - XTHRESH {
         let s = (-x).clamp(0.0, 1.0);
-        let c = -(1.0 - s * s).max(0.0).sqrt();
+        let c = -clamp_nonneg(1.0 - s * s).sqrt();
         let _ = (dn1, dn2);
         (s, c)
     } else {
@@ -602,7 +611,7 @@ pub fn geodesic_inverse(
         let (sa1, sa2, ca2) = (0.0, 0.0, 1.0);
         let (ssig1, csig1) = (sbet1, ca1 * cbet1);
         let (ssig2, csig2) = (sbet2, cbet2);
-        let ssig12 = (csig1 * ssig2 - ssig1 * csig2).max(0.0);
+        let ssig12 = clamp_nonneg(csig1 * ssig2 - ssig1 * csig2);
         let csig12 = csig1 * csig2 + ssig1 * ssig2;
         let sig12 = ssig12.atan2(csig12);
         let eps = EP2 / (2.0 * (1.0 + (1.0 + EP2).sqrt()) + EP2);
@@ -705,7 +714,11 @@ pub fn geodesic_inverse(
     calp2 *= swapp * latsign;
 
     GeodesicInverse {
-        distance_m: if s12.is_finite() { s12.max(0.0) } else { 0.0 },
+        distance_m: if s12.is_finite() {
+            clamp_nonneg(s12)
+        } else {
+            0.0
+        },
         azi1_deg: atan2d(salp1, calp1),
         azi2_deg: atan2d(salp2, calp2),
     }

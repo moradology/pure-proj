@@ -6,21 +6,29 @@ use super::{
 /// land products use the spherical form.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sinusoidal {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Central meridian, in radians.
     pub lon0: f64,
     /// Rectifying radius: meridian distance is `rect_a * mu`.
     pub rect_a: f64,
     /// Series taking geodetic latitude to rectifying latitude, and back.
     pub to_mu: [f64; 4],
+    /// Series coefficients taking rectifying latitude `mu` back to geodetic latitude.
     pub from_mu: [f64; 4],
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl Sinusoidal {
+    /// Construct a Sinusoidal projection on `ellip` with central meridian `lon0_deg` (degrees) and
+    /// false easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(ellip: Ellipsoid, lon0_deg: f64, false_easting: f64, false_northing: f64) -> Self {
         let (rect_a, to_mu, from_mu) = meridional_arc_series(ellip);
         Self {
@@ -91,14 +99,21 @@ impl Sinusoidal {
 /// Covers `EPSG:8857` (Greenwich), `EPSG:8858` (Americas), and `EPSG:8859` (Asia-Pacific).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EqualEarth {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Central meridian, in radians.
     pub lon0: f64,
+    /// Authalic `q` at the pole (`q(90°)`; `2` on a sphere).
     pub qp: f64,
     /// Authalic sphere radius `a * sqrt(qp / 2)`.
     pub rq: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
@@ -112,6 +127,8 @@ impl EqualEarth {
     /// `sqrt(3) / 2`
     const M: f64 = 0.866_025_403_784_438_6;
 
+    /// Construct an Equal Earth projection on `ellip` with central meridian `lon0_deg` (degrees) and
+    /// false easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(ellip: Ellipsoid, lon0_deg: f64, false_easting: f64, false_northing: f64) -> Self {
         let qp = authalic_q(ellip.e, ellip.e2, 1.0);
         let rq = ellip.a * (0.5 * qp).sqrt();
@@ -203,7 +220,9 @@ pub struct Mollweide {
     pub a: f64,
     /// Central meridian in **radians**.
     pub lon0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
@@ -215,6 +234,8 @@ impl Mollweide {
     /// `sqrt(2)`
     const C_Y: f64 = std::f64::consts::SQRT_2;
 
+    /// Construct a Mollweide projection using `ellip.a` as the sphere radius, with central meridian
+    /// `lon0_deg` (degrees) and false easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(ellip: Ellipsoid, lon0_deg: f64, false_easting: f64, false_northing: f64) -> Self {
         Self {
             a: ellip.a,

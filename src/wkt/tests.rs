@@ -1,5 +1,7 @@
 use super::*;
-use crate::ellipsoid::{Geostationary, Sinusoidal, SweepAxis, TransverseMercator};
+use crate::ellipsoid::TransverseMercator;
+#[cfg(feature = "epsg-extended")]
+use crate::ellipsoid::{Geostationary, Sinusoidal, SweepAxis};
 
 fn assert_close(actual: Option<f64>, expected: f64, tol: f64) {
     let v = actual.expect("expected Some(f64)");
@@ -338,6 +340,7 @@ fn wkt1_projcs_lcc_1sp_and_2sp_and_standard_parallels() {
 }
 
 #[test]
+#[cfg(feature = "epsg-extended")] // uses datum-shifted extended EPSG codes
 fn wkt1_projcs_albers_polar_oblique_laea_eqc_cea_equal_earth_hom_somerc() {
     // Albers Equal Area (EPSG:5070)
     let m5070 = CrsModel::from_epsg(5070).unwrap();

@@ -2,11 +2,33 @@
 //!
 //! Backed by static Rust tables generated offline from PROJ's `proj.db` by
 //! `scripts/gen_epsg_table.py` (zero runtime SQLite or C dependencies).
+//!
+//! The ~135 KB extended tables (`crate::epsg_extended_table`) are compiled only with the
+//! default-on `epsg-extended` Cargo feature. Without it the entry types in this module remain
+//! available, but every lookup returns `None` / `false`.
 
 use crate::crs::{CrsModel, build_projected_model_in_crs_units};
 use crate::ellipsoid::{Ellipsoid, HelmertTransform};
 use crate::epsg::unit_metres;
+#[cfg(feature = "epsg-extended")]
 use crate::epsg_extended_table::{
+    EXTENDED_ELLIPSOIDS, EXTENDED_GCS_TABLE, EXTENDED_HELMERTS, EXTENDED_PARAM_POOL,
+    EXTENDED_PROJ_TABLE,
+};
+
+/// Empty stand-ins used when the `epsg-extended` feature is disabled, so lookups compile to
+/// trivially-`None` searches without pulling in the generated tables.
+#[cfg(not(feature = "epsg-extended"))]
+mod disabled {
+    use super::{ExtendedGcsDef, ExtendedProjDef, HelmertEntry};
+    pub(super) static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[];
+    pub(super) static EXTENDED_PARAM_POOL: &[f64] = &[];
+    pub(super) static EXTENDED_HELMERTS: &[HelmertEntry] = &[];
+    pub(super) static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &[];
+    pub(super) static EXTENDED_PROJ_TABLE: &[ExtendedProjDef] = &[];
+}
+#[cfg(not(feature = "epsg-extended"))]
+use disabled::{
     EXTENDED_ELLIPSOIDS, EXTENDED_GCS_TABLE, EXTENDED_HELMERTS, EXTENDED_PARAM_POOL,
     EXTENDED_PROJ_TABLE,
 };
@@ -21,8 +43,9 @@ pub type ExtMethod = crate::epsg_def::Method;
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct HelmertEntry {
+    /// EPSG coordinate operation code the parameters were taken from.
     pub epsg_op: u32,
-    /// Indices into [`EXTENDED_PARAM_POOL`]: `[dx_m, dy_m, dz_m, rx_arcsec, ry_arcsec, rz_arcsec, ds_ppm]`.
+    /// Indices into `EXTENDED_PARAM_POOL`: `[dx_m, dy_m, dz_m, rx_arcsec, ry_arcsec, rz_arcsec, ds_ppm]`.
     pub coeff: [u16; 7],
 }
 
@@ -30,9 +53,13 @@ pub struct HelmertEntry {
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct ExtendedGcsDef {
+    /// EPSG code of the geographic 2D CRS.
     pub code: u16,
+    /// EPSG code of its geodetic datum (`0` if unknown).
     pub datum_epsg: u16,
+    /// Index into `EXTENDED_ELLIPSOIDS`.
     pub ell_idx: u16,
+    /// Index into `EXTENDED_HELMERTS`, or [`SHIFT_NONE`].
     pub shift_idx: u16,
 }
 
@@ -40,11 +67,18 @@ pub struct ExtendedGcsDef {
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct ExtendedProjDef {
+    /// EPSG code of the projected CRS.
     pub code: u16,
+    /// EPSG code of its geodetic datum (`0` if unknown).
     pub datum_epsg: u16,
+    /// Index into `EXTENDED_ELLIPSOIDS`.
     pub ell_idx: u16,
+    /// Index into `EXTENDED_HELMERTS`, or [`SHIFT_NONE`] for a WGS84-equivalent datum.
     pub shift_idx: u16,
+    /// Indices into `EXTENDED_PARAM_POOL` for the method's projection parameters
+    /// (same slot layout as [`crate::epsg::EpsgDef`]).
     pub p: [u16; 7],
+    /// Projection method.
     pub method: ExtMethod,
     /// 0 metres, 1 international feet, 2 US survey feet.
     pub unit: u8,
@@ -158,5 +192,5 @@ pub fn reverse_lookup(model: &CrsModel) -> Option<u16> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "epsg-extended"))]
 mod tests;

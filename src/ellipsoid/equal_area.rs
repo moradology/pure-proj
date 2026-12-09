@@ -3,20 +3,32 @@ use super::{Ellipsoid, authalic_q, conformal_m, lat_from_authalic_q, wrap_dlon};
 /// Ellipsoidal Albers Equal-Area Conic projection (e.g. EPSG:5070 CONUS Albers).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlbersEqualArea {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Central meridian (longitude of false origin), in radians.
     pub lon0: f64,
+    /// Cone constant `n` (Snyder 14-14), dimensionless.
     pub n: f64,
+    /// Snyder's constant `C = m1^2 + n * q1` (Snyder 14-13), dimensionless.
     pub c: f64,
+    /// Radius of the latitude of origin on the projected cone, in metres.
     pub rho0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl AlbersEqualArea {
+    /// Construct an Albers Equal-Area Conic projection on `ellip` with standard parallels
+    /// `lat1_deg`/`lat2_deg`, latitude of origin `lat0_deg` and central meridian `lon0_deg` (all in
+    /// degrees), and false easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat1_deg: f64,
@@ -108,25 +120,40 @@ impl AlbersEqualArea {
 /// EASE-Grid 2.0 at the poles).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LambertAzimuthalEqualArea {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Longitude of natural origin (centre), in radians.
     pub lon0: f64,
+    /// Latitude of natural origin (centre), in radians.
     pub lat0: f64,
     /// +1 north polar, -1 south polar, 0 oblique or equatorial.
     pub pole: i8,
+    /// Authalic `q` at the pole (`2` on a sphere).
     pub qp: f64,
+    /// Authalic sphere radius as a fraction of `a`: `sqrt(qp / 2)` (dimensionless).
     pub rq: f64,
+    /// Sine of the authalic latitude of the origin.
     pub sin_b1: f64,
+    /// Cosine of the authalic latitude of the origin.
     pub cos_b1: f64,
+    /// Snyder's oblique-aspect scaling constant `D` (Snyder 24-20; `1.0` in the polar aspects).
     pub d: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl LambertAzimuthalEqualArea {
+    /// Construct a Lambert Azimuthal Equal-Area projection on `ellip` with latitude/longitude of
+    /// origin `lat0_deg`/`lon0_deg` (degrees) and false easting/northing in CRS linear units (`unit`
+    /// defaults to metres). A `lat0_deg` within `1e-9` of `±90` selects the polar aspect.
     pub fn new(
         ellip: Ellipsoid,
         lat0_deg: f64,
@@ -260,21 +287,30 @@ impl LambertAzimuthalEqualArea {
 /// Completely separable in `(lon, lat)`: `x = f(lon)`, `y = g(lat)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CylindricalEqualArea {
+    /// Semi-major axis, in metres.
     pub a: f64,
+    /// First eccentricity.
     pub e: f64,
+    /// First eccentricity squared.
     pub e2: f64,
+    /// Central meridian, in radians.
     pub lon0: f64,
     /// `k0 = cos(lat_ts) / sqrt(1 - e^2 sin^2(lat_ts))`
     pub k0: f64,
     /// Authalic `q` at the pole (`2.0` on a sphere).
     pub qp: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl CylindricalEqualArea {
+    /// Construct a Cylindrical Equal-Area projection on `ellip` with latitude of true scale
+    /// `lat_ts_deg` and central meridian `lon0_deg` (degrees), and false easting/northing in CRS linear
+    /// units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat_ts_deg: f64,

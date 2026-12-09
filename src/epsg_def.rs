@@ -41,6 +41,7 @@ pub enum Method {
 }
 
 impl Method {
+    /// Decode a method from its `#[repr(u8)]` discriminant; values above 15 map to [`Method::Somerc`].
     #[inline]
     pub const fn from_u8(v: u8) -> Self {
         match v {
@@ -70,12 +71,16 @@ impl Method {
 /// `meta` packs `(method as u8) | (unit << 4) | (ellipsoid_idx << 6)`.
 #[derive(Debug, Clone, Copy)]
 pub struct CompactEpsgDef {
+    /// EPSG code of the projected CRS.
     pub code: u16,
+    /// Indices into the shared parameter table for each of the seven [`EpsgDef::p`] values.
     pub p: [u16; 7],
+    /// Packed method (bits 0-3), unit id (bits 4-5), and ellipsoid index (bits 6-7).
     pub meta: u8,
 }
 
 impl CompactEpsgDef {
+    /// Pack a definition. `unit` and `ell_idx` must fit in 2 bits; `method` must fit in 4 bits.
     #[inline]
     pub const fn new(code: u16, method: Method, unit: u8, ell_idx: u8, p: [u16; 7]) -> Self {
         assert!((method as u8) < 16, "CompactEpsgDef packs method in 4 bits");
@@ -86,21 +91,25 @@ impl CompactEpsgDef {
         }
     }
 
+    /// Projection method unpacked from `meta`.
     #[inline]
     pub const fn method(self) -> Method {
         Method::from_u8(self.meta & 0x0F)
     }
 
+    /// Unit id unpacked from `meta` (0 metres, 1 international feet, 2 US survey feet).
     #[inline]
     pub const fn unit(self) -> u8 {
         (self.meta >> 4) & 0x03
     }
 
+    /// Ellipsoid table index unpacked from `meta`.
     #[inline]
     pub const fn ellipsoid_idx(self) -> usize {
         ((self.meta >> 6) & 0x03) as usize
     }
 
+    /// Expand into a full [`EpsgDef`] by looking up the ellipsoid `(a, rf)` and parameter values in the shared tables.
     #[inline]
     pub fn expand(self, ellipsoids: &[(f64, f64)], params: &[f64]) -> EpsgDef {
         let (a, rf) = ellipsoids[self.ellipsoid_idx()];
@@ -126,13 +135,17 @@ impl CompactEpsgDef {
 /// One projected CRS. Angles are degrees; `x0`/`y0` are in the CRS's own units.
 #[derive(Debug, Clone, Copy)]
 pub struct EpsgDef {
+    /// EPSG code of the projected CRS.
     pub code: u16,
+    /// Projection method; determines the meaning of [`EpsgDef::p`].
     pub method: Method,
     /// 0 metres, 1 international feet, 2 US survey feet.
     pub unit: u8,
-    /// Semi-major axis and inverse flattening (0 for a sphere).
+    /// Semi-major axis in metres.
     pub a: f64,
+    /// Inverse flattening (0 for a sphere).
     pub rf: f64,
+    /// Method parameters (layout per [`Method`]); angles in degrees, `x0`/`y0` in CRS units.
     pub p: [f64; 7],
 }
 

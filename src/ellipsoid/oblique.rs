@@ -5,22 +5,38 @@ use super::{Ellipsoid, inverse_isometric_lat, wrap_dlon};
 /// Covers Dutch RD New (`EPSG:28992`), New Brunswick (`EPSG:2036`), Romania Stereo 70 (`EPSG:31700`), etc.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObliqueStereographic {
+    /// First eccentricity.
     pub e: f64,
+    /// Longitude of natural origin, in radians.
     pub lon0: f64,
+    /// Scale factor at the natural origin (dimensionless).
     pub k0: f64,
+    /// Radius of the conformal sphere `sqrt(rho0 * nu0)` at the origin, in metres.
     pub r: f64,
+    /// Exponent `n` mapping ellipsoidal to conformal-sphere longitude/latitude (EPSG 9809).
     pub n: f64,
+    /// Constant `c` of the ellipsoid-to-conformal-sphere mapping (EPSG 9809).
     pub c: f64,
+    /// Natural logarithm of `c`.
     pub ln_c: f64,
+    /// Conformal latitude of the origin on the conformal sphere, in radians.
     pub chi0: f64,
+    /// Sine of `chi0`.
     pub sin_chi0: f64,
+    /// Cosine of `chi0`.
     pub cos_chi0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl ObliqueStereographic {
+    /// Construct an Oblique Stereographic projection on `ellip` with latitude/longitude of natural
+    /// origin `lat0_deg`/`lon0_deg` (degrees), scale factor `k0` at the origin, and false
+    /// easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat0_deg: f64,
@@ -126,20 +142,34 @@ impl ObliqueStereographic {
 /// Covers Swiss CH1903+ / LV95 (`EPSG:2056`) and CH1903 / LV03 (`EPSG:21781`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwissObliqueMercator {
+    /// First eccentricity.
     pub e: f64,
+    /// Longitude of the projection centre, in radians.
     pub lon0: f64,
+    /// Exponent `alpha` mapping ellipsoidal longitude/isometric latitude to the sphere.
     pub alpha: f64,
+    /// Spherical latitude of the projection centre `b0`, in radians.
     pub b0: f64,
+    /// Sine of `b0`.
     pub sin_b0: f64,
+    /// Cosine of `b0`.
     pub cos_b0: f64,
+    /// Isometric-latitude offset constant `K` of the ellipsoid-to-sphere mapping.
     pub k: f64,
+    /// Radius of the projection sphere, in metres.
     pub r: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 impl SwissObliqueMercator {
+    /// Construct a Swiss Oblique Mercator projection on `ellip` with latitude/longitude of the
+    /// projection centre `lat0_deg`/`lon0_deg` (degrees) and false easting/northing in CRS linear
+    /// units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
         lat0_deg: f64,
@@ -236,40 +266,70 @@ impl SwissObliqueMercator {
 /// Hotine Oblique Mercator (`+proj=omerc`, EPSG Variant A `no_uoff = true` & Variant B `no_uoff = false`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HotineObliqueMercator {
+    /// First eccentricity.
     pub e: f64,
+    /// EPSG constant `A = a * B * k0 * sqrt(1 - e^2) / (1 - e^2 sin^2(lat0))`, in metres.
     pub big_a: f64,
+    /// EPSG constant `B` (aposphere exponent), dimensionless.
     pub big_b: f64,
+    /// EPSG constant `E`, dimensionless.
     pub big_e: f64,
+    /// Longitude of the natural origin `lambda0` (where the initial line crosses the aposphere
+    /// equator), in radians.
     pub lon0: f64,
+    /// Azimuth `gamma0` of the initial line at the aposphere equator, in radians.
     pub gamma0: f64,
+    /// Sine of `gamma0`.
     pub sin_gamma0: f64,
+    /// Cosine of `gamma0`.
     pub cos_gamma0: f64,
+    /// Azimuth of the initial line at the projection centre, in radians.
     pub alpha_c: f64,
+    /// Angle from the rectified grid to the skew (oblique) grid, in radians.
     pub gamma_c: f64,
+    /// Sine of `gamma_c`.
     pub sin_gamma_c: f64,
+    /// Cosine of `gamma_c`.
     pub cos_gamma_c: f64,
+    /// Distance `u_c` along the initial line from the natural origin to the projection centre, in
+    /// metres (`0.0` for Variant A).
     pub u_c: f64,
+    /// `true` for EPSG Variant A (false origin at the natural origin), `false` for Variant B
+    /// (false origin at the projection centre).
     pub no_uoff: bool,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 /// Parameters for constructing a [`HotineObliqueMercator`] projection.
 #[derive(Debug, Clone, Copy)]
 pub struct HotineObliqueMercatorParams {
+    /// Ellipsoid of the projection.
     pub ellip: Ellipsoid,
+    /// Latitude of the projection centre, in degrees.
     pub lat0_deg: f64,
+    /// Longitude of the projection centre, in degrees.
     pub lonc_deg: f64,
+    /// Azimuth of the initial line at the projection centre, in degrees.
     pub alpha_deg: f64,
+    /// Angle from the rectified grid to the skew grid, in degrees.
     pub gamma_deg: f64,
+    /// Scale factor on the initial line (dimensionless).
     pub k0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// `true` for EPSG Variant A (`+no_uoff`), `false` for Variant B.
     pub no_uoff: bool,
 }
 
 impl HotineObliqueMercator {
+    /// Construct a Hotine Oblique Mercator projection from `params` (`unit` defaults to metres).
     pub fn new(params: HotineObliqueMercatorParams) -> Self {
         let HotineObliqueMercatorParams {
             ellip,
@@ -414,8 +474,11 @@ impl HotineObliqueMercator {
 /// Projected coordinates `(x, y)` are `(rlon_deg, rlat_deg)` in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RotatedPole {
+    /// Latitude of the rotated grid's north pole in geographic coordinates, in degrees.
     pub grid_north_pole_lat: f64,
+    /// Longitude of the rotated grid's north pole in geographic coordinates, in degrees.
     pub grid_north_pole_lon: f64,
+    /// Longitude of the true north pole in the rotated grid, in degrees.
     pub north_pole_grid_lon: f64,
     sin_phi_p: f64,
     cos_phi_p: f64,
@@ -424,6 +487,8 @@ pub struct RotatedPole {
 }
 
 impl RotatedPole {
+    /// Construct a CF rotated pole from `grid_north_pole_latitude`, `grid_north_pole_longitude`,
+    /// and `north_pole_grid_longitude` (all in degrees).
     pub fn new(
         grid_north_pole_lat_deg: f64,
         grid_north_pole_lon_deg: f64,
@@ -493,36 +558,61 @@ impl RotatedPole {
 /// Krovak pseudo-oblique conformal conic (`EPSG:5514` East-North & `EPSG:5513` / `2065` / `5221`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Krovak {
+    /// First eccentricity.
     pub e: f64,
+    /// Longitude of origin, in radians.
     pub lon0: f64,
+    /// EPSG constant `B` (Gaussian sphere exponent), dimensionless.
     pub alpha: f64,
+    /// Sine of the cone axis azimuth `alpha_c` (co-latitude of the cone axis).
     pub sin_alpha_c: f64,
+    /// Cosine of the cone axis azimuth `alpha_c`.
     pub cos_alpha_c: f64,
+    /// Latitude of the pseudo standard parallel, in radians.
     pub s0: f64,
+    /// Natural logarithm of the EPSG constant `t0` (written `K` in some sources) of the
+    /// ellipsoid-to-sphere mapping.
     pub ln_k: f64,
+    /// Cone constant `n = sin(s0)`, dimensionless.
     pub n: f64,
+    /// Radius of the pseudo standard parallel on the cone (includes `k0`), in metres.
     pub rho0: f64,
+    /// `true` for the East-North axis order (`EPSG:5514`), `false` for the classic
+    /// south-west-oriented Krovak axes (`EPSG:5513`).
     pub east_north: bool,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
     pub unit: f64,
 }
 
 /// Parameters for constructing a [`Krovak`] projection.
 #[derive(Debug, Clone, Copy)]
 pub struct KrovakParams {
+    /// Ellipsoid of the projection.
     pub ellip: Ellipsoid,
+    /// Latitude of the projection centre, in degrees.
     pub lat0_deg: f64,
+    /// Longitude of origin, in degrees.
     pub lon0_deg: f64,
+    /// Co-latitude of the cone axis (azimuth `alpha_c`), in degrees.
     pub azimuth_deg: f64,
+    /// Latitude of the pseudo standard parallel, in degrees.
     pub pseudo_std_parallel_deg: f64,
+    /// Scale factor on the pseudo standard parallel (dimensionless).
     pub k0: f64,
+    /// False easting, in CRS linear units.
     pub false_easting: f64,
+    /// False northing, in CRS linear units.
     pub false_northing: f64,
+    /// `true` for the East-North axis order (`EPSG:5514`), `false` for the classic Krovak axes.
     pub east_north: bool,
 }
 
 impl Krovak {
+    /// Construct a Krovak projection from `params` (`unit` defaults to metres).
     pub fn new(params: KrovakParams) -> Self {
         let KrovakParams {
             ellip,

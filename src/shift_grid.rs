@@ -384,36 +384,43 @@ impl ShiftGrid {
         self.0.id
     }
 
+    /// Longitude of the grid's western edge in degrees (the first node column when `pixel_is_point`, otherwise half a step west of it).
     #[inline]
     pub fn west_deg(&self) -> f64 {
         self.0.lat.west
     }
 
+    /// Latitude of the grid's northern edge in degrees (the first node row when `pixel_is_point`, otherwise half a step north of it).
     #[inline]
     pub fn north_deg(&self) -> f64 {
         self.0.lat.north
     }
 
+    /// Node spacing in longitude, in degrees.
     #[inline]
     pub fn step_lon_deg(&self) -> f64 {
         self.0.lat.step_lon
     }
 
+    /// Node spacing in latitude, in degrees (positive; rows run north to south).
     #[inline]
     pub fn step_lat_deg(&self) -> f64 {
         self.0.lat.step_lat
     }
 
+    /// Number of node columns.
     #[inline]
     pub fn width(&self) -> usize {
         self.0.lat.width
     }
 
+    /// Number of node rows.
     #[inline]
     pub fn height(&self) -> usize {
         self.0.lat.height
     }
 
+    /// Whether `west_deg`/`north_deg` address node centres (`true`) or the outer cell edges (`false`).
     #[inline]
     pub fn pixel_is_point(&self) -> bool {
         self.0.lat.pixel_is_point
@@ -587,6 +594,7 @@ impl VerticalDatum {
         }
     }
 
+    /// Canonical lowercase name of this datum (one of [`Self::NAMES`]).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ellipsoid => "ellipsoid",

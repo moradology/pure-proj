@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-#![warn(missing_debug_implementations)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![warn(missing_docs, missing_debug_implementations)]
 #![warn(unreachable_pub)]
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
@@ -37,6 +38,7 @@
 //! ```
 
 mod affine;
+/// The [`CrsModel`] enum, EPSG/GeoKeys resolution, point and bbox transforms, and [`ProjError`].
 pub mod crs;
 pub mod datum;
 mod edge_bounds;
@@ -44,7 +46,16 @@ pub(crate) mod ellipsoid;
 pub mod epsg;
 mod epsg_def;
 pub mod epsg_extended;
+#[cfg(feature = "epsg-extended")]
+#[cfg_attr(docsrs, doc(cfg(feature = "epsg-extended")))]
+/// Generated datum-shifted EPSG tables (PROJ 9.8.1 / EPSG v12.029) backing [`epsg_extended`].
+///
+/// Requires the default-on `epsg-extended` feature. Regenerate with
+/// `scripts/gen_epsg_table.py --extended-only`; do not edit by hand.
 pub mod epsg_extended_table;
+/// Generated core projected EPSG table (PROJ 9.8.1 / EPSG v12.029) backing [`lookup_epsg`].
+///
+/// Regenerate with `scripts/gen_epsg_table.py --core-only`; do not edit by hand.
 pub mod epsg_table;
 pub(crate) mod gcp;
 pub mod geodesic;
@@ -54,6 +65,7 @@ pub mod mercator;
 pub(crate) mod parse;
 mod projection_spec;
 #[cfg(feature = "projjson")]
+#[cfg_attr(docsrs, doc(cfg(feature = "projjson")))]
 pub mod projjson;
 pub mod rpc;
 pub mod shift_grid;

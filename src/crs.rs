@@ -62,20 +62,32 @@ impl std::fmt::Display for TransformFailure {
     }
 }
 
+/// Errors returned by CRS construction and coordinate transforms.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ProjError {
+    /// The CRS described by the GeoTIFF GeoKeys (or other input) is not supported.
     #[error(
         "unsupported CRS: {reason} (GeoKeys: projected={projected:?}, geographic={geographic:?}, coord_trans={coord_trans:?})"
     )]
     UnsupportedCrs {
+        /// Human-readable explanation of why the CRS is unsupported.
         reason: String,
+        /// ProjectedCSTypeGeoKey (3072) EPSG code, if present.
         projected: Option<u16>,
+        /// GeographicTypeGeoKey (2048) EPSG code, if present.
         geographic: Option<u16>,
+        /// ProjCoordTransGeoKey (3075) coordinate transformation code, if present.
         coord_trans: Option<u16>,
     },
+    /// A CRS string (EPSG code, PROJ string, or WKT) could not be parsed or is unsupported.
     #[error("unsupported CRS '{input}': {reason}")]
-    InvalidCrsString { input: String, reason: String },
+    InvalidCrsString {
+        /// The CRS string as supplied by the caller.
+        input: String,
+        /// Human-readable explanation of the failure.
+        reason: String,
+    },
     /// A WKT input exceeded a parser resource budget (size, depth, or node count).
     #[error("{limit}")]
     WktLimitExceeded {
@@ -182,39 +194,64 @@ impl LonDomain {
 /// Closed-form source CRS model built once per COG from its GeoTIFF GeoKeys.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CrsModel {
+    /// Spherical Web Mercator (`EPSG:3857`), in metres.
     Epsg3857,
     /// WGS84 Ellipsoidal World Mercator (`EPSG:3395`).
     WorldMercator,
+    /// WGS84 geographic longitude/latitude in degrees (`EPSG:4326`).
     Geographic,
+    /// Transverse Mercator (including UTM).
     TransverseMercator(TransverseMercator),
+    /// Albers Equal Area Conic.
     Albers(AlbersEqualArea),
+    /// Lambert Conformal Conic (1SP or 2SP).
     LambertConformalConic(LambertConformalConic),
+    /// Polar Stereographic (variant A or B).
     PolarStereographic(PolarStereographic),
+    /// Lambert Azimuthal Equal Area.
     Laea(LambertAzimuthalEqualArea),
+    /// Sinusoidal projection.
     Sinusoidal(Sinusoidal),
+    /// Lambert Cylindrical Equal Area.
     CylindricalEqualArea(CylindricalEqualArea),
+    /// Equal Earth projection.
     EqualEarth(EqualEarth),
+    /// Mollweide equal-area pseudocylindrical projection.
     Mollweide(Mollweide),
+    /// Equidistant Cylindrical / Plate Carree.
     Equirectangular(Equirectangular),
+    /// Ellipsoidal Mercator (variant A or B) with configurable parameters.
     Mercator(Mercator),
+    /// Oblique Stereographic (EPSG method 9809).
     ObliqueStereographic(ObliqueStereographic),
+    /// Swiss Oblique Mercator (EPSG method 9815).
     SwissObliqueMercator(SwissObliqueMercator),
+    /// Geostationary satellite view projection.
     Geostationary(Geostationary),
+    /// Hotine Oblique Mercator (variant A or B).
     HotineObliqueMercator(HotineObliqueMercator),
+    /// Rotated-pole geographic grid (e.g. CF `rotated_latitude_longitude`), in degrees.
     RotatedPole(RotatedPole),
+    /// Krovak (EPSG method 9819), e.g. S-JTSK.
     Krovak(Krovak),
     /// Any CRS defined on a non-WGS84 datum, bridged to WGS84 via a 7-parameter Helmert shift.
     DatumShifted {
+        /// The CRS model on the source datum.
         inner: Box<CrsModel>,
+        /// 7-parameter Helmert transform from the source datum to WGS84.
         helmert: HelmertTransform,
     },
     /// Any CRS bridged to WGS84 through a horizontal shift grid (#789). Outside the grid the
     /// `helmert` fallback (or no shift, when `None`) applies, unless `strict`: then points the
     /// grid does not cover have no position (NaN).
     GridShifted {
+        /// The CRS model on the source datum.
         inner: Box<CrsModel>,
+        /// Horizontal shift grid (source datum to WGS84).
         grid: Arc<ShiftGrid>,
+        /// Helmert fallback applied outside the grid; `None` means no shift there.
         helmert: Option<HelmertTransform>,
+        /// When `true`, points outside the grid have no position (NaN) instead of using the fallback.
         strict: bool,
     },
 }
@@ -2227,6 +2264,7 @@ pub(crate) fn build_geostationary_from_metres(
 }
 
 impl EpsgDef {
+    /// Build the closed-form [`CrsModel`] for this table entry (outputs in the CRS's own linear units).
     pub fn to_model(&self) -> CrsModel {
         build_projected_model_in_crs_units(
             self.method,

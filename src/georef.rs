@@ -48,30 +48,47 @@ pub fn is_geographic_epsg(code: u16) -> bool {
 /// Raw GeoTIFF GeoKeys extracted from IFD 0 for closed-form CRS construction.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GeoKeys {
+    /// GTModelTypeGeoKey (1024): 1 projected, 2 geographic, 3 geocentric.
     pub model_type: Option<u16>,
+    /// GTRasterTypeGeoKey (1025): 1 PixelIsArea, 2 PixelIsPoint.
     pub raster_type: Option<u16>,
+    /// GeographicTypeGeoKey (2048): EPSG geographic CRS code; `32767` is user-defined.
     pub geographic_type: Option<u16>,
     /// VerticalGeoKey (4096), including the 3D geographic CRS for ellipsoidal height.
     pub vertical_type: Option<u16>,
     /// VerticalUnitsGeoKey (4099): 9001 metre, 9002 foot, 9003 US survey foot.
     pub vertical_units: Option<u16>,
+    /// ProjectedCSTypeGeoKey (3072): EPSG projected CRS code; `32767` is user-defined.
     pub projected_cs_type: Option<u16>,
     /// ProjectionGeoKey (3074); `32767` is user-defined.
     pub projection_code: Option<u16>,
+    /// ProjCoordTransGeoKey (3075): GeoTIFF coordinate transformation (projection method) code.
     pub proj_coord_trans: Option<u16>,
+    /// ProjLinearUnitsGeoKey (3076): EPSG linear unit code (9001 metre, 9002 foot, 9003 US survey foot).
     pub proj_linear_units: Option<u16>,
+    /// GeogSemiMajorAxisGeoKey (2057), in the geographic linear units (normally metres).
     pub semi_major_axis: Option<f64>,
     /// GeogSemiMinorAxisGeoKey (2058).
     pub semi_minor_axis: Option<f64>,
+    /// GeogInvFlatteningGeoKey (2059).
     pub inv_flattening: Option<f64>,
+    /// ProjStdParallel1GeoKey (3078), in the geographic angular units (normally degrees).
     pub std_parallel_1: Option<f64>,
+    /// ProjStdParallel2GeoKey (3079), in the geographic angular units (normally degrees).
     pub std_parallel_2: Option<f64>,
+    /// ProjNatOriginLongGeoKey (3080), in the geographic angular units (normally degrees).
     pub nat_origin_long: Option<f64>,
+    /// ProjNatOriginLatGeoKey (3081), in the geographic angular units (normally degrees).
     pub nat_origin_lat: Option<f64>,
+    /// ProjFalseEastingGeoKey (3082), in the projected linear units.
     pub false_easting: Option<f64>,
+    /// ProjFalseNorthingGeoKey (3083), in the projected linear units.
     pub false_northing: Option<f64>,
+    /// ProjCenterLongGeoKey (3088), in the geographic angular units (normally degrees).
     pub center_long: Option<f64>,
+    /// ProjCenterLatGeoKey (3089), in the geographic angular units (normally degrees).
     pub center_lat: Option<f64>,
+    /// ProjScaleAtNatOriginGeoKey (3092): dimensionless scale factor.
     pub scale_at_nat_origin: Option<f64>,
     /// GeogGeodeticDatumGeoKey (2050).
     pub geodetic_datum: Option<u16>,
@@ -85,12 +102,15 @@ pub struct GeoKeys {
     pub ellipsoid: Option<u16>,
     /// ProjFalseOriginLongGeoKey (3084) and ProjFalseOriginLatGeoKey (3085).
     pub false_origin_long: Option<f64>,
+    /// ProjFalseOriginLatGeoKey (3085).
     pub false_origin_lat: Option<f64>,
     /// ProjFalseOriginEastingGeoKey (3086) and ProjFalseOriginNorthingGeoKey (3087).
     pub false_origin_easting: Option<f64>,
+    /// ProjFalseOriginNorthingGeoKey (3087).
     pub false_origin_northing: Option<f64>,
     /// ProjCenterEastingGeoKey (3090) and ProjCenterNorthingGeoKey (3091).
     pub center_easting: Option<f64>,
+    /// ProjCenterNorthingGeoKey (3091).
     pub center_northing: Option<f64>,
     /// ProjScaleAtCenterGeoKey (3093).
     pub scale_at_center: Option<f64>,
@@ -118,20 +138,33 @@ const AFFINE_RESIDUAL_THRESHOLD_PX: f64 = 0.05;
 /// `1, u, v, u^2, u*v, v^2, u^3, u^2*v, u*v^2, v^3`
 #[derive(Debug, Clone, PartialEq)]
 pub struct GcpPoly {
+    /// Polynomial order (1, 2, or 3).
     pub order: u8,
     // Forward: pixel (col, row) -> CRS (x, y)
+    /// Mean pixel column used to normalize the forward input: `u = (col - u_mean) / u_scale`.
     pub u_mean: f64,
+    /// Pixel column scale used to normalize the forward input.
     pub u_scale: f64,
+    /// Mean pixel row used to normalize the forward input: `v = (row - v_mean) / v_scale`.
     pub v_mean: f64,
+    /// Pixel row scale used to normalize the forward input.
     pub v_scale: f64,
+    /// Forward coefficients producing CRS `x` from the monomial basis in `(u, v)`.
     pub fwd_x: [f64; 10],
+    /// Forward coefficients producing CRS `y` from the monomial basis in `(u, v)`.
     pub fwd_y: [f64; 10],
     // Inverse: CRS (x, y) -> pixel (col, row)
+    /// Mean CRS `x` used to normalize the inverse input: `xn = (x - x_mean) / x_scale`.
     pub x_mean: f64,
+    /// CRS `x` scale used to normalize the inverse input.
     pub x_scale: f64,
+    /// Mean CRS `y` used to normalize the inverse input: `yn = (y - y_mean) / y_scale`.
     pub y_mean: f64,
+    /// CRS `y` scale used to normalize the inverse input.
     pub y_scale: f64,
+    /// Inverse coefficients producing pixel column from the monomial basis in `(xn, yn)`.
     pub inv_c: [f64; 10],
+    /// Inverse coefficients producing pixel row from the monomial basis in `(xn, yn)`.
     pub inv_r: [f64; 10],
 }
 
@@ -471,22 +504,39 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
 /// `(0, 0)` unless `pixel_is_area` is `true` (GDAL `RPC_PIXEL_IS_AREA=YES`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RpcCoeffs {
+    /// Expected bias error in metres (`ERR_BIAS`).
     pub err_bias: f64,
+    /// Expected random error in metres (`ERR_RAND`).
     pub err_rand: f64,
+    /// Line (row) offset in pixels (`LINE_OFF`).
     pub line_off: f64,
+    /// Sample (column) offset in pixels (`SAMP_OFF`).
     pub samp_off: f64,
+    /// Latitude offset in degrees (`LAT_OFF`).
     pub lat_off: f64,
+    /// Longitude offset in degrees (`LONG_OFF`).
     pub long_off: f64,
+    /// Height offset in metres above the WGS84 ellipsoid (`HEIGHT_OFF`).
     pub height_off: f64,
+    /// Line scale in pixels (`LINE_SCALE`).
     pub line_scale: f64,
+    /// Sample scale in pixels (`SAMP_SCALE`).
     pub samp_scale: f64,
+    /// Latitude scale in degrees (`LAT_SCALE`).
     pub lat_scale: f64,
+    /// Longitude scale in degrees (`LONG_SCALE`).
     pub long_scale: f64,
+    /// Height scale in metres (`HEIGHT_SCALE`).
     pub height_scale: f64,
+    /// Line numerator polynomial coefficients (`LINE_NUM_COEFF`, RPC00B term order).
     pub line_num_coeff: [f64; 20],
+    /// Line denominator polynomial coefficients (`LINE_DEN_COEFF`, RPC00B term order).
     pub line_den_coeff: [f64; 20],
+    /// Sample numerator polynomial coefficients (`SAMP_NUM_COEFF`, RPC00B term order).
     pub samp_num_coeff: [f64; 20],
+    /// Sample denominator polynomial coefficients (`SAMP_DEN_COEFF`, RPC00B term order).
     pub samp_den_coeff: [f64; 20],
+    /// When `true`, `(0.0, 0.0)` is the top-left corner of pixel `(0, 0)` instead of its center.
     pub pixel_is_area: bool,
 }
 

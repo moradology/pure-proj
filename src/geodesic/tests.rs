@@ -470,3 +470,16 @@ fn geodesic_equatorial_meridional_and_antipodal_symmetry() {
     let rev = geodesic_inverse(139.6917, 35.6895, -74.006, 40.7128);
     assert!((fwd.distance_m - rev.distance_m).abs() < DIST_TOL_M);
 }
+
+#[test]
+fn clamp_nonneg_never_returns_negative_zero() {
+    for v in [-0.0, 0.0, -1.0, f64::NEG_INFINITY, f64::NAN] {
+        let c = clamp_nonneg(v);
+        assert_eq!(c, 0.0);
+        assert!(c.is_sign_positive(), "{v} -> {c:?}");
+    }
+    assert_eq!(clamp_nonneg(2.5), 2.5);
+    // Exact equatorial antipodes go over the pole: half the meridian, never 0.
+    let d = geodesic_inverse(0.0, 0.0, 180.0, 0.0).distance_m;
+    assert!((d - 20_003_931.458_625).abs() < 1e-3, "{d}");
+}
