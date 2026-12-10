@@ -3,19 +3,28 @@
 //! identity, and datum-shifted batch paths.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use pure_proj::{CrsModel, LinearUnit};
 
 struct CountingAlloc;
 
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+    static ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+}
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        let _ = COUNTING.try_with(|c| {
+            if c.get() {
+                c.set(false);
+                let _ = ALLOC_COUNT.try_with(|n| n.set(n.get() + 1));
+                let _ = ALLOC_BYTES.try_with(|b| b.set(b.get() + layout.size()));
+                c.set(true);
+            }
+        });
         unsafe { System.alloc(layout) }
     }
 
@@ -27,28 +36,31 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
+fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    ALLOC_COUNT.with(|n| n.set(0));
+    ALLOC_BYTES.with(|b| b.set(0));
+    COUNTING.with(|c| c.set(true));
+    let out = f();
+    COUNTING.with(|c| c.set(false));
+    let count = ALLOC_COUNT.with(Cell::get);
+    let bytes = ALLOC_BYTES.with(Cell::get);
+    (out, count, bytes)
+}
+
 fn assert_zero_alloc(label: &str, src: &CrsModel, dst: &CrsModel, pts: &[[f64; 2]]) {
     let tr = src.transformer_to(dst);
     let mut aos = pts.to_vec();
     let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
     let mut ys: Vec<f64> = pts.iter().map(|p| p[1]).collect();
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    let ok_aos = tr.points(&mut aos);
-    let aos_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let aos_bytes = ALLOC_BYTES.load(Ordering::SeqCst);
+    let (ok_aos, aos_allocs, aos_bytes) = measure_allocs(|| tr.points(&mut aos));
     assert_eq!(
         (aos_allocs, aos_bytes),
         (0, 0),
         "{label}: points() allocated {aos_allocs} times ({aos_bytes} bytes)"
     );
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    let ok_soa = tr.points_soa(&mut xs, &mut ys);
-    let soa_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let soa_bytes = ALLOC_BYTES.load(Ordering::SeqCst);
+    let (ok_soa, soa_allocs, soa_bytes) = measure_allocs(|| tr.points_soa(&mut xs, &mut ys));
     assert_eq!(
         (soa_allocs, soa_bytes),
         (0, 0),
@@ -62,11 +74,7 @@ fn assert_zero_alloc(label: &str, src: &CrsModel, dst: &CrsModel, pts: &[[f64; 2
             .iter()
             .map(|&[x, y]| geo_types::coord! { x: x, y: y })
             .collect();
-        ALLOC_COUNT.store(0, Ordering::SeqCst);
-        ALLOC_BYTES.store(0, Ordering::SeqCst);
-        let ok_coords = tr.coords(&mut coords);
-        let c_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-        let c_bytes = ALLOC_BYTES.load(Ordering::SeqCst);
+        let (ok_coords, c_allocs, c_bytes) = measure_allocs(|| tr.coords(&mut coords));
         assert_eq!(
             (c_allocs, c_bytes),
             (0, 0),
