@@ -160,17 +160,29 @@ fn walk_edge_bounds_samples_corners_and_curved_interior_edges() {
 }
 
 #[test]
-fn walk_edge_bounds_steps_zero_avoids_division_by_zero() {
+fn walk_edge_bounds_steps_zero_clamps_to_one_and_visits_all_corners() {
     let mut visited = Vec::new();
     let acc = walk_edge_bounds(100.0, 50.0, 0, 1000.0, |c, r| {
         visited.push((c, r));
         Some((c, r))
     });
-    assert_eq!(visited.len(), 4);
+    assert_eq!(visited.len(), 8);
+    assert!(visited.contains(&(0.0, 0.0)));
+    assert!(visited.contains(&(100.0, 0.0)));
+    assert!(visited.contains(&(0.0, 50.0)));
+    assert!(visited.contains(&(100.0, 50.0)));
     assert!(acc.is_valid());
     assert!(acc.all_ok);
     assert!(!acc.crosses_seam);
     assert_eq!(acc.bounds(), [0.0, 0.0, 100.0, 50.0]);
+
+    // Regression: with a non-axis-aligned / sheared projection, omitting the
+    // `(width, height)` corner when `steps == 0` previously underestimated `max_x`.
+    let sheared = walk_edge_bounds(1.0, 1.0, 0, 1000.0, |x, y| Some((x + y, y)));
+    assert!(sheared.is_valid());
+    assert!(sheared.all_ok);
+    assert!(!sheared.crosses_seam);
+    assert_eq!(sheared.bounds(), [0.0, 0.0, 2.0, 1.0]);
 }
 
 #[test]

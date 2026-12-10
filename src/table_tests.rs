@@ -543,4 +543,21 @@ mod epsg_counts {
             assert!(n >= 3_280, "only {n} core EPSG codes resolve");
         }
     }
+
+    /// Regression: `package.include` in `Cargo.toml` must include the CSV fixtures
+    /// embedded by unit tests via `include_str!` so `cargo test --lib` compiles from
+    /// an unpacked crate archive.
+    #[test]
+    fn cargo_toml_package_include_contains_embedded_test_fixtures() {
+        const MANIFEST: &str = include_str!("../Cargo.toml");
+        for path in [
+            "\"/tests/data/epsg_reference.csv\"",
+            "\"/tests/data/extended_epsg_reference.csv\"",
+        ] {
+            assert!(
+                MANIFEST.contains(path),
+                "Cargo.toml package.include must list {path}"
+            );
+        }
+    }
 }
