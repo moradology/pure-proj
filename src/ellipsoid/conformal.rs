@@ -20,7 +20,12 @@ pub(crate) fn sinh_cosh_fast(x: f64) -> (f64, f64) {
         (s, c)
     } else {
         let s = x.sinh();
-        (s, (1.0 + s * s).sqrt())
+        let c = if s.abs() < 1e150 {
+            (1.0 + s * s).sqrt()
+        } else {
+            s.abs()
+        };
+        (s, c)
     }
 }
 
@@ -198,8 +203,7 @@ impl TransverseMercator {
         let xi_p = xi - d_xi;
         let eta_p = eta - d_eta;
         let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
-        let sinh_eta_p = eta_p.sinh();
-        let cosh_eta_p = (1.0 + sinh_eta_p * sinh_eta_p).sqrt();
+        let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
         let sin_chi = sin_xi_p / cosh_eta_p;
         let chi = sin_chi.asin();
         let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
