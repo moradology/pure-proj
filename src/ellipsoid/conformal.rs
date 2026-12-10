@@ -7,31 +7,37 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransverseMercator {
     /// Central meridian (longitude of natural origin), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Scale factor on the central meridian (dimensionless).
-    pub k0: f64,
+    pub(crate) k0: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Rectifying radius `A` (meridian arc per radian of rectifying latitude), in metres.
-    pub rect_a: f64,
+    pub(crate) rect_a: f64,
     /// Krüger forward series coefficients (conformal → transverse Mercator).
-    pub alpha: [f64; 4],
+    pub(crate) alpha: [f64; 4],
     /// Krüger inverse series coefficients (transverse Mercator → conformal).
-    pub beta: [f64; 4],
+    pub(crate) beta: [f64; 4],
     /// Series coefficients taking conformal latitude back to geodetic latitude.
-    pub delta: [f64; 4],
+    pub(crate) delta: [f64; 4],
     /// Projected northing (metres, including `k0`) of the latitude of origin on the central meridian,
     /// subtracted from all northings; `0.0` when the origin is on the equator.
-    pub m0: f64,
+    pub(crate) m0: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl TransverseMercator {
+    /// Scale factor on the central meridian.
+    #[inline]
+    pub fn k0(&self) -> f64 {
+        self.k0
+    }
+
     /// Construct a Transverse Mercator projection on `ellip` with central meridian `lon0_deg`,
     /// latitude of origin `lat0_deg` (degrees), scale factor `k0` on the central meridian, and false
     /// easting/northing in CRS linear units (`unit` defaults to metres).
@@ -172,23 +178,23 @@ impl TransverseMercator {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LambertConformalConic {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Central meridian (longitude of false origin), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Cone constant `n` (Snyder 15-8), dimensionless.
-    pub n: f64,
+    pub(crate) n: f64,
     /// Snyder's constant `F` (Snyder 15-10), dimensionless; includes `k0` for 1SP variants.
-    pub f_const: f64,
+    pub(crate) f_const: f64,
     /// Radius of the latitude of origin on the projected cone, in metres.
-    pub rho0: f64,
+    pub(crate) rho0: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl LambertConformalConic {
@@ -324,22 +330,22 @@ impl LambertConformalConic {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PolarStereographic {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Straight vertical longitude (central meridian), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// `true` for the south polar aspect, `false` for the north polar aspect.
-    pub south: bool,
+    pub(crate) south: bool,
     /// Radial scale `rho / t`, in metres: projected distance from the pole is
     /// `scale_factor * t(lat)`. Folds in `a` and the scale at the pole / latitude of true scale.
-    pub scale_factor: f64,
+    pub(crate) scale_factor: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl PolarStereographic {
@@ -450,17 +456,17 @@ impl PolarStereographic {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mercator {
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Central meridian, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// `a * k0` (metres)
-    pub ak: f64,
+    pub(crate) ak: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl Mercator {

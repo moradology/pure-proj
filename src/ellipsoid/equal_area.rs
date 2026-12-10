@@ -4,25 +4,25 @@ use super::{Ellipsoid, authalic_q, conformal_m, lat_from_authalic_q, wrap_dlon};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlbersEqualArea {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Central meridian (longitude of false origin), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Cone constant `n` (Snyder 14-14), dimensionless.
-    pub n: f64,
+    pub(crate) n: f64,
     /// Snyder's constant `C = m1^2 + n * q1` (Snyder 14-13), dimensionless.
-    pub c: f64,
+    pub(crate) c: f64,
     /// Radius of the latitude of origin on the projected cone, in metres.
-    pub rho0: f64,
+    pub(crate) rho0: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl AlbersEqualArea {
@@ -121,33 +121,33 @@ impl AlbersEqualArea {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LambertAzimuthalEqualArea {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Longitude of natural origin (centre), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Latitude of natural origin (centre), in radians.
-    pub lat0: f64,
+    pub(crate) lat0: f64,
     /// +1 north polar, -1 south polar, 0 oblique or equatorial.
-    pub pole: i8,
+    pub(crate) pole: i8,
     /// Authalic `q` at the pole (`2` on a sphere).
-    pub qp: f64,
+    pub(crate) qp: f64,
     /// Authalic sphere radius as a fraction of `a`: `sqrt(qp / 2)` (dimensionless).
-    pub rq: f64,
+    pub(crate) rq: f64,
     /// Sine of the authalic latitude of the origin.
-    pub sin_b1: f64,
+    pub(crate) sin_b1: f64,
     /// Cosine of the authalic latitude of the origin.
-    pub cos_b1: f64,
+    pub(crate) cos_b1: f64,
     /// Snyder's oblique-aspect scaling constant `D` (Snyder 24-20; `1.0` in the polar aspects).
-    pub d: f64,
+    pub(crate) d: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl LambertAzimuthalEqualArea {
@@ -288,23 +288,23 @@ impl LambertAzimuthalEqualArea {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CylindricalEqualArea {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Central meridian, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// `k0 = cos(lat_ts) / sqrt(1 - e^2 sin^2(lat_ts))`
-    pub k0: f64,
+    pub(crate) k0: f64,
     /// Authalic `q` at the pole (`2.0` on a sphere).
-    pub qp: f64,
+    pub(crate) qp: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl CylindricalEqualArea {

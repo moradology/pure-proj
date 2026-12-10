@@ -1,8 +1,9 @@
-//! Pure Web Mercator (`EPSG:3857`) tile coordinate and projection helpers.
-//!
-//! Zero external dependencies; one canonical [`TileCoord`] and Web Mercator math definition.
+//! Web Mercator (`EPSG:3857`) XYZ tile addressing and projection helpers: [`TileCoord`],
+//! tile bounds and ground resolution, and mapping tile-space metres into any [`CrsModel`].
 
 use std::f64::consts::FRAC_PI_2;
+
+use crate::{Bounds, CrsModel};
 
 /// Spherical Web Mercator (EPSG:3857) semi-major radius in meters.
 pub const WEB_MERCATOR_R: f64 = 6_378_137.0;
@@ -14,32 +15,47 @@ pub const WEB_MERCATOR_MAX_LAT: f64 = 85.051_128_779_806_59;
 /// Maximum supported XYZ zoom level.
 ///
 /// Tile columns/rows are `u32`, so zoom 32 is the deepest level whose full `2^z x 2^z` tile
-/// grid is addressable. [`TileCoord::new`] and [`tile_bounds_3857_checked`] reject deeper zooms.
+/// grid is addressable. [`TileCoord::new`] rejects deeper zooms.
 pub const MAX_TILE_ZOOM: u8 = 32;
 
-/// XYZ slippy-map tile address `(z, x, y)`.
+/// A valid XYZ slippy-map tile address `(z, x, y)`: `z <= MAX_TILE_ZOOM` and `x`, `y` inside
+/// the `2^z x 2^z` grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileCoord {
-    /// Zoom level (`0..=`[`MAX_TILE_ZOOM`] for a valid tile).
-    pub z: u8,
-    /// Tile column, `0..2^z`, increasing eastward.
-    pub x: u32,
-    /// Tile row, `0..2^z`, increasing southward.
-    pub y: u32,
+    z: u8,
+    x: u32,
+    y: u32,
 }
 
 impl TileCoord {
-    /// Construct a validated tile address, returning `None` when `z > MAX_TILE_ZOOM` or when
-    /// `x` / `y` lie outside the `2^z x 2^z` tile grid.
+    /// A tile address, or `None` when `z > MAX_TILE_ZOOM` or `x` / `y` lie outside the
+    /// `2^z x 2^z` tile grid.
     #[inline]
     pub const fn new(z: u8, x: u32, y: u32) -> Option<Self> {
         let t = Self { z, x, y };
         if t.is_valid() { Some(t) } else { None }
     }
 
-    /// `true` if `z <= MAX_TILE_ZOOM` and `x`, `y` are inside the `2^z x 2^z` tile grid.
+    /// Zoom level.
     #[inline]
-    pub const fn is_valid(&self) -> bool {
+    pub const fn z(self) -> u8 {
+        self.z
+    }
+
+    /// Tile column, increasing eastward.
+    #[inline]
+    pub const fn x(self) -> u32 {
+        self.x
+    }
+
+    /// Tile row, increasing southward.
+    #[inline]
+    pub const fn y(self) -> u32 {
+        self.y
+    }
+
+    #[inline]
+    const fn is_valid(&self) -> bool {
         if self.z > MAX_TILE_ZOOM {
             return false;
         }
@@ -57,26 +73,16 @@ fn tiles_per_axis(z: u8) -> f64 {
     f64::from(2u8).powi(i32::from(z))
 }
 
-/// Web Mercator (`EPSG:3857`) bounding box of an XYZ tile: `(min_x, min_y, max_x, max_y)`.
-///
-/// Never panics: any `z` in `0..=255` is evaluated with exact power-of-two arithmetic. Zooms
-/// beyond [`MAX_TILE_ZOOM`] or out-of-grid `x`/`y` produce mathematically extrapolated (and for
-/// very deep zooms, degenerate) boxes; use [`tile_bounds_3857_checked`] to reject them.
+/// Web Mercator (`EPSG:3857`) bounding box of an XYZ tile, in metres.
 #[inline(always)]
-pub fn tile_bounds_3857(tile: TileCoord) -> (f64, f64, f64, f64) {
+pub fn tile_bounds_3857(tile: TileCoord) -> Bounds {
     let n = tiles_per_axis(tile.z);
     let span = (2.0 * ORIGIN_SHIFT) / n;
-    let min_x = -ORIGIN_SHIFT + (tile.x as f64) * span;
+    let min_x = -ORIGIN_SHIFT + f64::from(tile.x) * span;
     let max_x = min_x + span;
-    let max_y = ORIGIN_SHIFT - (tile.y as f64) * span;
+    let max_y = ORIGIN_SHIFT - f64::from(tile.y) * span;
     let min_y = max_y - span;
-    (min_x, min_y, max_x, max_y)
-}
-
-/// Checked [`tile_bounds_3857`]: returns `None` unless [`TileCoord::is_valid`].
-#[inline]
-pub fn tile_bounds_3857_checked(tile: TileCoord) -> Option<(f64, f64, f64, f64)> {
-    tile.is_valid().then(|| tile_bounds_3857(tile))
+    Bounds::new(min_x, min_y, max_x, max_y)
 }
 
 /// Inverse Web Mercator: `(mx, my)` in meters -> `(lon_rad, lat_rad)`.
@@ -147,10 +153,52 @@ pub fn mercator_cos_lat(my: f64) -> f64 {
 /// scaling Web Mercator metres by `cos(lat)` at the tile centre latitude.
 #[inline]
 pub fn tile_ground_dxy_3857(tile: TileCoord, n: u32) -> (f64, f64) {
-    let (bx0, by0, bx1, by1) = tile_bounds_3857(tile);
-    let d_3857 = (bx1 - bx0) / (n.max(1) as f64);
-    let gm = d_3857 * mercator_cos_lat(0.5 * (by0 + by1));
+    let b = tile_bounds_3857(tile);
+    let d_3857 = b.width() / f64::from(n.max(1));
+    let gm = d_3857 * mercator_cos_lat(0.5 * (b.min_y + b.max_y));
     (gm, gm)
+}
+
+/// Map Web Mercator metres `(mx, my)` into `crs` (raw hot path: NaN on failure).
+///
+/// Equivalent to `crs.from_lonlat_deg` of the inverse Web Mercator point, with fast paths for
+/// Web Mercator, World Mercator, and WGS84 targets. Kept out of line on `wasm32` so per-pixel
+/// plan builders do not bloat their callers.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub fn from_3857(crs: &CrsModel, mx: f64, my: f64) -> (f64, f64) {
+    crs.project_from_3857(mx, my)
+}
+
+/// Target pixel resolution `(rx, ry)` in `crs` units at the centre of an XYZ tile of
+/// `tile_size` pixels, for picking a source overview. Falls back to interior quadrant probes
+/// when the tile centre is outside the projection domain (e.g. UTM at low zoom).
+pub fn target_resolution_for_tile(crs: &CrsModel, tile: TileCoord, tile_size: u32) -> (f64, f64) {
+    let b = tile_bounds_3857(tile);
+    let dx = b.width() / f64::from(tile_size);
+    let dy = b.height() / f64::from(tile_size);
+
+    let probe = |fx: f64, fy: f64| -> (f64, f64) {
+        let cx = b.min_x + fx * b.width();
+        let cy = b.min_y + fy * b.height();
+        let (x0, y0) = from_3857(crs, cx, cy);
+        let (xx, yx) = from_3857(crs, cx + dx, cy);
+        let (xy, yy) = from_3857(crs, cx, cy - dy);
+        let rx = ((xx - x0).powi(2) + (yx - y0).powi(2)).sqrt();
+        let ry = ((xy - x0).powi(2) + (yy - y0).powi(2)).sqrt();
+        (rx, ry)
+    };
+    let usable = |(rx, ry): (f64, f64)| rx.is_finite() && ry.is_finite() && rx > 0.0 && ry > 0.0;
+
+    let centre = probe(0.5, 0.5);
+    if usable(centre) {
+        return centre;
+    }
+    [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+        .into_iter()
+        .map(|(fx, fy)| probe(fx, fy))
+        .find(|&r| usable(r))
+        .unwrap_or(centre)
 }
 
 #[cfg(test)]

@@ -5,21 +5,33 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 //! Pure-Rust coordinate reference system (CRS) transformations: EPSG lookups, WKT/PROJJSON
-//! parsing, closed-form map projections, ellipsoid and geodesic math, Helmert datum shifts,
-//! and RPC00B / GCP sensor models. No C, no `libproj`, no `unsafe`.
+//! parsing, closed-form map projections, ellipsoid and geodesic math, Helmert and grid datum
+//! shifts, and RPC00B / GCP sensor models. No C, no `libproj`, no `unsafe`.
 //!
-//! # Where to Find Common Operations
+//! # Conventions
 //!
-//! | Operation | Where to find it |
+//! - **Units:** angles are always degrees; projected coordinates are in the CRS's
+//!   [`LinearUnit`] (metres unless the CRS says otherwise).
+//! - **Axis order:** always `(x, y)` / `(lon, lat)`, whatever order the authority declares.
+//! - **Failures:** the raw hot-path methods ([`CrsModel::from_lonlat_deg`],
+//!   [`CrsModel::to_lonlat_deg`], [`Transformer::points`]) signal failure with NaN; everything
+//!   else returns a [`Result`] with a [`CrsError`] or [`TransformError`].
+//!
+//! # Where to find things
+//!
+//! | Operation | Where |
 //! |---|---|
-//! | Resolve or validate an EPSG code, URI, or WKT string | [`CrsModel::from_epsg`], [`CrsModel::from_user_str`], [`parse_coord_crs_with_epsg`], [`extract_epsg_from_wkt`], [`validate_wkt_against_epsg`], [`DeclaredCrsParams`] |
-//! | Transform between CRSs and WGS84 lon/lat | [`CrsModel::transform_point`], [`CrsModel::from_lonlat_deg`], [`CrsModel::to_lonlat_deg`], [`LonDomain`], [`normalize_geographic_lon`] |
-//! | Look up built-in EPSG projection definitions | [`lookup_epsg`], [`EpsgDef`], [`epsg_table`] |
-//! | Use closed-form map projections directly | [`TransverseMercator`], [`LambertConformalConic`], [`AlbersEqualArea`], [`PolarStereographic`], [`HotineObliqueMercator`], [`Krovak`] |
-//! | Apply ellipsoid & 7-parameter Helmert datum shifts | [`Ellipsoid`], [`HelmertTransform`] |
-//! | Solve WGS84 forward & inverse geodesics | [`geodesic_inverse`], [`geodesic_direct`], [`unwrap_lon_near`] |
-//! | RPC00B sensor models and GCP polynomial warps | [`sensor`], [`RpcModel`], [`fit_gcps`], [`GcpPoly`] |
-//! | Web Mercator helpers | [`mercator`] |
+//! | Resolve an EPSG code, URI, PROJ string, or WKT | [`CrsModel::from_epsg`], [`CrsModel::from_user_str`], [`CrsModel::from_wkt`], [`epsg_codes`] |
+//! | Transform points and boxes between CRSs | [`CrsModel::transformer_to`], [`Transformer`] |
+//! | Inspect a CRS | [`CrsModel::projection`], [`CrsModel::datum_bridge`], [`CrsModel::epsg`] |
+//! | Raster footprints and longitude wrapping | [`CrsModel::wgs84_bounds`], [`GeoBounds`], [`LonDomain`] |
+//! | Validate declared WKT/PROJJSON parameters | [`wkt::DeclaredCrs`] |
+//! | Projection parameter structs | [`projections`] |
+//! | Datum shift and geoid grids | [`grids`] |
+//! | Geodesics and local frames | [`geodesic`] |
+//! | RPC00B and GCP sensor models | [`sensor`] |
+//! | GeoTIFF GeoKeys | [`geotiff`] |
+//! | Web Mercator tiles | [`tiles`] |
 //!
 //! # Example
 //!
@@ -28,114 +40,99 @@
 //!
 //! let mercator = CrsModel::from_epsg(3857)?;
 //! assert!(mercator.is_web_mercator());
-//! let (x, y) = CrsModel::Geographic
-//!     .transform_point(&mercator, -122.4194, 37.7749)
-//!     .expect("valid WGS84 coordinate");
+//! let (x, y) = CrsModel::WGS84
+//!     .transformer_to(&mercator)
+//!     .point(-122.4194, 37.7749)?;
 //! let (lon, lat) = mercator.to_lonlat_deg(x, y);
 //! assert!((lon - (-122.4194)).abs() < 1e-6);
 //! assert!((lat - 37.7749).abs() < 1e-6);
-//! # Ok::<(), pure_proj::ProjError>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 mod affine;
-/// The [`CrsModel`] enum, EPSG/GeoKeys resolution, point and bbox transforms, and [`ProjError`].
-pub mod crs;
-pub mod datum;
+mod crs;
+mod datum;
 mod edge_bounds;
-pub(crate) mod ellipsoid;
-pub mod epsg;
+mod ellipsoid;
+mod epsg;
 mod epsg_def;
-pub mod epsg_extended;
+mod epsg_extended;
 #[cfg(feature = "epsg-extended")]
-#[cfg_attr(docsrs, doc(cfg(feature = "epsg-extended")))]
-/// Generated datum-shifted EPSG tables (PROJ 9.8.1 / EPSG v12.029) backing [`epsg_extended`].
-///
-/// Requires the default-on `epsg-extended` feature. Regenerate with
-/// `scripts/gen_epsg_table.py --extended-only`; do not edit by hand.
-pub mod epsg_extended_table;
-/// Generated core projected EPSG table (PROJ 9.8.1 / EPSG v12.029) backing [`lookup_epsg`].
-///
-/// Regenerate with `scripts/gen_epsg_table.py --core-only`; do not edit by hand.
-pub mod epsg_table;
-pub(crate) mod gcp;
+mod epsg_extended_table;
+mod epsg_table;
+mod error;
+mod gcp;
 pub mod geodesic;
-mod georef;
+pub mod geotiff;
+pub mod grids;
 mod local_frame;
-pub mod mercator;
-pub(crate) mod parse;
+mod parse;
 mod projection_spec;
 #[cfg(feature = "projjson")]
-#[cfg_attr(docsrs, doc(cfg(feature = "projjson")))]
-pub mod projjson;
-pub mod rpc;
-pub mod shift_grid;
+mod projjson;
+mod rpc;
+pub mod tiles;
+mod transform;
+mod unit;
 mod vocab;
-mod wkt;
+pub mod wkt;
+
+#[cfg(test)]
+mod table_tests;
+
+/// Compiles and runs the README example.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+/// Map projection parameter structs (one per [`Projection`] family) and the
+/// [`ProjectionSpec`](projections::ProjectionSpec) builder.
+///
+/// Constructors take angles in degrees and false origins in CRS linear units; the raw
+/// `forward` / `inverse` kernels work in radians.
+pub mod projections {
+    pub use crate::ellipsoid::{
+        AlbersEqualArea, CylindricalEqualArea, EqualEarth, Equirectangular, Geostationary,
+        HotineObliqueMercator, HotineObliqueMercatorParams, Krovak, KrovakParams,
+        LambertAzimuthalEqualArea, LambertConformalConic, Mercator, Mollweide,
+        ObliqueStereographic, PolarStereographic, RotatedPole, Sinusoidal, SweepAxis,
+        SwissObliqueMercator, TransverseMercator,
+    };
+    pub use crate::projection_spec::{ProjectionMethod, ProjectionSpec};
+}
 
 /// Sensor models: RPC00B rational polynomial coefficients and GCP polynomial warps.
 pub mod sensor {
-    pub use crate::gcp::{GcpPolyExt, gcp_crs_to_pixel, gcp_pixel_to_crs, gcp_scaled_for_overview};
-    pub use crate::georef::{GcpFit, GcpPoly, RpcCoeffs, fit_gcps};
-    pub use crate::rpc::{ElevationSampler, RpcModel};
+    pub use crate::gcp::{GcpFit, GcpPoly, fit_gcps};
+    pub use crate::rpc::{ElevationSampler, RpcCoeffs, RpcModel};
 }
 
-pub use affine::{Affine2D, DEFAULT_SUBPIXEL_TOLERANCE};
-pub use georef::{GeoKeys, SHIFTED_GCS, WGS84_LIKE_GCS, is_geographic_epsg};
-pub use vocab::{Bounds, Crs, LonSpan, ParseEnumError, Size, ValueRange};
+pub use affine::Affine2D;
+pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Projection};
+pub use ellipsoid::{Ellipsoid, HelmertTransform};
+pub use error::{CrsError, TransformError};
+pub use transform::Transformer;
+pub use unit::LinearUnit;
+pub use vocab::{Bounds, LonSpan};
 
-pub use crs::{
-    CrsModel, EdgeBoundsAcc, ErrorKind, LonDomain, ProjError, TransformFailure,
-    geodetic_datum_epsg, parse_linear_unit_metres, walk_edge_bounds,
-};
-pub use ellipsoid::{
-    AlbersEqualArea, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular, Geostationary,
-    HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams, Krovak, KrovakParams,
-    LambertAzimuthalEqualArea, LambertConformalConic, Mercator, Mollweide, ObliqueStereographic,
-    PolarStereographic, RotatedPole, Sinusoidal, SweepAxis, SwissObliqueMercator,
-    TransverseMercator,
-};
-pub use epsg::{EpsgDef, lookup as lookup_epsg};
-pub use geodesic::{
-    GeodesicDirect, GeodesicInverse, WGS84_A, WGS84_B, WGS84_E2, WGS84_F, geodesic_direct,
-    geodesic_inverse, unwrap_lon_near,
-};
-pub use local_frame::LocalFrame;
-pub use mercator::{
-    MAX_TILE_ZOOM, ORIGIN_SHIFT, TileCoord, WEB_MERCATOR_MAX_LAT, WEB_MERCATOR_R,
-    lonlat_deg_to_mercator_checked, mercator_cos_lat, mercator_to_lonlat_deg,
-    mercator_to_lonlat_rad, tile_bounds_3857, tile_bounds_3857_checked, tile_ground_dxy_3857,
-};
-pub use parse::{extract_epsg_from_wkt, parse_coord_crs_with_epsg};
-pub use projection_spec::{ProjectionMethod, ProjectionSpec};
-pub use sensor::{
-    ElevationSampler, GcpFit, GcpPoly, GcpPolyExt, RpcCoeffs, RpcModel, fit_gcps, gcp_crs_to_pixel,
-    gcp_pixel_to_crs, gcp_scaled_for_overview,
-};
-pub use shift_grid::{
-    GeoidGrid, Lattice as GridLattice, ShiftGrid, VerticalDatum, metres_to_degrees,
-};
-pub use wkt::{
-    DeclaredCrsParams, MAX_WKT_BYTES, MAX_WKT_DEPTH, MAX_WKT_ITEMS, MAX_WKT_NODE_ARGS, WktLimit,
-    validate_crs_params_against_epsg, validate_crs_params_against_model,
-    validate_crs_params_against_model_with_ellipsoid, validate_wkt_against_epsg,
-    validate_wkt_against_model, validate_wkt_against_model_with_ellipsoid,
-};
-
-/// Symmetric longitude normalisation for geographic (`EPSG:4326` / CRS84) coordinates.
-///
-/// Accepts finite longitudes within ±2 full turns (`[-720°, +720°]`) and wraps them
-/// symmetrically into `[-180°, +180°]` (preserving `-180.0` and `+180.0`). Returns `None`
-/// for non-finite or out-of-range values (`|lon| > 720°`), identically in both directions.
-#[inline]
-pub fn normalize_geographic_lon(lon: f64) -> Option<f64> {
-    if !lon.is_finite() || lon.abs() > 720.0 {
-        return None;
-    }
-    Some(wrap_degrees(lon))
+/// Every EPSG code [`CrsModel::from_epsg`] resolves, in ascending order.
+pub fn epsg_codes() -> impl Iterator<Item = u32> {
+    let mut codes: Vec<u16> = [4326, 4979, 3857, 3785, 3395]
+        .into_iter()
+        .chain(geotiff::WGS84_LIKE_GCS.iter().copied())
+        .chain(crs::SPECIAL_EPSG_CODES.iter().copied())
+        .chain(26701..=26723)
+        .chain(epsg_table::EPSG_TABLE.iter().map(|d| d.code))
+        .chain(epsg_extended::codes())
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    codes.into_iter().map(u32::from)
 }
 
+/// Wrap a finite angle into `[-180, 180]`, preserving both endpoints.
 #[inline]
-fn wrap_degrees(angle: f64) -> f64 {
+pub(crate) fn wrap_degrees(angle: f64) -> f64 {
     if (-180.0..=180.0).contains(&angle) {
         return angle;
     }
@@ -148,6 +145,14 @@ fn wrap_degrees(angle: f64) -> f64 {
         w
     }
 }
+
+const _: () = {
+    const fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
+    assert_error::<CrsError>();
+    assert_error::<TransformError>();
+    assert_error::<geotiff::GeoKeyError>();
+    assert_error::<wkt::CrsMismatch>();
+};
 
 #[cfg(test)]
 mod lon_norm_tests;

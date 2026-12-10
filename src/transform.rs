@@ -1,0 +1,333 @@
+//! [`Transformer`]: checked point, bulk, and bounding-box transforms between two [`CrsModel`]s.
+
+use crate::crs::Projection;
+use crate::edge_bounds::walk_edge_bounds;
+use crate::tiles::ORIGIN_SHIFT;
+use crate::{Bounds, CrsModel, TransformError};
+
+/// A transform from one [`CrsModel`] into another, created by [`CrsModel::transformer_to`].
+///
+/// Coordinates are in each CRS's native units: degrees for geographic and rotated-pole CRSs,
+/// the CRS linear unit for projected ones, always in `(x, y)` / `(lon, lat)` order. Whether the
+/// two CRSs are identical is decided once, at construction.
+#[derive(Debug, Clone, Copy)]
+pub struct Transformer<'a> {
+    src: &'a CrsModel,
+    dst: &'a CrsModel,
+    identity: bool,
+}
+
+impl<'a> Transformer<'a> {
+    /// A transformer from `src` into `dst`.
+    #[inline]
+    pub fn new(src: &'a CrsModel, dst: &'a CrsModel) -> Self {
+        Self {
+            src,
+            dst,
+            identity: src == dst,
+        }
+    }
+
+    /// The source CRS.
+    #[inline]
+    pub fn source(&self) -> &'a CrsModel {
+        self.src
+    }
+
+    /// The destination CRS.
+    #[inline]
+    pub fn destination(&self) -> &'a CrsModel {
+        self.dst
+    }
+
+    /// The transformer in the opposite direction.
+    #[inline]
+    pub fn inverse(&self) -> Transformer<'a> {
+        Transformer {
+            src: self.dst,
+            dst: self.src,
+            identity: self.identity,
+        }
+    }
+
+    /// Transform one point.
+    ///
+    /// - Non-finite input fails with [`TransformError::NonFiniteInput`].
+    /// - A geographic source requires latitude in `[-90°, +90°]`; this is checked before the
+    ///   identity fast path, so `95°` fails even for `EPSG:4326 -> EPSG:4326`.
+    /// - A Web Mercator destination uses the unclamped spherical formula on `(-90°, +90°)`
+    ///   (no `±85.05°` tile cap); the poles fail with
+    ///   [`TransformError::OutsideDestinationDomain`].
+    ///
+    /// # Errors
+    ///
+    /// The [`TransformError`] describing why the point has no position in the destination.
+    pub fn point(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(TransformError::NonFiniteInput);
+        }
+        if self.src.is_geographic() && !(-90.0..=90.0).contains(&y) {
+            return Err(TransformError::LatitudeOutOfRange);
+        }
+        if self.identity {
+            return Ok((x, y));
+        }
+        let (lon, lat) = self.src.to_lonlat_deg_checked(x, y)?;
+        if !(-90.0..=90.0).contains(&lat) {
+            return Err(TransformError::LatitudeOutOfRange);
+        }
+        self.dst.lonlat_deg_to_crs_checked(lon, lat)
+    }
+
+    /// Transform `xy` in place. Points that fail become `[NaN, NaN]`; returns how many succeeded.
+    pub fn points(&self, xy: &mut [[f64; 2]]) -> usize {
+        let mut ok = 0;
+        for p in xy {
+            match self.point(p[0], p[1]) {
+                Ok((x, y)) => {
+                    *p = [x, y];
+                    ok += 1;
+                }
+                Err(_) => *p = [f64::NAN, f64::NAN],
+            }
+        }
+        ok
+    }
+
+    /// Transform an axis-aligned box (corners in either order) by sampling its four edges,
+    /// projection footprint boundaries, and enclosed poles; falls back to a 3×3 interior grid
+    /// when no edge sample survives.
+    ///
+    /// For Web Mercator at an enclosed pole the true extent is unbounded; the finite estimate
+    /// reaches at least the tile-matrix edge.
+    ///
+    /// # Errors
+    ///
+    /// [`TransformError::NonFiniteInput`], [`TransformError::LatitudeOutOfRange`] for a
+    /// geographic box entirely beyond a pole, or [`TransformError::NoFiniteSamples`].
+    pub fn bounds(&self, bbox: Bounds) -> Result<Bounds, TransformError> {
+        let (src, dst) = (self.src, self.dst);
+        let Bounds {
+            min_x: raw_x0,
+            min_y: raw_y0,
+            max_x: raw_x1,
+            max_y: raw_y1,
+        } = bbox;
+        if !bbox.is_finite() {
+            return Err(TransformError::NonFiniteInput);
+        }
+        let (x0, x1) = if raw_x0 <= raw_x1 {
+            (raw_x0, raw_x1)
+        } else {
+            (raw_x1, raw_x0)
+        };
+        let (y0, y1) = if raw_y0 <= raw_y1 {
+            (raw_y0, raw_y1)
+        } else {
+            (raw_y1, raw_y0)
+        };
+        if src.is_geographic() && (y1 < -90.0 || y0 > 90.0) {
+            return Err(TransformError::LatitudeOutOfRange);
+        }
+        if self.identity {
+            return Ok(Bounds::new(x0, y0, x1, y1));
+        }
+
+        let steps = if matches!(src.projection(), Projection::Geostationary(_)) {
+            32
+        } else {
+            16
+        };
+        let jump_threshold = if dst.is_geographic() {
+            180.0
+        } else if dst.is_web_mercator() {
+            ORIGIN_SHIFT
+        } else {
+            f64::INFINITY
+        };
+
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let mut acc = walk_edge_bounds(w, h, steps, jump_threshold, |dx, dy| {
+            self.point(x0 + dx, y0 + dy).ok()
+        });
+
+        // Intersect the box edges and the two symmetry axes with the source footprint.
+        // A full disk can have no valid edge samples; a narrow strip can miss every knot.
+        let project = |x, y| self.point(x, y).ok();
+        src.sample_lobe_bounds(&mut acc, [x0, y0, x1, y1], project);
+
+        // Polar parallels are circular arcs with extrema a quarter turn apart.
+        if src.is_geographic()
+            && let Projection::PolarStereographic(ps) = dst.projection()
+        {
+            for quadrant in 0..4 {
+                let lon = ps.lon0.to_degrees() + f64::from(quadrant) * 90.0;
+                if (lon - x0).rem_euclid(360.0) <= w {
+                    acc.push_point(project(lon, y0));
+                    acc.push_point(project(lon, y1));
+                }
+            }
+        }
+
+        if src.is_geographic()
+            && let Projection::Mollweide(m) = dst.projection()
+        {
+            let lat = 0.0_f64.clamp(y0, y1);
+            acc.push_point(self.point(x0, lat).ok());
+            acc.push_point(self.point(x1, lat).ok());
+            // First copy of the cut at or east of the west edge. At the cut the
+            // two limiting eastings are symmetric about false easting.
+            let cut = x0 + (m.lon0.to_degrees() + 180.0 - x0).rem_euclid(360.0);
+            if cut <= x1 {
+                let (x, y) = m.forward(m.lon0 + std::f64::consts::PI, lat.to_radians());
+                let radius = (x - m.false_easting).abs();
+                if cut < x1 {
+                    acc.push_point(Some((m.false_easting - radius, y)));
+                }
+                if cut > x0 || cut + 360.0 <= x1 {
+                    acc.push_point(Some((m.false_easting + radius, y)));
+                }
+            }
+        }
+
+        if matches!(dst.projection(), Projection::RotatedPole(_)) {
+            let back = self.inverse();
+            for lat in [-90.0, 90.0] {
+                if let Ok((x, y)) = back.point(0.0, lat)
+                    && (y0..=y1).contains(&y)
+                    && ((x0..=x1).contains(&x)
+                        || (src.is_geographic() && (x - x0).rem_euclid(360.0) <= w))
+                {
+                    acc.push_point(Some((-180.0, lat)));
+                    acc.push_point(Some((180.0, lat)));
+                }
+            }
+        }
+
+        if acc.crosses_seam {
+            if dst.is_geographic() {
+                acc.min_x = -180.0;
+                acc.max_x = 180.0;
+            } else if dst.is_web_mercator() {
+                acc.min_x = -ORIGIN_SHIFT;
+                acc.max_x = ORIGIN_SHIFT;
+            }
+        }
+
+        // Check whether North or South Pole lies inside the source bbox.
+        let skip_poles = matches!(
+            src.projection(),
+            Projection::WebMercator
+                | Projection::Geographic
+                | Projection::WorldMercator
+                | Projection::Mercator(_)
+        );
+        if !skip_poles {
+            let is_line_pole = src.has_line_poles();
+            for pole_lat in [90.0_f64, -90.0_f64] {
+                let (px, py) = src.from_lonlat_deg(0.0, pole_lat);
+                if px.is_finite() && py.is_finite() && px >= x0 && px <= x1 && py >= y0 && py <= y1
+                {
+                    if dst.is_geographic() {
+                        if !is_line_pole {
+                            acc.min_x = -180.0;
+                            acc.max_x = 180.0;
+                        }
+                        if pole_lat > 0.0 {
+                            acc.max_y = 90.0;
+                        } else {
+                            acc.min_y = -90.0;
+                        }
+                    } else if dst.is_web_mercator() {
+                        if !is_line_pole {
+                            acc.min_x = -ORIGIN_SHIFT;
+                            acc.max_x = ORIGIN_SHIFT;
+                        }
+                        if pole_lat > 0.0 {
+                            acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
+                        } else {
+                            acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
+                        }
+                    } else {
+                        let (dx, dy) = dst.from_lonlat_deg(0.0, pole_lat);
+                        acc.push_point((dx.is_finite() && dy.is_finite()).then_some((dx, dy)));
+                    }
+                }
+            }
+        }
+
+        // A geographic bbox touching a pole (`±90°`) has pole-edge samples rejected by
+        // `Transformer::point` when targeting Web Mercator; ensure the vertical extent still
+        // reaches at least the WebMercatorQuad tile edge (`±ORIGIN_SHIFT`).
+        if src.is_geographic() && dst.is_web_mercator() && acc.is_valid() {
+            if y1 == 90.0 {
+                acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
+            }
+            if y0 == -90.0 {
+                acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
+            }
+        }
+
+        // Interior 3×3 fallback for lobe-bounded projections whose edges fall outside domain.
+        if !acc.is_valid() {
+            for iy in 1..=3 {
+                for ix in 1..=3 {
+                    let sx = x0 + w * (ix as f64 / 4.0);
+                    let sy = y0 + h * (iy as f64 / 4.0);
+                    acc.push_point(self.point(sx, sy).ok());
+                }
+            }
+        }
+
+        if acc.is_valid() {
+            let [min_x, min_y, max_x, max_y] = acc.bounds();
+            Ok(Bounds::new(min_x, min_y, max_x, max_y))
+        } else {
+            Err(TransformError::NoFiniteSamples)
+        }
+    }
+}
+
+#[cfg(feature = "geo-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
+impl Transformer<'_> {
+    /// Transform a [`geo_types::Coord`] (see [`Self::point`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::point`].
+    pub fn coord(&self, c: geo_types::Coord<f64>) -> Result<geo_types::Coord<f64>, TransformError> {
+        self.point(c.x, c.y)
+            .map(|(x, y)| geo_types::coord! { x: x, y: y })
+    }
+
+    /// Transform a [`geo_types::Point`] (see [`Self::point`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::point`].
+    pub fn geo_point(
+        &self,
+        p: geo_types::Point<f64>,
+    ) -> Result<geo_types::Point<f64>, TransformError> {
+        self.coord(p.0).map(geo_types::Point)
+    }
+
+    /// Transform a [`geo_types::Rect`] (see [`Self::bounds`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::bounds`].
+    pub fn rect(&self, r: geo_types::Rect<f64>) -> Result<geo_types::Rect<f64>, TransformError> {
+        let (min, max) = (r.min(), r.max());
+        let b = self.bounds(Bounds::new(min.x, min.y, max.x, max.y))?;
+        Ok(geo_types::Rect::new(
+            geo_types::coord! { x: b.min_x, y: b.min_y },
+            geo_types::coord! { x: b.max_x, y: b.max_y },
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,5 @@
 //! 2D affine pixel→CRS transform.
 
-/// Default subpixel tolerance (in pixels) used when comparing raster placement and linear pixel
-/// basis in pixel coordinates, independent of absolute CRS origin coordinates.
-pub const DEFAULT_SUBPIXEL_TOLERANCE: f64 = 1e-6;
-
 /// 2D affine transform mapping `(col, row)` -> `(x, y)` in source CRS:
 /// `x = a * col + b * row + c`
 /// `y = d * col + e * row + f`
@@ -24,6 +20,10 @@ pub struct Affine2D {
 }
 
 impl Affine2D {
+    /// Default subpixel tolerance (in pixels) used when comparing raster placement and linear pixel
+    /// basis in pixel coordinates, independent of absolute CRS origin coordinates.
+    pub const DEFAULT_SUBPIXEL_TOLERANCE: f64 = 1e-6;
+
     /// Construct an [`Affine2D`] from a GDAL 6-element geotransform
     /// `[origin_x, pixel_w, row_rot, origin_y, col_rot, pixel_h]`.
     ///

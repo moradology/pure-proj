@@ -4,6 +4,7 @@
 //! so datum/ellipsoid policy lives in one place inside `pure-proj`.
 
 use crate::ellipsoid::{Ellipsoid, HelmertTransform};
+use crate::{CrsError, DatumBridge};
 
 /// Shared WGS84/GRS80-like datum name substrings recognized by both WKT validation and CF
 /// `grid_mapping` datum gating.
@@ -145,12 +146,12 @@ impl ExpectedDatum {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DeclaredDatum {
+pub(crate) enum DatumClass {
     Known(ExpectedDatum),
     OtherNonWgs84 { label: String, epsg: Option<u16> },
 }
 
-impl DeclaredDatum {
+impl DatumClass {
     pub(crate) fn matches(&self, expected: ExpectedDatum) -> bool {
         match (self, expected) {
             (Self::Known(d), exp) => *d == exp,
@@ -170,7 +171,7 @@ impl DeclaredDatum {
     }
 }
 
-pub(crate) fn classify_datum_name(name: &str) -> Option<DeclaredDatum> {
+pub(crate) fn classify_datum_name(name: &str) -> Option<DatumClass> {
     let norm = normalize_label(name);
     if norm.is_empty() {
         return None;
@@ -182,31 +183,31 @@ pub(crate) fn classify_datum_name(name: &str) -> Option<DeclaredDatum> {
         || norm.contains("nad 1927")
         || norm.contains("north american datum 1927")
     {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Nad27));
+        return Some(DatumClass::Known(ExpectedDatum::Nad27));
     }
     if norm.contains("osgb 1936")
         || norm.contains("osgb36")
         || norm.contains("ordnance survey of great britain 1936")
     {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Osgb36));
+        return Some(DatumClass::Known(ExpectedDatum::Osgb36));
     }
     if norm.contains("amersfoort") {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Amersfoort));
+        return Some(DatumClass::Known(ExpectedDatum::Amersfoort));
     }
     if norm.contains("ch1903") || norm.contains("ch 1903") {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Ch1903));
+        return Some(DatumClass::Known(ExpectedDatum::Ch1903));
     }
     if norm.contains("s jtsk")
         || norm.contains("sjtsk")
         || norm.contains("system of the unified trigonometrical cadastral network")
     {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Sjtsk));
+        return Some(DatumClass::Known(ExpectedDatum::Sjtsk));
     }
     if norm.contains("kertau") {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Kertau));
+        return Some(DatumClass::Known(ExpectedDatum::Kertau));
     }
     if norm.contains("tananarive") {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Tananarive));
+        return Some(DatumClass::Known(ExpectedDatum::Tananarive));
     }
 
     // Well-known historical non-WGS84 datums not modelled as WGS84-like.
@@ -246,7 +247,7 @@ pub(crate) fn classify_datum_name(name: &str) -> Option<DeclaredDatum> {
         ("militar geographisches institut", "MGI", Some(6312)),
     ] {
         if norm.contains(pat) {
-            return Some(DeclaredDatum::OtherNonWgs84 {
+            return Some(DatumClass::OtherNonWgs84 {
                 label: label.to_string(),
                 epsg,
             });
@@ -259,13 +260,13 @@ pub(crate) fn classify_datum_name(name: &str) -> Option<DeclaredDatum> {
         .chain(WKT_EXTRA_WGS84_DATUM_ALIASES.iter())
         .any(|pat| norm.contains(pat))
     {
-        return Some(DeclaredDatum::Known(ExpectedDatum::Wgs84Like));
+        return Some(DatumClass::Known(ExpectedDatum::Wgs84Like));
     }
 
     None
 }
 
-pub(crate) fn other_non_wgs84_datum(datum_code: u16) -> Option<DeclaredDatum> {
+pub(crate) fn other_non_wgs84_datum(datum_code: u16) -> Option<DatumClass> {
     let label = match datum_code {
         6230 => "ED50",
         6314 => "DHDN",
@@ -277,36 +278,36 @@ pub(crate) fn other_non_wgs84_datum(datum_code: u16) -> Option<DeclaredDatum> {
         6272 => "NZGD49",
         _ => return None,
     };
-    Some(DeclaredDatum::OtherNonWgs84 {
+    Some(DatumClass::OtherNonWgs84 {
         label: label.into(),
         epsg: Some(datum_code),
     })
 }
 
-pub(crate) fn classify_datum_epsg(code: u16) -> Option<DeclaredDatum> {
+pub(crate) fn classify_datum_epsg(code: u16) -> Option<DatumClass> {
     match code {
         6326 | 6269 | 6258 | 6283 | 6167 | 6171 | 6612 | 6668 | 6674 | 6148 => {
-            Some(DeclaredDatum::Known(ExpectedDatum::Wgs84Like))
+            Some(DatumClass::Known(ExpectedDatum::Wgs84Like))
         }
-        6267 => Some(DeclaredDatum::Known(ExpectedDatum::Nad27)),
-        6277 => Some(DeclaredDatum::Known(ExpectedDatum::Osgb36)),
-        6289 => Some(DeclaredDatum::Known(ExpectedDatum::Amersfoort)),
-        6149 | 6150 => Some(DeclaredDatum::Known(ExpectedDatum::Ch1903)),
-        6156 => Some(DeclaredDatum::Known(ExpectedDatum::Sjtsk)),
-        6245 => Some(DeclaredDatum::Known(ExpectedDatum::Kertau)),
-        6297 => Some(DeclaredDatum::Known(ExpectedDatum::Tananarive)),
+        6267 => Some(DatumClass::Known(ExpectedDatum::Nad27)),
+        6277 => Some(DatumClass::Known(ExpectedDatum::Osgb36)),
+        6289 => Some(DatumClass::Known(ExpectedDatum::Amersfoort)),
+        6149 | 6150 => Some(DatumClass::Known(ExpectedDatum::Ch1903)),
+        6156 => Some(DatumClass::Known(ExpectedDatum::Sjtsk)),
+        6245 => Some(DatumClass::Known(ExpectedDatum::Kertau)),
+        6297 => Some(DatumClass::Known(ExpectedDatum::Tananarive)),
         _ => other_non_wgs84_datum(code),
     }
 }
 
-pub(crate) fn classify_geog_epsg(code: u16) -> Option<DeclaredDatum> {
+pub(crate) fn classify_geog_epsg(code: u16) -> Option<DatumClass> {
     code.checked_add(2000).and_then(other_non_wgs84_datum)
 }
 
 /// Returns `true` if `name` is an acceptable WGS84-like datum name for an authority-less CF
 /// `grid_mapping` (empty, `"unknown"`, `"unnamed"`, or a modern geocentric datum equivalent to
 /// WGS84 within ~2 m, excluding historical datums like NAD27/OSGB36/ED50).
-pub fn is_wgs84_like_datum_name(name: &str) -> bool {
+pub(crate) fn is_wgs84_like_datum_name(name: &str) -> bool {
     let norm = normalize_cf_name(name);
     // Empty or pyproj/GDAL's sentinel `"unknown"` / `"unnamed"` means no datum was named
     // (standard `pyproj.CRS.to_cf()` output for WGS84/sphere grids); the ellipsoid gate still
@@ -329,7 +330,7 @@ pub fn is_wgs84_like_datum_name(name: &str) -> bool {
 
 /// Returns `true` if `name` is an acceptable WGS84/GRS80 or spherical ellipsoid name for an
 /// authority-less CF `grid_mapping` that omits numeric ellipsoid parameters.
-pub fn is_wgs84_like_ellipsoid_name(name: &str) -> bool {
+pub(crate) fn is_wgs84_like_ellipsoid_name(name: &str) -> bool {
     let norm = normalize_cf_name(name);
     if norm.is_empty() {
         return true;
@@ -349,7 +350,8 @@ pub fn is_wgs84_like_ellipsoid_name(name: &str) -> bool {
 }
 
 /// CF `grid_mapping` datum and ellipsoid metadata passed to [`resolve_cf_datum`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
 pub struct CfDatumDeclaration<'a> {
     /// Optional `horizontal_datum_name` attribute value.
     pub horizontal_datum_name: Option<&'a str>,
@@ -363,13 +365,25 @@ pub struct CfDatumDeclaration<'a> {
     pub towgs84: Option<&'a [f64]>,
 }
 
-/// Validate a CF `grid_mapping` ellipsoid and datum declaration against the 2 m WGS84 gate (or
-/// construct a [`HelmertTransform`] when an explicit `towgs84` shift is supplied).
+/// Resolve a CF `grid_mapping` ellipsoid and datum declaration to a [`DatumBridge`]: validate it
+/// against the 2 m WGS84 gate, or build a Helmert shift when an explicit `towgs84` is supplied.
 ///
-/// Returns `Ok(None)` when the CRS can be treated directly as WGS84-compatible without a Helmert
-/// datum shift, `Ok(Some(transform))` when a non-trivial `towgs84` shift applies, or `Err(detail)`
-/// when the ellipsoid or datum cannot be safely mapped to WGS84.
+/// Returns [`DatumBridge::Wgs84`] when the CRS can be treated directly as WGS84-compatible and
+/// [`DatumBridge::Helmert`] when a non-trivial `towgs84` shift applies.
+///
+/// # Errors
+///
+/// [`CrsError::Unsupported`] when the ellipsoid or datum cannot be safely mapped to WGS84.
 pub fn resolve_cf_datum(
+    ellip: Ellipsoid,
+    declaration: CfDatumDeclaration<'_>,
+) -> Result<DatumBridge, CrsError> {
+    resolve_cf_datum_inner(ellip, declaration)
+        .map(|h| h.map_or(DatumBridge::Wgs84, DatumBridge::Helmert))
+        .map_err(|reason| CrsError::Unsupported { reason })
+}
+
+fn resolve_cf_datum_inner(
     ellip: Ellipsoid,
     declaration: CfDatumDeclaration<'_>,
 ) -> Result<Option<HelmertTransform>, String> {

@@ -1,205 +1,241 @@
-use crate::{Affine2D, Bounds, Crs};
-use crate::{GcpPoly, GeoKeys};
+//! [`CrsModel`] (a flat [`Projection`] plus a [`DatumBridge`] to WGS84), EPSG resolution,
+//! raster footprint helpers, [`LonDomain`], and [`GeoBounds`].
+
 use std::sync::Arc;
-use thiserror::Error;
 
-use crate::shift_grid::ShiftGrid;
-
-pub use crate::edge_bounds::{EdgeBoundsAcc, walk_edge_bounds};
+use crate::edge_bounds::{EdgeBoundsAcc, walk_edge_bounds};
 use crate::ellipsoid::{
     AlbersEqualArea, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular, Geostationary,
-    HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams, Krovak,
+    HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams, InverseFailure, Krovak,
     LambertAzimuthalEqualArea, LambertConformalConic, Mercator, Mollweide, ObliqueStereographic,
     PolarStereographic, RotatedPole, Sinusoidal, SwissObliqueMercator, TransverseMercator,
 };
 use crate::epsg_def::{EpsgDef, Method, unit_metres};
-use crate::mercator::{
-    ORIGIN_SHIFT, TileCoord, lonlat_deg_to_mercator, lonlat_deg_to_mercator_checked,
-    mercator_to_lonlat_deg, mercator_to_lonlat_rad, tile_bounds_3857,
+use crate::gcp::GcpPoly;
+use crate::grids::{DatumCode, ShiftGrid};
+use crate::tiles::{
+    lonlat_deg_to_mercator, lonlat_deg_to_mercator_checked, mercator_to_lonlat_deg,
+    mercator_to_lonlat_rad,
 };
+use crate::{Affine2D, CrsError, LinearUnit, LonSpan, TransformError, Transformer};
 
-/// High-level cause classification for [`ProjError`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ErrorKind {
-    /// Malformed or invalid caller input (bad CRS string, invalid parameters).
-    InvalidInput,
-    /// The CRS, projection, or operation is not supported.
-    Unsupported,
-    /// A coordinate fell outside a projection's valid domain or did not transform to a finite
-    /// result.
-    OutOfDomain,
-}
-
-/// Reason a fallible point or bounding-box transform failed.
+/// Canonical longitude wrapping for a geographic or rotated-pole raster extent.
 ///
-/// Returned inside [`ProjError::TransformFailed`] by [`CrsModel::try_transform_point`] and
-/// [`CrsModel::try_transform_bbox`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum TransformFailure {
-    /// An input coordinate was NaN or infinite.
-    NonFiniteInput,
-    /// A geographic latitude (input or intermediate) was outside `[-90°, +90°]`.
-    LatitudeOutOfRange,
-    /// The source CRS inverse produced a non-finite longitude or latitude.
-    InverseNotFinite,
-    /// The destination projection rejected the point (outside its domain or non-finite output).
-    OutsideDestinationDomain,
-    /// No sampled bounding-box point transformed to finite coordinates.
-    NoFiniteSamples,
-}
-
-impl std::fmt::Display for TransformFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NonFiniteInput => "non-finite input coordinate",
-            Self::LatitudeOutOfRange => "latitude outside [-90, 90] degrees",
-            Self::InverseNotFinite => "source CRS inverse produced a non-finite coordinate",
-            Self::OutsideDestinationDomain => "point outside the destination projection domain",
-            Self::NoFiniteSamples => "no sampled bounding-box point transformed to finite values",
-        })
-    }
-}
-
-/// Errors returned by CRS construction and coordinate transforms.
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum ProjError {
-    /// The CRS described by the GeoTIFF GeoKeys (or other input) is not supported.
-    #[error(
-        "unsupported CRS: {reason} (GeoKeys: projected={projected:?}, geographic={geographic:?}, coord_trans={coord_trans:?})"
-    )]
-    UnsupportedCrs {
-        /// Human-readable explanation of why the CRS is unsupported.
-        reason: String,
-        /// ProjectedCSTypeGeoKey (3072) EPSG code, if present.
-        projected: Option<u16>,
-        /// GeographicTypeGeoKey (2048) EPSG code, if present.
-        geographic: Option<u16>,
-        /// ProjCoordTransGeoKey (3075) coordinate transformation code, if present.
-        coord_trans: Option<u16>,
-    },
-    /// A CRS string (EPSG code, PROJ string, or WKT) could not be parsed or is unsupported.
-    #[error("unsupported CRS '{input}': {reason}")]
-    InvalidCrsString {
-        /// The CRS string as supplied by the caller.
-        input: String,
-        /// Human-readable explanation of the failure.
-        reason: String,
-    },
-    /// A WKT input exceeded a parser resource budget (size, depth, or node count).
-    #[error("{limit}")]
-    WktLimitExceeded {
-        /// Which budget was exceeded; [`crate::WktLimit::max`] gives the configured maximum.
-        limit: crate::WktLimit,
-    },
-    /// A point or bounding-box transform failed.
-    #[error("coordinate transform failed: {reason}")]
-    TransformFailed {
-        /// Why the transform failed.
-        reason: TransformFailure,
-    },
-}
-
-impl ProjError {
-    /// Classify this error into a high-level [`ErrorKind`] cause.
-    pub fn kind(&self) -> ErrorKind {
-        match self {
-            Self::UnsupportedCrs { .. } => ErrorKind::Unsupported,
-            Self::InvalidCrsString { .. } | Self::WktLimitExceeded { .. } => {
-                ErrorKind::InvalidInput
-            }
-            Self::TransformFailed { .. } => ErrorKind::OutOfDomain,
-        }
-    }
-}
-
-/// Canonical longitude wrapping and global half-cell antimeridian clamp parameters for a
-/// geographic or rotated-pole raster extent.
-///
-/// Unifies `0..360` wrapping (`wrap_lo`), west-antimeridian negative `[-360..0]` wrapping
-/// (`wrap_hi`), and the `#862` half-cell antimeridian clamp (`global`) for pixel-centered
-/// global grids (e.g. 0.25° GFS `[-180.125, 179.875]`) so tile, bbox, preview, point, Zarr,
-/// and statistics pipelines share one source of truth.
+/// Unifies `0..360` wrapping, west-antimeridian negative `[-360..0]` wrapping, and the
+/// half-cell antimeridian clamp for pixel-centred global grids (e.g. 0.25° GFS
+/// `[-180.125, 179.875]`), so tile, bbox, preview, point, and statistics pipelines share one
+/// source of truth. Build one with [`LonDomain::from_bounds`] or [`CrsModel::lon_domain`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct LonDomain {
-    /// When `Some(lo)`, longitudes `< lo` are wrapped by `+360.0` (e.g. `0..360` grids).
-    pub wrap_lo: Option<f64>,
-    /// When `Some(hi)`, longitudes `> hi` are wrapped by `-360.0` (e.g. `[-190, -170]` grids).
-    pub wrap_hi: Option<f64>,
-    /// When `Some((lo, hi, px_w))`, the raster spans a full 360° globe (within half a pixel):
-    /// longitudes wrap relative to the western edge. For pixel-centred antimeridian grids,
-    /// a longitude in the half-cell overhang is clamped to the adjacent raster edge.
-    pub global: Option<(f64, f64, f64)>,
+#[non_exhaustive]
+pub enum LonDomain {
+    /// No wrapping: non-geographic CRS, degenerate transform, or a regional `[-180, 180]` grid.
+    #[default]
+    Unwrapped,
+    /// A regional `0..360`-style grid: longitudes below `lo` are wrapped by `+360°`.
+    #[non_exhaustive]
+    WrapBelow {
+        /// Western edge of the raster, degrees.
+        lo: f64,
+    },
+    /// A regional west-antimeridian grid (e.g. `[-190, -170]`): longitudes above `hi` are
+    /// wrapped by `-360°`.
+    #[non_exhaustive]
+    WrapAbove {
+        /// Eastern edge of the raster, degrees.
+        hi: f64,
+    },
+    /// The raster spans the full globe (within half a pixel): longitudes wrap relative to the
+    /// western edge, and pixel-centred antimeridian grids clamp the half-cell overhang.
+    #[non_exhaustive]
+    Global {
+        /// Western edge of the raster, degrees.
+        west: f64,
+        /// Eastern edge of the raster, degrees.
+        east: f64,
+        /// Pixel width, degrees.
+        px: f64,
+    },
 }
 
 impl LonDomain {
-    /// No-op longitude domain for non-geographic CRS models or degenerate transforms.
-    pub const NONE: Self = Self {
-        wrap_lo: None,
-        wrap_hi: None,
-        global: None,
-    };
-
-    /// Derive longitude wrapping and global half-cell clamp parameters from a geographic or
-    /// rotated-pole raster's outer longitude bounds `[lo, hi]` and pixel `width`.
-    #[inline]
+    /// Derive the domain from a raster's outer longitude bounds `[lo, hi]` (either order) and
+    /// pixel `width`.
     pub fn from_bounds(lo: f64, hi: f64, width: u32) -> Self {
         let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
         if !lo.is_finite() || !hi.is_finite() {
-            return Self::NONE;
+            return Self::Unwrapped;
         }
-        let px_w = ((hi - lo) / (width.max(1) as f64)).max(1e-6);
-        let is_global = (hi - lo) >= 360.0 - 0.5 * px_w;
-        Self {
-            wrap_lo: (lo >= -px_w && hi > 180.0 + 1e-6).then_some(lo),
-            wrap_hi: (lo < -180.0 - 1e-6 && hi <= px_w).then_some(hi),
-            global: is_global.then_some((lo, hi, px_w)),
+        let px = ((hi - lo) / f64::from(width.max(1))).max(1e-6);
+        if hi - lo >= 360.0 - 0.5 * px {
+            Self::Global {
+                west: lo,
+                east: hi,
+                px,
+            }
+        } else if lo >= -px && hi > 180.0 + 1e-6 {
+            Self::WrapBelow { lo }
+        } else if lo < -180.0 - 1e-6 && hi <= px {
+            Self::WrapAbove { hi }
+        } else {
+            Self::Unwrapped
         }
     }
 
-    /// Wrap and (for global grids) half-cell-clamp `lon` into this raster's longitude domain.
-    ///
+    /// Wrap (and, for global grids, half-cell-clamp) `lon` into this raster's longitude domain.
     /// Non-finite inputs are returned unchanged.
     #[inline(always)]
-    pub fn wrap_lon_into_domain(&self, mut lon: f64) -> f64 {
+    pub fn wrap(&self, mut lon: f64) -> f64 {
         if !lon.is_finite() {
             return lon;
         }
-        if let Some((lo, hi, px_w)) = self.global {
-            // Pixel-centred grids can overhang the conventional antimeridian by half a cell.
-            if lon > hi && lon <= hi + px_w && (hi - 180.0).abs() <= 0.5 * px_w {
-                return hi - 1e-9;
+        match *self {
+            Self::Global { west, east, px } => {
+                // Pixel-centred grids can overhang the conventional antimeridian by half a cell.
+                if lon > east && lon <= east + px && (east - 180.0).abs() <= 0.5 * px {
+                    return east - 1e-9;
+                }
+                if lon < west && lon >= west - px && (west + 180.0).abs() <= 0.5 * px {
+                    return west + 1e-9;
+                }
+                if lon < west || lon >= east {
+                    lon = (west + (lon - west).rem_euclid(360.0)).min(east - 1e-9);
+                }
             }
-            if lon < lo && lon >= lo - px_w && (lo + 180.0).abs() <= 0.5 * px_w {
-                return lo + 1e-9;
-            }
-            if lon < lo || lon >= hi {
-                lon = (lo + (lon - lo).rem_euclid(360.0)).min(hi - 1e-9);
-            }
-        } else if let Some(lo) = self.wrap_lo
-            && lon < lo
-        {
-            lon += 360.0;
-        } else if let Some(hi) = self.wrap_hi
-            && lon > hi
-        {
-            lon -= 360.0;
+            Self::WrapBelow { lo } if lon < lo => lon += 360.0,
+            Self::WrapAbove { hi } if lon > hi => lon -= 360.0,
+            _ => {}
         }
         lon
     }
+
+    /// The western edge below which longitudes wrap by `+360°`, for `0..360`-style rasters
+    /// (regional or global).
+    #[inline]
+    pub fn wrap_below(&self) -> Option<f64> {
+        match *self {
+            Self::WrapBelow { lo } => Some(lo),
+            Self::Global { west, east, px } if west >= -px && east > 180.0 + 1e-6 => Some(west),
+            _ => None,
+        }
+    }
+
+    /// The eastern edge above which longitudes wrap by `-360°`, for `[-360..0]`-style rasters
+    /// (regional or global).
+    #[inline]
+    pub fn wrap_above(&self) -> Option<f64> {
+        match *self {
+            Self::WrapAbove { hi } => Some(hi),
+            Self::Global { west, east, px } if west < -180.0 - 1e-6 && east <= px => Some(east),
+            _ => None,
+        }
+    }
+
+    /// `(west, east, pixel_width)` of a full-globe raster.
+    #[inline]
+    pub fn global_extent(&self) -> Option<(f64, f64, f64)> {
+        match *self {
+            Self::Global { west, east, px } => Some((west, east, px)),
+            _ => None,
+        }
+    }
+
+    /// Whether the raster uses `0..360` longitudes (including pixel-centred NOAA GFS / ECMWF
+    /// ERA5 grids with a `-dx/2` western overhang).
+    #[inline]
+    pub fn is_0_360(&self) -> bool {
+        self.wrap_below().is_some()
+    }
+
+    /// Whether the raster spans the full globe.
+    #[inline]
+    pub fn is_global(&self) -> bool {
+        matches!(self, Self::Global { .. })
+    }
 }
 
-/// Closed-form source CRS model built once per COG from its GeoTIFF GeoKeys.
+/// A WGS84 geographic footprint: an eastward longitude arc plus a latitude range, in degrees.
+///
+/// Because the longitude part is a [`LonSpan`] (west edge plus width), an antimeridian-crossing
+/// footprint can never come out inverted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeoBounds {
+    /// Longitude extent.
+    pub lon: LonSpan,
+    /// Southern latitude, degrees.
+    pub south: f64,
+    /// Northern latitude, degrees.
+    pub north: f64,
+}
+
+impl GeoBounds {
+    /// The whole Web Mercator world: all longitudes, `±85.05112878°`.
+    pub const WEB_MERCATOR_WORLD: Self = Self {
+        lon: LonSpan::GLOBE,
+        south: -85.051_128_78,
+        north: 85.051_128_78,
+    };
+    /// The whole globe.
+    pub const WORLD: Self = Self {
+        lon: LonSpan::GLOBE,
+        south: -90.0,
+        north: 90.0,
+    };
+
+    /// Build from west/east longitudes (see [`LonSpan::from_west_east`]) and a latitude range.
+    /// `None` if any value is non-finite.
+    pub fn from_west_east(west: f64, south: f64, east: f64, north: f64) -> Option<Self> {
+        let lon = LonSpan::from_west_east(west, east)?;
+        (south.is_finite() && north.is_finite()).then_some(Self {
+            lon,
+            south: south.min(north),
+            north: north.max(south),
+        })
+    }
+
+    /// Western edge in `[-180, 180)`.
+    #[inline]
+    pub fn west(&self) -> f64 {
+        self.lon.west()
+    }
+
+    /// Eastern edge in `[-180, 180]`; less than [`Self::west`] when crossing the antimeridian.
+    #[inline]
+    pub fn east(&self) -> f64 {
+        self.lon.east()
+    }
+
+    /// Whether the longitude arc crosses the `±180°` seam.
+    #[inline]
+    pub fn crosses_antimeridian(&self) -> bool {
+        self.lon.parts().nth(1).is_some()
+    }
+
+    /// Planar [`Bounds`](crate::Bounds) `[west, south, west + width, north]`; `max_x` may exceed `180°` when the
+    /// footprint crosses the antimeridian, but `min_x <= max_x` always holds.
+    #[inline]
+    pub fn to_unwrapped_bounds(&self) -> crate::Bounds {
+        let west = self.lon.west();
+        crate::Bounds::new(west, self.south, west + self.lon.width(), self.north)
+    }
+
+    fn from_acc(acc: &EdgeBoundsAcc) -> Option<Self> {
+        Self::from_west_east(acc.min_x, acc.min_y, acc.max_x, acc.max_y)
+    }
+}
+
+/// The map projection of a [`CrsModel`], on its own datum. Never nests.
+///
+/// Projected coordinates are in the CRS's linear unit; geographic and rotated-pole
+/// coordinates are in degrees.
 #[derive(Debug, Clone, PartialEq)]
-pub enum CrsModel {
-    /// Spherical Web Mercator (`EPSG:3857`), in metres.
-    Epsg3857,
-    /// WGS84 Ellipsoidal World Mercator (`EPSG:3395`).
-    WorldMercator,
-    /// WGS84 geographic longitude/latitude in degrees (`EPSG:4326`).
+#[non_exhaustive]
+pub enum Projection {
+    /// Geographic longitude/latitude in degrees.
     Geographic,
+    /// Spherical Web Mercator (`EPSG:3857`), in metres.
+    WebMercator,
+    /// WGS84 ellipsoidal World Mercator (`EPSG:3395`), in metres.
+    WorldMercator,
     /// Transverse Mercator (including UTM).
     TransverseMercator(TransverseMercator),
     /// Albers Equal Area Conic.
@@ -210,23 +246,23 @@ pub enum CrsModel {
     PolarStereographic(PolarStereographic),
     /// Lambert Azimuthal Equal Area.
     Laea(LambertAzimuthalEqualArea),
-    /// Sinusoidal projection.
+    /// Sinusoidal.
     Sinusoidal(Sinusoidal),
     /// Lambert Cylindrical Equal Area.
     CylindricalEqualArea(CylindricalEqualArea),
-    /// Equal Earth projection.
+    /// Equal Earth.
     EqualEarth(EqualEarth),
-    /// Mollweide equal-area pseudocylindrical projection.
+    /// Mollweide.
     Mollweide(Mollweide),
-    /// Equidistant Cylindrical / Plate Carree.
+    /// Equidistant Cylindrical / Plate Carrée.
     Equirectangular(Equirectangular),
-    /// Ellipsoidal Mercator (variant A or B) with configurable parameters.
+    /// Ellipsoidal Mercator (variant A or B).
     Mercator(Mercator),
     /// Oblique Stereographic (EPSG method 9809).
     ObliqueStereographic(ObliqueStereographic),
     /// Swiss Oblique Mercator (EPSG method 9815).
     SwissObliqueMercator(SwissObliqueMercator),
-    /// Geostationary satellite view projection.
+    /// Geostationary satellite view.
     Geostationary(Geostationary),
     /// Hotine Oblique Mercator (variant A or B).
     HotineObliqueMercator(HotineObliqueMercator),
@@ -234,581 +270,597 @@ pub enum CrsModel {
     RotatedPole(RotatedPole),
     /// Krovak (EPSG method 9819), e.g. S-JTSK.
     Krovak(Krovak),
-    /// Any CRS defined on a non-WGS84 datum, bridged to WGS84 via a 7-parameter Helmert shift.
-    DatumShifted {
-        /// The CRS model on the source datum.
-        inner: Box<CrsModel>,
-        /// 7-parameter Helmert transform from the source datum to WGS84.
-        helmert: HelmertTransform,
-    },
-    /// Any CRS bridged to WGS84 through a horizontal shift grid (#789). Outside the grid the
-    /// `helmert` fallback (or no shift, when `None`) applies, unless `strict`: then points the
-    /// grid does not cover have no position (NaN).
-    GridShifted {
-        /// The CRS model on the source datum.
-        inner: Box<CrsModel>,
-        /// Horizontal shift grid (source datum to WGS84).
-        grid: Arc<ShiftGrid>,
-        /// Helmert fallback applied outside the grid; `None` means no shift there.
-        helmert: Option<HelmertTransform>,
-        /// When `true`, points outside the grid have no position (NaN) instead of using the fallback.
-        strict: bool,
-    },
 }
 
-fn grid_to_wgs84(
-    grid: &ShiftGrid,
-    helmert: Option<&HelmertTransform>,
-    strict: bool,
-    lon: f64,
-    lat: f64,
-) -> (f64, f64) {
-    match grid.forward(lon, lat) {
-        Some(p) => p,
-        None if strict => (f64::NAN, f64::NAN),
-        None => helmert.map_or((lon, lat), |h| h.datum_to_wgs84_deg(lon, lat)),
-    }
-}
-
-fn wgs84_to_grid(
-    grid: &ShiftGrid,
-    helmert: Option<&HelmertTransform>,
-    strict: bool,
-    lon: f64,
-    lat: f64,
-) -> (f64, f64) {
-    match grid.inverse(lon, lat) {
-        Some(p) => p,
-        None if strict => (f64::NAN, f64::NAN),
-        None => helmert.map_or((lon, lat), |h| h.wgs84_to_datum_deg(lon, lat)),
-    }
-}
-
-/// EPSG geodetic datum code of a geographic or projected EPSG CRS where it is known: the
-/// datums with built-in shifts (NAD27, OSGB36, CH1903, CH1903+, Amersfoort), GDA94 / GDA2020,
-/// NAD83, NAD83(2011), WGS84, and every code of the extended EPSG table. `None` otherwise.
-pub fn geodetic_datum_epsg(code: u16) -> Option<u16> {
-    let known = match code {
-        4267 | 26701..=26723 => Some(6267),
-        4277 | 27700 => Some(6277),
-        4149 | 21781 => Some(6149),
-        4150 | 2056 => Some(6150),
-        4289 | 28992 => Some(6289),
-        4283 | 28348..=28358 => Some(6283),
-        7844 | 7846..=7859 => Some(1168),
-        4269 => Some(6269),
-        6318 | 6319 => Some(1116),
-        4326 | 4979 => Some(6326),
-        _ => None,
-    };
-    known.or_else(|| crate::epsg_extended::lookup_datum_epsg(code))
-}
-
-/// Well-known projected EPSG codes outside the WGS84-like table:
-/// Equirectangular, Mercator variants, Oblique Stereographic (Dutch RD New),
-/// Swiss Oblique Mercator (LV95/LV03), British National Grid (OSGB36), and NAD27 UTM.
-fn well_known_special_projected_epsg(code: u16) -> Option<CrsModel> {
-    match code {
-        // OSGB36 / British National Grid (Airy 1830 TM + EPSG:1314 Helmert)
-        27700 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::TransverseMercator(TransverseMercator::new(
-                Ellipsoid::AIRY_1830,
-                -2.0,
-                49.0,
-                0.999_601_271_7,
-                400_000.0,
-                -100_000.0,
-            ))),
-            helmert: HelmertTransform::OSGB36_TO_WGS84,
-        }),
-        // Amersfoort / RD New (Dutch Oblique Stereographic + EPSG:15934 Helmert)
-        28992 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::ObliqueStereographic(ObliqueStereographic::new(
-                Ellipsoid::BESSEL_1841,
-                52.156_160_555_555_55,
-                5.387_638_888_888_89,
-                0.999_907_9,
-                155_000.0,
-                463_000.0,
-            ))),
-            helmert: HelmertTransform::AMERSFOORT_TO_WGS84,
-        }),
-        // CH1903+ / LV95 (Swiss Oblique Mercator + EPSG:1676 Helmert)
-        2056 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::SwissObliqueMercator(SwissObliqueMercator::new(
-                Ellipsoid::BESSEL_1841,
-                46.952_405_555_555_56,
-                7.439_583_333_333_333,
-                2_600_000.0,
-                1_200_000.0,
-            ))),
-            helmert: HelmertTransform::CH1903_TO_WGS84,
-        }),
-        // CH1903 / LV03 (Swiss Oblique Mercator + EPSG:1676 Helmert)
-        21781 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::SwissObliqueMercator(SwissObliqueMercator::new(
-                Ellipsoid::BESSEL_1841,
-                46.952_405_555_555_56,
-                7.439_583_333_333_333,
-                600_000.0,
-                200_000.0,
-            ))),
-            helmert: HelmertTransform::CH1903_TO_WGS84,
-        }),
-        // NAD27 / UTM zones 1N–23N
-        26701..=26723 => {
-            let zone = (code - 26700) as u8;
-            Some(CrsModel::DatumShifted {
-                inner: Box::new(CrsModel::TransverseMercator(TransverseMercator::utm(
-                    Ellipsoid::CLARKE_1866,
-                    zone,
-                    false,
-                ))),
-                helmert: HelmertTransform::NAD27_TO_WGS84,
-            })
-        }
-        // S-JTSK / Krovak East North (Greenwich & Ferro)
-        5514 | 5221 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Krovak(Krovak::sjtsk(true))),
-            helmert: HelmertTransform::SJTSK_TO_WGS84,
-        }),
-        // S-JTSK / Krovak South-West (Greenwich & Ferro)
-        5513 | 2065 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Krovak(Krovak::sjtsk(false))),
-            helmert: HelmertTransform::SJTSK_TO_WGS84,
-        }),
-        // Kertau (RSO) / RSO Malaya (m) (Everest 1830 RSO 1969 + Kertau Helmert)
-        3168 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::HotineObliqueMercator(HotineObliqueMercator::new(
-                HotineObliqueMercatorParams {
-                    ellip: Ellipsoid::EVEREST_1830_RSO,
-                    lat0_deg: 4.0,
-                    lonc_deg: 102.25,
-                    alpha_deg: 323.025_790_5,
-                    gamma_deg: 323.130_102_361_111_1,
-                    k0: 0.999_84,
-                    false_easting: 804_670.24,
-                    false_northing: 0.0,
-                    no_uoff: true,
-                },
-            ))),
-            helmert: HelmertTransform::KERTAU_TO_WGS84,
-        }),
-        // Tananarive (Paris) / Laborde Grid approximation (Intl 1924 + Paris PM + Tananarive Helmert)
-        29702 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::HotineObliqueMercator(HotineObliqueMercator::new(
-                HotineObliqueMercatorParams {
-                    ellip: Ellipsoid::INTL_1924,
-                    lat0_deg: -18.9,
-                    lonc_deg: 44.1 + (2.0 + 20.0 / 60.0 + 14.025 / 3600.0),
-                    alpha_deg: 18.9,
-                    gamma_deg: 18.9,
-                    k0: 0.9995,
-                    false_easting: 400_000.0,
-                    false_northing: 800_000.0,
-                    no_uoff: false,
-                },
-            ))),
-            helmert: HelmertTransform::TANANARIVE_TO_WGS84,
-        }),
-        _ => None,
-    }
-}
-
-/// Well-known geographic (degree-based) EPSG codes on non-WGS84 datums supported via Helmert shifts.
-fn well_known_special_geographic_epsg(code: u16) -> Option<CrsModel> {
-    match code {
-        // OSGB36 Geographic
-        4277 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Geographic),
-            helmert: HelmertTransform::OSGB36_TO_WGS84,
-        }),
-        // Amersfoort Geographic
-        4289 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Geographic),
-            helmert: HelmertTransform::AMERSFOORT_TO_WGS84,
-        }),
-        // CH1903 / CH1903+ Geographic
-        4149 | 4150 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Geographic),
-            helmert: HelmertTransform::CH1903_TO_WGS84,
-        }),
-        // NAD27 Geographic (Clarke 1866 + EPSG:1173 CONUS Helmert)
-        4267 => Some(CrsModel::DatumShifted {
-            inner: Box::new(CrsModel::Geographic),
-            helmert: HelmertTransform::NAD27_TO_WGS84,
-        }),
-        _ => None,
-    }
-}
-
-/// Parse a CF/PROJ/WKT projected linear unit name (case-, underscore-, and hyphen-insensitive)
-/// into metres per unit, returning `None` for unknown or angular units.
-pub fn parse_linear_unit_metres(raw: &str) -> Option<f64> {
-    let norm = raw.trim().to_ascii_lowercase().replace(['_', '-'], " ");
-    let norm: String = norm.split_whitespace().collect::<Vec<_>>().join(" ");
-    match norm.as_str() {
-        "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
-        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(1000.0),
-        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(0.01),
-        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(0.001),
-        "dm" | "decimeter" | "decimeters" | "decimetre" | "decimetres" => Some(0.1),
-        "ft" | "foot" | "feet" | "international foot" | "international feet"
-        | "foot international" => Some(0.3048),
-        "ftus" | "us survey foot" | "us survey feet" | "survey foot" | "survey feet"
-        | "foot us" | "us foot" | "us feet" | "us ft" | "ft us" => Some(1200.0 / 3937.0),
-        "mi" | "mile" | "miles" | "statute mile" | "international mile" => Some(1609.344),
-        "yd" | "yard" | "yards" | "international yard" => Some(0.9144),
-        _ => None,
-    }
-}
-
-/// Exhaustively match all 17 radian-taking `CrsModel` projections alongside explicit arms for
-/// `Epsg3857`, `WorldMercator`, `Geographic`, and `DatumShifted`.
-macro_rules! match_crs_rad {
+/// Match every radian-kernel [`Projection`] variant with one arm, plus explicit arms for the
+/// rest.
+macro_rules! match_proj_rad {
     ($self:expr, $p:ident => $rad_arm:expr, { $($non_rad:tt)* }) => {
         match $self {
             $($non_rad)*
-            Self::TransverseMercator($p) => $rad_arm,
-            Self::Albers($p) => $rad_arm,
-            Self::LambertConformalConic($p) => $rad_arm,
-            Self::PolarStereographic($p) => $rad_arm,
-            Self::Laea($p) => $rad_arm,
-            Self::Sinusoidal($p) => $rad_arm,
-            Self::CylindricalEqualArea($p) => $rad_arm,
-            Self::EqualEarth($p) => $rad_arm,
-            Self::Mollweide($p) => $rad_arm,
-            Self::Equirectangular($p) => $rad_arm,
-            Self::Mercator($p) => $rad_arm,
-            Self::ObliqueStereographic($p) => $rad_arm,
-            Self::SwissObliqueMercator($p) => $rad_arm,
-            Self::Geostationary($p) => $rad_arm,
-            Self::HotineObliqueMercator($p) => $rad_arm,
-            Self::RotatedPole($p) => $rad_arm,
-            Self::Krovak($p) => $rad_arm,
+            Projection::TransverseMercator($p) => $rad_arm,
+            Projection::Albers($p) => $rad_arm,
+            Projection::LambertConformalConic($p) => $rad_arm,
+            Projection::PolarStereographic($p) => $rad_arm,
+            Projection::Laea($p) => $rad_arm,
+            Projection::Sinusoidal($p) => $rad_arm,
+            Projection::CylindricalEqualArea($p) => $rad_arm,
+            Projection::EqualEarth($p) => $rad_arm,
+            Projection::Mollweide($p) => $rad_arm,
+            Projection::Equirectangular($p) => $rad_arm,
+            Projection::Mercator($p) => $rad_arm,
+            Projection::ObliqueStereographic($p) => $rad_arm,
+            Projection::SwissObliqueMercator($p) => $rad_arm,
+            Projection::Geostationary($p) => $rad_arm,
+            Projection::HotineObliqueMercator($p) => $rad_arm,
+            Projection::RotatedPole($p) => $rad_arm,
+            Projection::Krovak($p) => $rad_arm,
         }
     };
 }
 
-impl CrsModel {
-    /// Returns `true` for geographic (degree-based) CRSes, including datum-shifted geographic
-    /// CRSes such as NAD27 (`EPSG:4267`), OSGB36 (`EPSG:4277`), Amersfoort (`EPSG:4289`), and
-    /// CH1903 (`EPSG:4149`/`4150`).
+/// Apply `$body` to every projection struct that carries a linear unit and false origin.
+macro_rules! match_proj_linear {
+    ($self:expr, $p:ident => $body:expr, { $($other:tt)* }) => {
+        match $self {
+            $($other)*
+            Projection::TransverseMercator($p) => $body,
+            Projection::Albers($p) => $body,
+            Projection::LambertConformalConic($p) => $body,
+            Projection::PolarStereographic($p) => $body,
+            Projection::Laea($p) => $body,
+            Projection::Sinusoidal($p) => $body,
+            Projection::CylindricalEqualArea($p) => $body,
+            Projection::EqualEarth($p) => $body,
+            Projection::Mollweide($p) => $body,
+            Projection::Equirectangular($p) => $body,
+            Projection::Mercator($p) => $body,
+            Projection::ObliqueStereographic($p) => $body,
+            Projection::SwissObliqueMercator($p) => $body,
+            Projection::Geostationary($p) => $body,
+            Projection::HotineObliqueMercator($p) => $body,
+            Projection::Krovak($p) => $body,
+        }
+    };
+}
+
+impl Projection {
+    /// Whether coordinates are geographic longitude/latitude degrees.
     #[inline]
     pub fn is_geographic(&self) -> bool {
-        matches!(self.unshifted(), Self::Geographic)
-    }
-
-    /// Returns `true` only for unshifted WGS84 degrees, i.e. coordinates that need no datum
-    /// transform to become WGS84 lon/lat. Datum-shifted geographic CRSes (such as NAD27,
-    /// OSGB36, Amersfoort, and CH1903) return `false`.
-    #[inline]
-    pub fn is_wgs84_degrees(&self) -> bool {
         matches!(self, Self::Geographic)
     }
 
-    /// Returns `true` for Web Mercator (`EPSG:3857`), including any datum-shifted wrapper.
+    /// Metres per projected coordinate unit ([`LinearUnit::METRE`] for geographic and
+    /// rotated-pole projections).
     #[inline]
-    pub fn is_web_mercator(&self) -> bool {
-        matches!(self.unshifted(), Self::Epsg3857)
-    }
-
-    /// Unwrap any outer `DatumShifted` wrapper to inspect the underlying projection model.
-    #[inline]
-    pub fn unshifted(&self) -> &Self {
-        match self {
-            Self::DatumShifted { inner, .. } | Self::GridShifted { inner, .. } => inner.unshifted(),
-            other => other,
-        }
-    }
-
-    /// Return the canonical EPSG code for this CRS, if it corresponds to a known EPSG
-    /// definition.
-    ///
-    /// Fast-paths `EPSG:4326` (`Geographic`), `EPSG:3857` (`Epsg3857`), `EPSG:3395`
-    /// (`WorldMercator`), and all 120 WGS84 UTM zones (`32601..=32660` / `32701..=32760`),
-    /// then checks special datum-shifted / cylindrical EPSG codes and the built-in 3,285-entry
-    /// projected EPSG table (including `3035`, `3413`, `3031`, `2154`, `6933`, etc.).
-    /// Returns `None` for custom or user-defined projections with no matching EPSG entry.
-    pub fn epsg(&self) -> Option<u16> {
-        match self {
-            Self::Geographic => Some(4326),
-            Self::Epsg3857 => Some(3857),
-            Self::WorldMercator => Some(3395),
-            Self::TransverseMercator(tm) => {
-                if let Some(code) = utm_wgs84_epsg(tm) {
-                    return Some(code);
-                }
-                lookup_epsg_table(self)
+    pub fn linear_unit(&self) -> LinearUnit {
+        match_proj_linear!(self, p => LinearUnit::new(p.unit).unwrap_or(LinearUnit::METRE), {
+            Self::Geographic | Self::WebMercator | Self::WorldMercator | Self::RotatedPole(_) => {
+                LinearUnit::METRE
             }
-            Self::LambertConformalConic(_)
-            | Self::Albers(_)
-            | Self::PolarStereographic(_)
-            | Self::Laea(_)
-            | Self::Sinusoidal(_)
-            | Self::CylindricalEqualArea(_)
-            | Self::EqualEarth(_)
-            | Self::HotineObliqueMercator(_) => lookup_epsg_table(self),
-            Self::Equirectangular(_) | Self::Mercator(_) | Self::DatumShifted { .. } => {
-                lookup_special_epsg(self).or_else(|| crate::epsg_extended::reverse_lookup(self))
-            }
-            Self::ObliqueStereographic(_) | Self::SwissObliqueMercator(_) => {
-                crate::epsg_extended::reverse_lookup(self)
-            }
-            Self::GridShifted { .. } => self.without_shift_grid().epsg(),
-            Self::Geostationary(_)
-            | Self::RotatedPole(_)
-            | Self::Krovak(_)
-            | Self::Mollweide(_) => None,
-        }
-    }
-
-    /// Bridge this CRS's datum to WGS84 through `grid` (#789), keeping any Helmert shift as the
-    /// fallback outside the grid. Replaces a previously attached grid.
-    pub fn with_shift_grid(self, grid: Arc<ShiftGrid>) -> Self {
-        self.with_grid(grid, false)
-    }
-
-    /// [`Self::with_shift_grid`] without the Helmert fallback: points outside the grid, or in
-    /// its holes, transform to NaN.
-    pub fn with_strict_shift_grid(self, grid: Arc<ShiftGrid>) -> Self {
-        self.with_grid(grid, true)
-    }
-
-    fn with_grid(self, grid: Arc<ShiftGrid>, strict: bool) -> Self {
-        let (inner, helmert) = match self {
-            Self::DatumShifted { inner, helmert } => (inner, Some(helmert)),
-            Self::GridShifted { inner, helmert, .. } => (inner, helmert),
-            other => (Box::new(other), None),
-        };
-        Self::GridShifted {
-            inner,
-            grid,
-            helmert,
-            strict,
-        }
-    }
-
-    /// The model with any attached shift grid removed (the Helmert-only or unshifted CRS).
-    pub fn without_shift_grid(&self) -> Self {
-        match self {
-            Self::GridShifted {
-                inner,
-                helmert: Some(helmert),
-                ..
-            } => Self::DatumShifted {
-                inner: inner.clone(),
-                helmert: *helmert,
-            },
-            Self::GridShifted {
-                inner,
-                helmert: None,
-                ..
-            } => (**inner).clone(),
-            other => other.clone(),
-        }
-    }
-
-    /// The attached horizontal shift grid, if any.
-    pub fn shift_grid(&self) -> Option<&Arc<ShiftGrid>> {
-        match self {
-            Self::GridShifted { grid, .. } => Some(grid),
-            _ => None,
-        }
-    }
-
-    /// Canonical World Mollweide (`ESRI:54009`) model on the WGS84 semi-major axis.
-    #[inline]
-    pub fn world_mollweide() -> Self {
-        Self::Mollweide(Mollweide::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0))
-    }
-
-    /// Construct a `CrsModel` from a canonical [`Crs`] identifier (EPSG code, WKT1/WKT2, or PROJ4).
-    ///
-    /// - [`Crs::Epsg`] resolves via [`Self::from_epsg`] (plus legacy `EPSG:900913` -> `Epsg3857`).
-    /// - [`Crs::Wkt`] extracts the top-level EPSG authority code via
-    ///   [`crate::extract_epsg_from_wkt`] and resolves it with [`Self::from_epsg`].
-    /// - [`Crs::Proj4`] delegates to [`Self::from_user_str`].
-    pub fn from_crs(crs: &Crs) -> Result<Self, ProjError> {
-        match crs {
-            Crs::Epsg(900913) => Ok(Self::Epsg3857),
-            Crs::Epsg(code) => {
-                let code16 = u16::try_from(*code).map_err(|_| ProjError::UnsupportedCrs {
-                    reason: format!("EPSG:{code} is not in the supported list"),
-                    projected: None,
-                    geographic: None,
-                    coord_trans: None,
-                })?;
-                Self::from_epsg(code16)
-            }
-            Crs::Wkt(wkt) => Self::from_wkt(wkt).map(|(model, _)| model),
-            Crs::Proj4(proj) => Self::from_user_str(proj).map(|(model, _)| model),
-        }
-    }
-
-    /// Return the canonical [`Crs`] (`Crs::Epsg`) for this model, if it corresponds to a known
-    /// EPSG definition (see [`Self::epsg`]).
-    #[inline]
-    pub fn to_crs(&self) -> Option<Crs> {
-        self.epsg().map(|code| Crs::Epsg(u32::from(code)))
-    }
-
-    /// Construct a `CrsModel` directly from an EPSG code (supporting `4326`, `4979`, `3857`, all
-    /// 270+ WGS84-compatible geographic codes, 3,260+ projected EPSG codes, plus Equirectangular,
-    /// Mercator variants, Oblique Stereographic, Swiss LV95/LV03, OSGB36 BNG, and NAD27).
-    pub fn from_epsg(code: u16) -> Result<Self, ProjError> {
-        if matches!(code, 4326 | 4979)
-            || crate::epsg_table::WGS84_LIKE_GCS
-                .binary_search(&code)
-                .is_ok()
-        {
-            return Ok(Self::Geographic);
-        }
-        if matches!(code, 3857 | 3785) {
-            return Ok(Self::Epsg3857);
-        }
-        if code == 3395 {
-            return Ok(Self::WorldMercator);
-        }
-        if let Some(model) = well_known_special_projected_epsg(code)
-            .or_else(|| well_known_special_geographic_epsg(code))
-        {
-            return Ok(model);
-        }
-        if let Some(def) = crate::epsg::lookup(code) {
-            return Ok(def.to_model());
-        }
-        if let Some((model, _unit)) = crate::epsg_extended::lookup_projected(code) {
-            return Ok(model);
-        }
-        if let Some(model) = crate::epsg_extended::lookup_geographic(code) {
-            return Ok(model);
-        }
-        Err(ProjError::UnsupportedCrs {
-            reason: format!("EPSG:{code} is not in the supported list"),
-            projected: Some(code),
-            geographic: None,
-            coord_trans: None,
         })
     }
 
-    /// Linear unit conversion factor to metres (`1.0` for metre-based and geographic CRSes;
-    /// `0.3048` / `1200/3937` for international/US survey foot projected CRSes).
-    #[inline]
-    pub fn linear_unit_metres(&self) -> f64 {
-        macro_rules! unit_of {
-            ($($V:ident),+ $(,)?) => {
-                match self {
-                    $(Self::$V(p) => p.unit,)+
-                    Self::DatumShifted { inner, .. } | Self::GridShifted { inner, .. } => inner.linear_unit_metres(),
-                    Self::Epsg3857 | Self::WorldMercator | Self::Geographic | Self::RotatedPole(_) => 1.0,
-                }
-            };
-        }
-        unit_of!(
-            TransverseMercator,
-            Albers,
-            LambertConformalConic,
-            PolarStereographic,
-            Laea,
-            Sinusoidal,
-            CylindricalEqualArea,
-            EqualEarth,
-            Mollweide,
-            Equirectangular,
-            Mercator,
-            ObliqueStereographic,
-            SwissObliqueMercator,
-            Geostationary,
-            HotineObliqueMercator,
-            Krovak,
-        )
-    }
-
-    /// Return a copy of this CRS rescaled to `new_unit` metres per projected coordinate unit,
-    /// converting `false_easting` and `false_northing` proportionally. Geographic and rotated-pole
-    /// CRSes are returned unchanged. A non-finite or non-positive `new_unit` leaves the CRS
-    /// unchanged; use [`Self::try_with_linear_unit`] to detect that case.
-    pub fn with_linear_unit(self, new_unit: f64) -> Self {
-        if !(new_unit.is_finite() && new_unit > 0.0) {
-            return self;
-        }
-        self.with_linear_unit_unchecked(new_unit)
-    }
-
-    /// Like [`Self::with_linear_unit`], but returns `None` if `new_unit` is not finite and positive.
-    pub fn try_with_linear_unit(self, new_unit: f64) -> Option<Self> {
-        (new_unit.is_finite() && new_unit > 0.0).then(|| self.with_linear_unit_unchecked(new_unit))
-    }
-
-    fn with_linear_unit_unchecked(self, new_unit: f64) -> Self {
+    /// Rescale to `unit`, converting false easting/northing proportionally.
+    fn with_linear_unit(self, unit: LinearUnit) -> Self {
+        let new_unit = unit.metres();
         let scale = |fe: &mut f64, fn_: &mut f64, old_unit: &mut f64| {
             let ratio = *old_unit / new_unit;
             *fe *= ratio;
             *fn_ *= ratio;
             *old_unit = new_unit;
         };
-        macro_rules! rescale {
-            ($($V:ident),+ $(,)?) => {
-                match self {
-                    Self::Epsg3857 if (new_unit - 1.0).abs() >= 1e-9 => {
-                        let mut m = Mercator::new_1sp(Ellipsoid::sphere(6_378_137.0), 0.0, 1.0, 0.0, 0.0);
-                        m.unit = new_unit;
-                        Self::Mercator(m)
-                    }
-                    Self::WorldMercator if (new_unit - 1.0).abs() >= 1e-9 => {
-                        let mut m = Mercator::new_1sp(Ellipsoid::WGS84, 0.0, 1.0, 0.0, 0.0);
-                        m.unit = new_unit;
-                        Self::Mercator(m)
-                    }
-                    Self::Epsg3857 | Self::WorldMercator | Self::Geographic | Self::RotatedPole(_) => self,
-                    $(Self::$V(mut p) => {
-                        scale(&mut p.false_easting, &mut p.false_northing, &mut p.unit);
-                        Self::$V(p)
-                    })+
-                    Self::DatumShifted { inner, helmert } => Self::DatumShifted {
-                        inner: Box::new(inner.with_linear_unit_unchecked(new_unit)),
-                        helmert,
-                    },
-                    Self::GridShifted { inner, grid, helmert, strict } => Self::GridShifted {
-                        inner: Box::new(inner.with_linear_unit_unchecked(new_unit)),
-                        grid,
-                        helmert,
-                        strict,
-                    },
-                }
-            };
+        let metre = (new_unit - 1.0).abs() < 1e-9;
+        match self {
+            Self::WebMercator if !metre => {
+                let mut m = Mercator::new_1sp(Ellipsoid::sphere(6_378_137.0), 0.0, 1.0, 0.0, 0.0);
+                m.unit = new_unit;
+                Self::Mercator(m)
+            }
+            Self::WorldMercator if !metre => {
+                let mut m = Mercator::new_1sp(Ellipsoid::WGS84, 0.0, 1.0, 0.0, 0.0);
+                m.unit = new_unit;
+                Self::Mercator(m)
+            }
+            Self::Geographic | Self::WebMercator | Self::WorldMercator | Self::RotatedPole(_) => {
+                self
+            }
+            mut other => {
+                match_proj_linear!(&mut other, p => scale(&mut p.false_easting, &mut p.false_northing, &mut p.unit), {
+                    Self::Geographic | Self::WebMercator | Self::WorldMercator | Self::RotatedPole(_) => {}
+                });
+                other
+            }
         }
-        rescale!(
-            TransverseMercator,
-            Albers,
-            LambertConformalConic,
-            PolarStereographic,
-            Laea,
-            Sinusoidal,
-            CylindricalEqualArea,
-            EqualEarth,
-            Mollweide,
-            Equirectangular,
-            Mercator,
-            ObliqueStereographic,
-            SwissObliqueMercator,
-            Geostationary,
-            HotineObliqueMercator,
-            Krovak,
-        )
     }
 
-    /// Approximate metadata reconciliation check for comparing two CRS declarations from the same
-    /// dataset (for example, WKT vs. PROJJSON or authority-less extension parameters).
+    /// WGS84-or-local-datum `(lon_deg, lat_deg)` to projected `(x, y)`. Web Mercator clamps
+    /// latitude to the tile-matrix limit; other projections return NaN outside their domain.
+    #[inline(always)]
+    pub(crate) fn forward_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
+        match self {
+            Self::WebMercator => lonlat_deg_to_mercator(lon_deg, lat_deg),
+            Self::WorldMercator => world_mercator_forward(lon_deg, lat_deg),
+            Self::Geographic => (lon_deg, lat_deg),
+            _ => self.forward_deg_rad_kernel(lon_deg, lat_deg),
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn forward_deg_rad_kernel(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
+        match_proj_rad!(self, p => p.forward(lon_deg.to_radians(), lat_deg.to_radians()), {
+            Self::WebMercator | Self::WorldMercator | Self::Geographic => {
+                unreachable!("handled by forward_deg")
+            }
+        })
+    }
+
+    /// Web Mercator metres to projected `(x, y)` on a WGS84-datum projection.
+    #[inline(always)]
+    pub(crate) fn forward_from_3857(&self, mx: f64, my: f64) -> (f64, f64) {
+        match self {
+            Self::WebMercator => (mx, my),
+            Self::WorldMercator => {
+                let (lon, lat) = mercator_to_lonlat_deg(mx, my);
+                world_mercator_forward(lon, lat)
+            }
+            Self::Geographic => mercator_to_lonlat_deg(mx, my),
+            _ => self.forward_from_3857_kernel(mx, my),
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn forward_from_3857_kernel(&self, mx: f64, my: f64) -> (f64, f64) {
+        match_proj_rad!(self, p => {
+            let (lon, lat) = mercator_to_lonlat_rad(mx, my);
+            p.forward(lon, lat)
+        }, {
+            Self::WebMercator | Self::WorldMercator | Self::Geographic => {
+                unreachable!("handled by forward_from_3857")
+            }
+        })
+    }
+
+    /// Projected `(x, y)` to datum `(lon_deg, lat_deg)`, without longitude normalisation.
+    #[inline]
+    pub(crate) fn inverse_deg(&self, x: f64, y: f64) -> (f64, f64) {
+        match_proj_rad!(self, p => {
+            let (lon, lat) = p.inverse(x, y);
+            (lon.to_degrees(), lat.to_degrees())
+        }, {
+            Self::WebMercator => mercator_to_lonlat_deg(x, y),
+            Self::WorldMercator => world_mercator_inverse(x, y).unwrap_or((f64::NAN, f64::NAN)),
+            Self::Geographic => (x, y),
+        })
+    }
+
+    /// Checked [`Self::inverse_deg`] that distinguishes non-convergence from domain failures.
+    fn try_inverse_deg(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
+        let failure = |e: InverseFailure| match e {
+            InverseFailure::NotConverged => TransformError::NotConverged,
+            InverseFailure::Domain => TransformError::InverseNotFinite,
+        };
+        let (lon, lat) = match self {
+            Self::WorldMercator => world_mercator_inverse(x, y).map_err(failure)?,
+            Self::EqualEarth(p) => {
+                let (lon, lat) = p.try_inverse(x, y).map_err(failure)?;
+                (lon.to_degrees(), lat.to_degrees())
+            }
+            other => other.inverse_deg(x, y),
+        };
+        if lon.is_finite() && lat.is_finite() {
+            Ok((lon, lat))
+        } else {
+            Err(TransformError::InverseNotFinite)
+        }
+    }
+
+    /// Checked forward projection. Web Mercator evaluates the unclamped spherical formula on
+    /// `(-90°, +90°)`, rejecting the poles; World Mercator is likewise unclamped.
+    #[inline]
+    fn forward_deg_checked(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
+            return None;
+        }
+        let (x, y) = match self {
+            Self::WebMercator => return lonlat_deg_to_mercator_checked(lon_deg, lat_deg),
+            Self::WorldMercator => Mercator::new_1sp(Ellipsoid::WGS84, 0.0, 1.0, 0.0, 0.0)
+                .forward(lon_deg.to_radians(), lat_deg.to_radians()),
+            other => other.forward_deg(lon_deg, lat_deg),
+        };
+        (x.is_finite() && y.is_finite()).then_some((x, y))
+    }
+}
+
+/// How a [`CrsModel`]'s datum is bridged to WGS84.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum DatumBridge {
+    /// The datum is WGS84 or agrees with it to about two metres; no shift is applied.
+    Wgs84,
+    /// A 7-parameter Helmert shift from the source datum to WGS84.
+    Helmert(HelmertTransform),
+    /// A horizontal shift grid from the source datum to WGS84, with a policy for points the
+    /// grid does not cover.
+    Grid {
+        /// The shift grid.
+        grid: Arc<ShiftGrid>,
+        /// What to do outside the grid (or in its holes).
+        outside: GridFallback,
+    },
+}
+
+/// What a [`DatumBridge::Grid`] does for points its grid does not cover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum GridFallback {
+    /// No position: raw transforms return NaN and checked transforms
+    /// [`TransformError::OutsideShiftGrid`].
+    Fail,
+    /// Apply no shift (treat the datum as WGS84 there).
+    Identity,
+    /// Apply this Helmert shift instead.
+    Helmert(HelmertTransform),
+}
+
+impl DatumBridge {
+    /// Whether no datum shift is applied.
+    #[inline]
+    pub fn is_wgs84(&self) -> bool {
+        matches!(self, Self::Wgs84)
+    }
+
+    /// The Helmert shift in effect: the bridge itself or a grid's Helmert fallback.
+    #[inline]
+    pub fn helmert(&self) -> Option<&HelmertTransform> {
+        match self {
+            Self::Helmert(h)
+            | Self::Grid {
+                outside: GridFallback::Helmert(h),
+                ..
+            } => Some(h),
+            _ => None,
+        }
+    }
+
+    /// The attached shift grid, if any.
+    #[inline]
+    pub fn shift_grid(&self) -> Option<&Arc<ShiftGrid>> {
+        match self {
+            Self::Grid { grid, .. } => Some(grid),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn to_wgs84(&self, lon: f64, lat: f64) -> (f64, f64) {
+        self.try_to_wgs84(lon, lat).unwrap_or((f64::NAN, f64::NAN))
+    }
+
+    #[inline]
+    fn wgs84_to_local(&self, lon: f64, lat: f64) -> (f64, f64) {
+        self.try_wgs84_to_local(lon, lat)
+            .unwrap_or((f64::NAN, f64::NAN))
+    }
+
+    fn try_to_wgs84(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
+        match self {
+            Self::Wgs84 => Ok((lon, lat)),
+            Self::Helmert(h) => helmert_checked(h.datum_to_wgs84_deg(lon, lat), lon, lat),
+            Self::Grid { grid, outside } => match grid.forward(lon, lat) {
+                Some(p) => Ok(p),
+                None => match outside {
+                    GridFallback::Fail => Err(TransformError::OutsideShiftGrid),
+                    GridFallback::Identity => Ok((lon, lat)),
+                    GridFallback::Helmert(h) => {
+                        helmert_checked(h.datum_to_wgs84_deg(lon, lat), lon, lat)
+                    }
+                },
+            },
+        }
+    }
+
+    fn try_wgs84_to_local(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
+        match self {
+            Self::Wgs84 => Ok((lon, lat)),
+            Self::Helmert(h) => helmert_checked(h.wgs84_to_datum_deg(lon, lat), lon, lat),
+            Self::Grid { grid, outside } => match grid.inverse(lon, lat) {
+                Some(p) => Ok(p),
+                None => match outside {
+                    GridFallback::Fail => Err(TransformError::OutsideShiftGrid),
+                    GridFallback::Identity => Ok((lon, lat)),
+                    GridFallback::Helmert(h) => {
+                        helmert_checked(h.wgs84_to_datum_deg(lon, lat), lon, lat)
+                    }
+                },
+            },
+        }
+    }
+}
+
+/// A Helmert shift of finite input is NaN only when its geodetic iteration did not converge.
+#[inline]
+fn helmert_checked(out: (f64, f64), lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
+    if out.0.is_finite() && out.1.is_finite() {
+        Ok(out)
+    } else if lon.is_finite() && lat.is_finite() {
+        Err(TransformError::NotConverged)
+    } else {
+        Err(TransformError::NonFiniteInput)
+    }
+}
+
+/// A closed-form coordinate reference system: a flat [`Projection`] on its own datum, plus a
+/// [`DatumBridge`] to WGS84.
+///
+/// All public coordinates are `(x, y)` / `(lon, lat)` order, with angles in degrees.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrsModel {
+    proj: Projection,
+    datum: DatumBridge,
+}
+
+#[inline]
+fn shifted(proj: Projection, helmert: HelmertTransform) -> CrsModel {
+    CrsModel::new(proj).with_helmert(helmert)
+}
+
+/// Normalise a finite longitude into `[-180, 180]`.
+#[inline]
+fn normalize_lon(lon: f64) -> f64 {
+    if lon.is_finite() && !(-180.0..=180.0).contains(&lon) {
+        ((lon + 180.0).rem_euclid(360.0)) - 180.0
+    } else {
+        lon
+    }
+}
+
+impl CrsModel {
+    /// WGS84 geographic longitude/latitude in degrees (`EPSG:4326`).
+    pub const WGS84: Self = Self::new(Projection::Geographic);
+    /// Spherical Web Mercator (`EPSG:3857`), in metres.
+    pub const WEB_MERCATOR: Self = Self::new(Projection::WebMercator);
+    /// WGS84 ellipsoidal World Mercator (`EPSG:3395`), in metres.
+    pub const WORLD_MERCATOR: Self = Self::new(Projection::WorldMercator);
+
+    /// A CRS on WGS84 (or a datum within about two metres of it) using `proj`.
+    #[inline]
+    pub const fn new(proj: Projection) -> Self {
+        Self {
+            proj,
+            datum: DatumBridge::Wgs84,
+        }
+    }
+
+    /// Bridge this CRS's datum to WGS84 with a Helmert shift, replacing any existing bridge.
+    #[must_use]
+    pub fn with_helmert(self, helmert: HelmertTransform) -> Self {
+        Self {
+            proj: self.proj,
+            datum: DatumBridge::Helmert(helmert),
+        }
+    }
+
+    /// The projection on the source datum.
+    #[inline]
+    pub fn projection(&self) -> &Projection {
+        &self.proj
+    }
+
+    /// How the source datum is bridged to WGS84.
+    #[inline]
+    pub fn datum_bridge(&self) -> &DatumBridge {
+        &self.datum
+    }
+
+    /// The Helmert shift in effect, if any (see [`DatumBridge::helmert`]).
+    #[inline]
+    pub fn helmert(&self) -> Option<&HelmertTransform> {
+        self.datum.helmert()
+    }
+
+    /// The attached horizontal shift grid, if any.
+    #[inline]
+    pub fn shift_grid(&self) -> Option<&Arc<ShiftGrid>> {
+        self.datum.shift_grid()
+    }
+
+    /// Whether coordinates are geographic degrees, on any datum (including NAD27 `EPSG:4267`,
+    /// OSGB36 `EPSG:4277`, and other shifted geographic CRSs).
+    #[inline]
+    pub fn is_geographic(&self) -> bool {
+        self.proj.is_geographic()
+    }
+
+    /// Whether coordinates are WGS84 degrees needing no datum shift.
+    #[inline]
+    pub fn is_wgs84_degrees(&self) -> bool {
+        self.proj.is_geographic() && self.datum.is_wgs84()
+    }
+
+    /// Whether the projection is Web Mercator (`EPSG:3857`), on any datum bridge.
+    #[inline]
+    pub fn is_web_mercator(&self) -> bool {
+        matches!(self.proj, Projection::WebMercator)
+    }
+
+    /// Canonical World Mollweide (`ESRI:54009`) on the WGS84 semi-major axis.
+    #[inline]
+    pub fn world_mollweide() -> Self {
+        Self::new(Projection::Mollweide(Mollweide::new(
+            Ellipsoid::WGS84,
+            0.0,
+            0.0,
+            0.0,
+        )))
+    }
+
+    /// The canonical EPSG code of this CRS, if it matches a known definition.
     ///
-    /// Returns `true` when `self == other`, or when both are unshifted `Geostationary` /
-    /// `Mollweide` models whose physical parameters agree within standard metadata rounding
-    /// tolerances (1 m on semi-axes / satellite height / metre-scaled offsets, `1e-3°` on wrapped
-    /// central meridian, `1e-6` relative linear unit difference, and identical sweep axis).
+    /// Fast-paths `4326`, `3857`, `3395`, and the 120 WGS84 UTM zones, then checks the special
+    /// datum-shifted codes and the built-in projected tables. `None` for custom projections.
+    pub fn epsg(&self) -> Option<u32> {
+        if let DatumBridge::Grid { .. } = self.datum {
+            return self.clone().without_shift_grid().epsg();
+        }
+        let code = match (&self.proj, &self.datum) {
+            (Projection::Geographic, DatumBridge::Wgs84) => Some(4326),
+            (Projection::WebMercator, DatumBridge::Wgs84) => Some(3857),
+            (Projection::WorldMercator, DatumBridge::Wgs84) => Some(3395),
+            (Projection::TransverseMercator(tm), DatumBridge::Wgs84) => {
+                utm_wgs84_epsg(tm).or_else(|| lookup_epsg_table(self))
+            }
+            (
+                Projection::LambertConformalConic(_)
+                | Projection::Albers(_)
+                | Projection::PolarStereographic(_)
+                | Projection::Laea(_)
+                | Projection::Sinusoidal(_)
+                | Projection::CylindricalEqualArea(_)
+                | Projection::EqualEarth(_)
+                | Projection::HotineObliqueMercator(_),
+                DatumBridge::Wgs84,
+            ) => lookup_epsg_table(self),
+            (Projection::Equirectangular(_) | Projection::Mercator(_), DatumBridge::Wgs84)
+            | (_, DatumBridge::Helmert(_)) => {
+                lookup_special_epsg(self).or_else(|| crate::epsg_extended::reverse_lookup(self))
+            }
+            (
+                Projection::ObliqueStereographic(_) | Projection::SwissObliqueMercator(_),
+                DatumBridge::Wgs84,
+            ) => crate::epsg_extended::reverse_lookup(self),
+            _ => None,
+        };
+        code.map(u32::from)
+    }
+
+    /// The EPSG geodetic datum of this CRS, when it can be identified from its EPSG code.
+    pub fn datum_code(&self) -> Option<DatumCode> {
+        self.epsg().and_then(DatumCode::of_crs_epsg)
+    }
+
+    /// Bridge this CRS's datum to WGS84 through `grid`, using `outside` where the grid has no
+    /// coverage. Replaces any Helmert shift or previously attached grid; to keep a Helmert shift
+    /// as the fallback pass [`GridFallback::Helmert`] (see [`Self::helmert`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::DatumMismatch`] when the CRS's datum is known and differs from the grid's
+    /// source datum.
+    pub fn with_shift_grid(
+        self,
+        grid: Arc<ShiftGrid>,
+        outside: GridFallback,
+    ) -> Result<Self, CrsError> {
+        let crs = self.datum_code();
+        if let Some(crs_datum) = crs
+            && crs_datum != grid.source_datum()
+        {
+            return Err(CrsError::DatumMismatch {
+                grid: grid.source_datum(),
+                crs,
+            });
+        }
+        Ok(Self {
+            proj: self.proj,
+            datum: DatumBridge::Grid { grid, outside },
+        })
+    }
+
+    /// This CRS with any shift grid removed: its Helmert fallback becomes the bridge, otherwise
+    /// the datum is treated as WGS84.
+    #[must_use]
+    pub fn without_shift_grid(self) -> Self {
+        let datum = match self.datum {
+            DatumBridge::Grid {
+                outside: GridFallback::Helmert(h),
+                ..
+            } => DatumBridge::Helmert(h),
+            DatumBridge::Grid { .. } => DatumBridge::Wgs84,
+            other => other,
+        };
+        Self {
+            proj: self.proj,
+            datum,
+        }
+    }
+
+    /// Resolve an EPSG code: `4326`, `4979`, `3857`, 270+ WGS84-compatible geographic codes,
+    /// 3,240+ projected codes, the special datum-shifted codes (OSGB36, RD New, LV95/LV03,
+    /// NAD27, S-JTSK, ...), and (with `epsg-extended`) the Helmert-shifted tables.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::UnsupportedEpsg`] if the code is not supported.
+    pub fn from_epsg(code: u32) -> Result<Self, CrsError> {
+        let unsupported = CrsError::UnsupportedEpsg { code };
+        if code == 900_913 {
+            return Ok(Self::WEB_MERCATOR);
+        }
+        let Ok(code16) = u16::try_from(code) else {
+            return Err(unsupported);
+        };
+        if matches!(code16, 4326 | 4979)
+            || crate::geotiff::WGS84_LIKE_GCS
+                .binary_search(&code16)
+                .is_ok()
+        {
+            return Ok(Self::WGS84);
+        }
+        if matches!(code16, 3857 | 3785) {
+            return Ok(Self::WEB_MERCATOR);
+        }
+        if code16 == 3395 {
+            return Ok(Self::WORLD_MERCATOR);
+        }
+        if let Some(model) = well_known_special_projected_epsg(code16)
+            .or_else(|| well_known_special_geographic_epsg(code16))
+        {
+            return Ok(model);
+        }
+        if let Some(def) = crate::epsg::lookup(code16) {
+            return Ok(def.to_model());
+        }
+        if let Some((model, _unit)) = crate::epsg_extended::lookup_projected(code16) {
+            return Ok(model);
+        }
+        if let Some(model) = crate::epsg_extended::lookup_geographic(code16) {
+            return Ok(model);
+        }
+        Err(unsupported)
+    }
+
+    /// Metres per projected coordinate unit ([`LinearUnit::METRE`] for geographic CRSs).
+    #[inline]
+    pub fn linear_unit(&self) -> LinearUnit {
+        self.proj.linear_unit()
+    }
+
+    /// This CRS rescaled to `unit`, converting false easting/northing proportionally.
+    /// Geographic and rotated-pole CRSs are returned unchanged.
+    #[must_use]
+    pub fn with_linear_unit(self, unit: LinearUnit) -> Self {
+        Self {
+            proj: self.proj.with_linear_unit(unit),
+            datum: self.datum,
+        }
+    }
+
+    /// Approximate metadata reconciliation for two declarations of the same dataset's CRS (for
+    /// example WKT vs. PROJJSON).
+    ///
+    /// `true` when equal, or when both are WGS84-datum Geostationary / Mollweide models whose
+    /// physical parameters agree within metadata rounding tolerances (1 m on axes, height and
+    /// offsets, `1e-3°` on the central meridian, `1e-6` relative on the unit, same sweep axis).
     pub fn compatible_for_metadata(&self, other: &Self) -> bool {
         if self == other {
             return true;
+        }
+        if !self.datum.is_wgs84() || !other.datum.is_wgs84() {
+            return false;
         }
         let ang_close = |r1: f64, r2: f64| {
             let mut d = (r1.to_degrees() - r2.to_degrees()) % 360.0;
@@ -819,8 +871,8 @@ impl CrsModel {
             }
             d.abs() <= 1e-3
         };
-        match (self, other) {
-            (Self::Geostationary(ga), Self::Geostationary(gb)) => {
+        match (&self.proj, &other.proj) {
+            (Projection::Geostationary(ga), Projection::Geostationary(gb)) => {
                 ga.sweep == gb.sweep
                     && (ga.h - gb.h).abs() <= 1.0
                     && (ga.a - gb.a).abs() <= 1.0
@@ -830,7 +882,7 @@ impl CrsModel {
                     && (ga.false_northing * ga.unit - gb.false_northing * gb.unit).abs() <= 1.0
                     && (ga.unit - gb.unit).abs() / ga.unit.max(gb.unit) <= 1e-6
             }
-            (Self::Mollweide(ma), Self::Mollweide(mb)) => {
+            (Projection::Mollweide(ma), Projection::Mollweide(mb)) => {
                 (ma.a - mb.a).abs() <= 1.0
                     && ang_close(ma.lon0, mb.lon0)
                     && (ma.false_easting * ma.unit - mb.false_easting * mb.unit).abs() <= 1.0
@@ -841,602 +893,83 @@ impl CrsModel {
         }
     }
 
-    /// Anything this crate cannot place correctly is an error. Coordinates are
-    /// treated as WGS84 with no datum shift, so a CRS is only accepted when its
-    /// datum is WGS84 or one that agrees with it to about two metres (NAD83,
-    /// ETRS89, GDA94 and similar). A file on NAD27 or OSGB36 would otherwise be
-    /// drawn tens to hundreds of metres out of place with no warning.
-    pub fn from_geo_keys(gk: &GeoKeys) -> Result<Self, ProjError> {
-        let unsupported = |reason: &str| ProjError::UnsupportedCrs {
-            reason: reason.to_string(),
-            projected: gk.projected_cs_type,
-            geographic: gk.geographic_type,
-            coord_trans: gk.proj_coord_trans,
-        };
-
-        if matches!(gk.geog_angular_units, Some(u) if u != 9102) {
-            return Err(unsupported("angular units other than degrees"));
-        }
-        let pm_ok = match gk.projected_cs_type {
-            Some(2065 | 5221) => {
-                matches!(gk.prime_meridian, None | Some(8901 | 8909 | 32767))
-                    && !matches!(
-                        gk.prime_meridian_long,
-                        Some(lon) if !lon.is_finite()
-                            || (lon.abs() > 1e-9 && (lon + 17.666_666_666_666_668).abs() > 1e-4)
-                    )
-            }
-            Some(29702) => {
-                matches!(gk.prime_meridian, None | Some(8901 | 8903 | 32767))
-                    && !matches!(
-                        gk.prime_meridian_long,
-                        Some(lon) if !lon.is_finite()
-                            || (lon.abs() > 1e-9 && (lon - 2.337_229_17).abs() > 1e-4)
-                    )
-            }
-            _ => {
-                matches!(gk.prime_meridian, None | Some(8901 | 32767))
-                    && !matches!(gk.prime_meridian_long, Some(lon) if !lon.is_finite() || lon.abs() > 1e-9)
-            }
-        };
-        if !pm_ok {
-            return Err(unsupported("prime meridian other than Greenwich"));
-        }
-
-        // 1. ProjectedCSTypeGeoKey EPSG codes. A code fixes the datum, projection
-        //    and units by definition, unless ProjLinearUnitsGeoKey (3076) explicitly
-        //    overrides the linear unit with a conflicting code.
-        match gk.projected_cs_type {
-            Some(3857 | 3785) => {
-                if matches!(gk.proj_linear_units, Some(u) if u != 9001 && u != 32767) {
-                    return Err(unsupported(
-                        "EPSG:3857 with non-metre linear units override",
-                    ));
-                }
-                return Ok(Self::Epsg3857);
-            }
-            Some(3395) => {
-                if matches!(gk.proj_linear_units, Some(u) if u != 9001 && u != 32767) {
-                    return Err(unsupported(
-                        "EPSG:3395 with non-metre linear units override",
-                    ));
-                }
-                return Ok(Self::WorldMercator);
-            }
-            // User-defined: described by the parameter keys below.
-            Some(32767) | None => {}
-            Some(code) => {
-                if let Some(model) = well_known_special_projected_epsg(code) {
-                    if matches!(gk.proj_linear_units, Some(u) if u != 9001 && u != 32767) {
-                        return Err(unsupported(
-                            "projected CRS linear units override conflicts with EPSG definition",
-                        ));
-                    }
-                    return Ok(model);
-                }
-                if let Some(def) = crate::epsg::lookup(code) {
-                    let expected_unit = match def.unit {
-                        0 => 9001,
-                        1 => 9002,
-                        2 => 9003,
-                        _ => 0,
-                    };
-                    if matches!(gk.proj_linear_units, Some(u) if u != expected_unit && u != 32767) {
-                        return Err(unsupported(
-                            "projected CRS linear units override conflicts with EPSG definition",
-                        ));
-                    }
-                    return Ok(def.to_model());
-                }
-                if let Some((model, unit_id)) = crate::epsg_extended::lookup_projected(code) {
-                    let expected_unit = match unit_id {
-                        0 => 9001,
-                        1 => 9002,
-                        2 => 9003,
-                        _ => 0,
-                    };
-                    if matches!(gk.proj_linear_units, Some(u) if u != expected_unit && u != 32767) {
-                        return Err(unsupported(
-                            "projected CRS linear units override conflicts with EPSG definition",
-                        ));
-                    }
-                    return Ok(model);
-                }
-                // Parameter keys beside an unknown code cannot vouch for its datum.
-                return Err(unsupported(
-                    "projected CRS code is not in the supported list",
-                ));
-            }
-        }
-
-        // Geographic CRS on a supported shifted datum (e.g. NAD27 4267, OSGB36 4277, Amersfoort 4289, CH1903 4149/4150).
-        if gk.proj_coord_trans.is_none()
-            && (gk.model_type == Some(2)
-                || (gk.model_type.is_none() && gk.geographic_type.is_some()))
-            && let Some(gcs) = gk.geographic_type
-        {
-            if let Some(model) = well_known_special_geographic_epsg(gcs) {
-                return Ok(model);
-            }
-            if let Some(model) = crate::epsg_extended::lookup_geographic(gcs) {
-                return Ok(model);
-            }
-        }
-
-        let has_real_projection_code = matches!(gk.projection_code, Some(c) if c != 32767);
-        if has_real_projection_code && gk.proj_coord_trans.is_none() {
-            return Err(unsupported(
-                "ProjectionGeoKey (3074) code is not directly supported without ProjCoordTransGeoKey",
-            ));
-        }
-
-        let esri_pe_wkt = if gk.proj_coord_trans.is_none()
-            && !has_real_projection_code
-            && gk.model_type != Some(2)
-        {
-            gk.pcs_citation
-                .as_deref()
-                .and_then(extract_esri_pe_wkt)
-                .or_else(|| gk.gt_citation.as_deref().and_then(extract_esri_pe_wkt))
-        } else {
-            None
-        };
-        let sphere_ok =
-            matches!(gk.proj_coord_trans, Some(7 | 10 | 17 | 24 | 28)) || esri_pe_wkt.is_some();
-        let ellip = Self::wgs84_compatible_ellipsoid(gk, sphere_ok).map_err(unsupported)?;
-
-        // 2. User-defined projection parameters via ProjCoordTransGeoKey.
-        if let Some(ct) = gk.proj_coord_trans {
-            let unit = match gk.proj_linear_units {
-                None | Some(9001) => 1.0,
-                Some(9002) => 0.3048,
-                Some(9003) => 1200.0 / 3937.0,
-                Some(_) => return Err(unsupported("linear units other than metres or feet")),
-            };
-            let missing = |what: &str| unsupported(&format!("{what} is missing"));
-            let require_finite = |v: f64, what: &str| -> Result<f64, ProjError> {
-                if v.is_finite() {
-                    Ok(v)
-                } else {
-                    Err(unsupported(&format!("{what} must be finite")))
-                }
-            };
-            let require_lat = |v: f64, open_poles: bool, what: &str| -> Result<f64, ProjError> {
-                let valid = if open_poles {
-                    v.is_finite() && v.abs() < 90.0 - 1e-9
-                } else {
-                    v.is_finite() && v.abs() <= 90.0
-                };
-                if valid {
-                    Ok(v)
-                } else {
-                    Err(unsupported(&format!("{what} out of range")))
-                }
-            };
-            let require_scale = |v: f64| -> Result<f64, ProjError> {
-                if v.is_finite() && v > 0.0 {
-                    Ok(v)
-                } else {
-                    Err(unsupported("scale factor must be finite and positive"))
-                }
-            };
-            let req_finite =
-                |v: Option<f64>, what: &str| require_finite(v.ok_or_else(|| missing(what))?, what);
-            let req_lat = |v: Option<f64>, open_poles: bool, what: &str| {
-                require_lat(v.ok_or_else(|| missing(what))?, open_poles, what)
-            };
-            let req_parallels = |open_poles: bool, name: &str| -> Result<(f64, f64), ProjError> {
-                let p1 = require_lat(
-                    gk.std_parallel_1
-                        .ok_or_else(|| missing("standard parallel"))?,
-                    open_poles,
-                    "standard parallel 1",
-                )?;
-                let p2 = require_lat(
-                    gk.std_parallel_2.unwrap_or(p1),
-                    open_poles,
-                    "standard parallel 2",
-                )?;
-                if (p1 + p2).abs() < 1e-9 {
-                    return Err(unsupported(&format!(
-                        "{name} standard parallels are symmetric across the equator"
-                    )));
-                }
-                Ok((p1, p2))
-            };
-            let lon0 = gk
-                .false_origin_long
-                .or(gk.nat_origin_long)
-                .or(gk.center_long);
-            let lat0 = gk.false_origin_lat.or(gk.nat_origin_lat).or(gk.center_lat);
-            let fe = require_finite(
-                gk.false_origin_easting
-                    .or(gk.false_easting)
-                    .or(gk.center_easting)
-                    .unwrap_or(0.0),
-                "false easting",
-            )?;
-            let fn_m = require_finite(
-                gk.false_origin_northing
-                    .or(gk.false_northing)
-                    .or(gk.center_northing)
-                    .unwrap_or(0.0),
-                "false northing",
-            )?;
-            let default_k0 = || require_scale(gk.scale_at_nat_origin.unwrap_or(1.0));
-            let build = |method: crate::epsg_extended::ExtMethod, p: [f64; 7]| {
-                Ok(build_projected_model_in_crs_units(method, ellip, unit, &p))
-            };
-            use crate::epsg_extended::ExtMethod as M;
-            return match ct {
-                // CT_TransverseMercator
-                1 => {
-                    let lon0 = req_finite(lon0, "central meridian")?;
-                    let lat0 = require_lat(lat0.unwrap_or(0.0), false, "latitude of origin")?;
-                    build(M::Tm, [lat0, lon0, default_k0()?, fe, fn_m, 0.0, 0.0])
-                }
-                // CT_LambertConfConic_2SP
-                8 => {
-                    let (p1, p2) = req_parallels(true, "LCC")?;
-                    let lat0 = req_lat(lat0, true, "latitude of origin")?;
-                    let lon0 = req_finite(lon0, "central meridian")?;
-                    build(M::Lcc2sp, [p1, p2, lat0, lon0, fe, fn_m, 0.0])
-                }
-                // CT_LambertConfConic_1SP (CT_LambertConfConic_Helmert)
-                9 => {
-                    let lat0 = req_lat(lat0, true, "latitude of origin")?;
-                    if lat0.abs() < 1e-9 {
-                        return Err(unsupported("LCC 1SP latitude of origin cannot be zero"));
-                    }
-                    let lon0 = req_finite(lon0, "central meridian")?;
-                    build(M::Lcc1sp, [lat0, lon0, default_k0()?, fe, fn_m, 0.0, 0.0])
-                }
-                // CT_AlbersEqualArea
-                11 => {
-                    let (p1, p2) = req_parallels(false, "Albers")?;
-                    let lat0 = req_lat(lat0, false, "latitude of origin")?;
-                    let lon0 = req_finite(lon0, "central meridian")?;
-                    build(M::Albers, [p1, p2, lat0, lon0, fe, fn_m, 0.0])
-                }
-                // CT_PolarStereographic. GDAL writes the latitude of true scale as
-                // the natural origin latitude and the central meridian as the
-                // "straight vertical pole longitude".
-                15 => {
-                    let lat_ts = req_lat(
-                        gk.nat_origin_lat.or(gk.std_parallel_1),
-                        false,
-                        "latitude of true scale",
-                    )?;
-                    let lon0 = req_finite(
-                        gk.straight_vert_pole_long
-                            .or(gk.nat_origin_long)
-                            .or(gk.center_long),
-                        "central meridian",
-                    )?;
-                    let k0 = default_k0()?;
-                    if lat_ts.abs() > 90.0 - 1e-9 {
-                        build(M::PolarK, [lat_ts, k0, lon0, fe, fn_m, 0.0, 0.0])
-                    } else if (k0 - 1.0).abs() > 1e-12 {
-                        Err(unsupported(
-                            "polar stereographic with both a latitude of true scale and a scale factor",
-                        ))
-                    } else {
-                        build(M::PolarTs, [lat_ts, lon0, fe, fn_m, 0.0, 0.0, 0.0])
-                    }
-                }
-                // CT_LambertAzimEqualArea
-                10 => {
-                    let lat0 = req_lat(
-                        gk.center_lat.or(gk.nat_origin_lat),
-                        false,
-                        "latitude of origin",
-                    )?;
-                    let lon0 =
-                        req_finite(gk.center_long.or(gk.nat_origin_long), "central meridian")?;
-                    build(M::Laea, [lat0, lon0, fe, fn_m, 0.0, 0.0, 0.0])
-                }
-                // CT_Sinusoidal
-                24 => {
-                    let lon0 =
-                        req_finite(gk.center_long.or(gk.nat_origin_long), "central meridian")?;
-                    build(M::Sinusoidal, [lon0, fe, fn_m, 0.0, 0.0, 0.0, 0.0])
-                }
-                // CT_CylindricalEqualArea
-                28 => {
-                    let lat_ts = require_lat(
-                        gk.std_parallel_1.or(gk.nat_origin_lat).unwrap_or(0.0),
-                        true,
-                        "standard parallel",
-                    )?;
-                    let lon0 = require_finite(
-                        gk.nat_origin_long.or(gk.center_long).unwrap_or(0.0),
-                        "central meridian",
-                    )?;
-                    build(M::Cea, [lat_ts, lon0, fe, fn_m, 0.0, 0.0, 0.0])
-                }
-                // CT_Mercator (1SP / 2SP)
-                7 => {
-                    let lon0 = require_finite(lon0.unwrap_or(0.0), "central meridian")?;
-                    let lat_ts_opt = gk
-                        .std_parallel_1
-                        .or_else(|| gk.nat_origin_lat.filter(|v| v.abs() > 1e-9));
-                    if let Some(lat_ts_raw) = lat_ts_opt {
-                        let lat_ts = require_lat(lat_ts_raw, true, "standard parallel")?;
-                        build(M::Merc2sp, [lat_ts, lon0, fe, fn_m, 0.0, 0.0, 0.0])
-                    } else {
-                        build(M::Merc1sp, [lon0, default_k0()?, fe, fn_m, 0.0, 0.0, 0.0])
-                    }
-                }
-                // CT_ObliqueStereographic
-                16 => {
-                    let lat0 = req_lat(lat0, true, "latitude of origin")?;
-                    let lon0 = req_finite(lon0, "central meridian")?;
-                    build(
-                        M::ObliqueStere,
-                        [lat0, lon0, default_k0()?, fe, fn_m, 0.0, 0.0],
-                    )
-                }
-                // CT_Equirectangular
-                17 => {
-                    let lat_ts =
-                        require_lat(gk.std_parallel_1.unwrap_or(0.0), true, "standard parallel")?;
-                    let lat0 = require_lat(lat0.unwrap_or(0.0), false, "latitude of origin")?;
-                    let lon0 = require_finite(lon0.unwrap_or(0.0), "central meridian")?;
-                    build(M::Eqc, [lat_ts, lat0, lon0, fe, fn_m, 0.0, 0.0])
-                }
-                // CT_ObliqueMercator (3 / 9812 Variant A, 9815 Variant B)
-                3 | 9812 | 9815 => {
-                    let lat0 = req_lat(
-                        gk.center_lat.or(gk.nat_origin_lat),
-                        true,
-                        "latitude of center",
-                    )?;
-                    let lonc =
-                        req_finite(gk.center_long.or(gk.nat_origin_long), "longitude of center")?;
-                    let alpha = req_finite(gk.azimuth_angle, "azimuth angle")?;
-                    let gamma = require_finite(
-                        gk.rectified_grid_angle.unwrap_or(alpha),
-                        "rectified grid angle",
-                    )?;
-                    let k0 = require_scale(
-                        gk.scale_at_center.or(gk.scale_at_nat_origin).unwrap_or(1.0),
-                    )?;
-                    let no_uoff = match ct {
-                        9812 => true,
-                        9815 => false,
-                        _ => gk.center_easting.is_none() && gk.center_northing.is_none(),
-                    };
-                    let method = if no_uoff { M::OmercA } else { M::OmercB };
-                    build(method, [lat0, lonc, alpha, gamma, k0, fe, fn_m])
-                }
-                _ => Err(unsupported("projection method is not implemented")),
-            };
-        }
-
-        // 2b. ESRI PE String fallback in PCSCitationGeoKey (3073) or GTCitationGeoKey (1026).
-        // GDAL encodes projections without an EPSG code or GeoTIFF CT method (notably ESRI:54009
-        // World Mollweide) with GTModelTypeGeoKey=32767, no ProjectedCSTypeGeoKey /
-        // ProjCoordTransGeoKey, and `ESRI PE String = PROJCS[...]` in GeoAsciiParamsTag (34737).
-        if let Some(pe_wkt) = esri_pe_wkt {
-            let (model, _code) = Self::from_wkt(pe_wkt).map_err(|e| unsupported(&e.to_string()))?;
-            if let Some(u_code) = gk.proj_linear_units
-                && u_code != 32767
-            {
-                let gk_unit = match u_code {
-                    9001 => 1.0,
-                    9002 => 0.3048,
-                    9003 => 1200.0 / 3937.0,
-                    9036 => 1000.0,
-                    _ => {
-                        return Err(unsupported(
-                            "linear units other than metres, kilometres, or feet",
-                        ));
-                    }
-                };
-                let model_unit = model.linear_unit_metres();
-                if (gk_unit - model_unit).abs() / gk_unit.max(model_unit) > 1e-6 {
-                    return Err(unsupported(
-                        "projected CRS linear units override conflicts with ESRI PE String",
-                    ));
-                }
-            }
-            if gk.semi_major_axis.is_some()
-                || gk.semi_minor_axis.is_some()
-                || gk.inv_flattening.is_some()
-                || gk.ellipsoid.is_some()
-            {
-                let conflict = match model {
-                    Self::Mollweide(ref m) => (m.a - ellip.a).abs() > 1.0,
-                    Self::Geostationary(ref g) => {
-                        let ellip_b = ellip.a * (1.0 - ellip.f);
-                        (g.a - ellip.a).abs() > 1.0 || (g.b - ellip_b).abs() > 1.0
-                    }
-                    _ => false,
-                };
-                if conflict {
-                    return Err(unsupported(
-                        "GeoKeys ellipsoid conflicts with ESRI PE String ellipsoid",
-                    ));
-                }
-            }
-            return Ok(model);
-        }
-
-        // 3. Geographic CRS in degrees.
-        if gk.model_type == Some(2) || (gk.model_type.is_none() && gk.geographic_type.is_some()) {
-            return Ok(Self::Geographic);
-        }
-
-        Err(unsupported("no recognizable CRS definition"))
+    /// A [`Transformer`] from this CRS into `dst`.
+    #[inline]
+    pub fn transformer_to<'a>(&'a self, dst: &'a CrsModel) -> Transformer<'a> {
+        Transformer::new(self, dst)
     }
 
-    /// The ellipsoid for a user-defined or geographic CRS, or the reason its
-    /// datum cannot be treated as WGS84.
-    fn wgs84_compatible_ellipsoid(
-        gk: &GeoKeys,
-        sphere_ok: bool,
-    ) -> Result<Ellipsoid, &'static str> {
-        use crate::epsg_table::{WGS84_LIKE_DATUM, WGS84_LIKE_GCS};
-        const DATUM: &str = "datum is not WGS84 or one equivalent to it within about 2 m";
-        const ELLIPSOID: &str = "ellipsoid is not WGS84 or GRS80, so the datum shift is unknown";
-        match gk.geographic_type {
-            Some(4326) => return Ok(Ellipsoid::WGS84),
-            Some(32767) | None => {}
-            Some(code) if WGS84_LIKE_GCS.binary_search(&code).is_ok() => {
-                return Ok(Ellipsoid::GRS80);
-            }
-            Some(_) => return Err(DATUM),
-        }
-        if matches!(gk.geodetic_datum, Some(d) if d != 32767 && WGS84_LIKE_DATUM.binary_search(&d).is_err())
-        {
-            return Err(DATUM);
-        }
-        // A sphere is stored as equal axes or as zero inverse flattening.
-        let inv_f = match (gk.semi_major_axis, gk.semi_minor_axis, gk.inv_flattening) {
-            (_, _, Some(inv_f)) => Some(inv_f),
-            (Some(a), Some(b), None) if a > 0.0 && b > 0.0 => Some(if (a - b).abs() < 1e-6 {
-                0.0
-            } else {
-                a / (a - b)
-            }),
-            _ => None,
-        };
-        match (gk.semi_major_axis, inv_f, gk.ellipsoid) {
-            (Some(a), Some(inv_f), _) => {
-                // WGS84 and GRS80 differ only past the ninth digit of 1/f.
-                if (a - 6_378_137.0).abs() < 0.5 && (inv_f - 298.257_22_f64).abs() < 1e-3 {
-                    Ok(Ellipsoid::new(a, inv_f))
-                } else if sphere_ok && inv_f == 0.0 && (6.35e6..6.40e6).contains(&a) {
-                    // Equal-area world grids (MODIS sinusoidal, EASE-Grid) are defined
-                    // on a sphere whose latitude and longitude are taken as WGS84's.
-                    Ok(Ellipsoid::sphere(a))
-                } else {
-                    Err(ELLIPSOID)
-                }
-            }
-            (Some(_), None, _) | (None, Some(_), _) => Err("ellipsoid is incompletely specified"),
-            (None, None, Some(7030) | None) => Ok(Ellipsoid::WGS84),
-            (None, None, Some(7019)) => Ok(Ellipsoid::GRS80),
-            (None, None, Some(_)) => Err(ELLIPSOID),
-        }
-    }
-
-    /// Map a Web Mercator (`EPSG:3857`) point `(mx, my)` in metres into this CRS's `(x, y)`
-    /// (in CRS linear units, or degrees for geographic / rotated-pole CRSes).
+    /// Raw forward map from WGS84 `(lon_deg, lat_deg)` into this CRS's `(x, y)`.
     ///
-    /// Out-of-domain or non-finite inputs produce `(f64::NAN, f64::NAN)` (or non-finite values);
-    /// use [`Self::transform_point`] for a checked `Option<(f64, f64)>` interface.
-    #[inline(always)]
-    pub fn from_3857(&self, mx: f64, my: f64) -> (f64, f64) {
-        match self {
-            Self::Epsg3857 => (mx, my),
-            Self::WorldMercator => {
-                let (lon, lat) = mercator_to_lonlat_deg(mx, my);
-                world_mercator_forward(lon, lat)
-            }
-            Self::Geographic => mercator_to_lonlat_deg(mx, my),
-            _ => self.project_3857(mx, my),
-        }
-    }
-
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    fn project_3857(&self, mx: f64, my: f64) -> (f64, f64) {
-        match_crs_rad!(self, p => {
-            let (lon, lat) = mercator_to_lonlat_rad(mx, my);
-            p.forward(lon, lat)
-        }, {
-            Self::Epsg3857 | Self::WorldMercator | Self::Geographic => unreachable!("handled by from_3857"),
-            Self::DatumShifted { inner, helmert } => {
-                let (lon, lat) = mercator_to_lonlat_deg(mx, my);
-                let (dlon, dlat) = helmert.wgs84_to_datum_deg(lon, lat);
-                inner.from_lonlat_deg(dlon, dlat)
-            }
-            Self::GridShifted { inner, grid, helmert, strict } => {
-                let (lon, lat) = mercator_to_lonlat_deg(mx, my);
-                let (dlon, dlat) = wgs84_to_grid(grid, helmert.as_ref(), *strict, lon, lat);
-                inner.from_lonlat_deg(dlon, dlat)
-            }
-        })
-    }
-
-    /// Web Mercator (EPSG:3857) metres to this CRS. Same math as the private `from_3857`, but
-    /// kept out of line on `wasm32` so per-pixel plan builders do not bloat the caller.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub fn project_from_3857_outlined(&self, mx: f64, my: f64) -> (f64, f64) {
-        self.from_3857(mx, my)
-    }
-
-    /// Estimate the target pixel resolution `(rx, ry)` in source CRS units at the center of an XYZ tile,
-    /// used to select the optimal COG overview IFD. Falls back to interior quadrant probes if the
-    /// tile center falls outside the projection domain (e.g. UTM at low zoom).
-    pub fn target_resolution_for_tile(&self, tile: TileCoord, tile_size: u32) -> (f64, f64) {
-        let (min_x, min_y, max_x, max_y) = tile_bounds_3857(tile);
-        let dx = (max_x - min_x) / (tile_size as f64);
-        let dy = (max_y - min_y) / (tile_size as f64);
-
-        let probe = |fx: f64, fy: f64| -> (f64, f64) {
-            let cx = min_x + fx * (max_x - min_x);
-            let cy = min_y + fy * (max_y - min_y);
-            let (x0, y0) = self.project_from_3857_outlined(cx, cy);
-            let (xx, yx) = self.project_from_3857_outlined(cx + dx, cy);
-            let (xy, yy) = self.project_from_3857_outlined(cx, cy - dy);
-            let rx = ((xx - x0).powi(2) + (yx - y0).powi(2)).sqrt();
-            let ry = ((xy - x0).powi(2) + (yy - y0).powi(2)).sqrt();
-            (rx, ry)
-        };
-
-        let (rx, ry) = probe(0.5, 0.5);
-        if rx.is_finite() && ry.is_finite() && rx > 0.0 && ry > 0.0 {
-            return (rx, ry);
-        }
-        for &(fx, fy) in &[(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-            let (rx, ry) = probe(fx, fy);
-            if rx.is_finite() && ry.is_finite() && rx > 0.0 && ry > 0.0 {
-                return (rx, ry);
-            }
-        }
-        (rx, ry)
-    }
-
-    /// Map a WGS84 `(lon_deg, lat_deg)` point in **degrees** directly into this CRS's `(x, y)`
-    /// (in CRS linear units, or degrees for geographic / rotated-pole CRSes).
-    ///
-    /// For [`Self::Epsg3857`], this fast-path helper clamps latitudes to `±WEB_MERCATOR_MAX_LAT`
-    /// (~`±85.051129°`) via [`crate::mercator::lonlat_deg_to_mercator`] for tile-matrix
-    /// operations. Out-of-domain or non-finite inputs on other projections produce
-    /// `(f64::NAN, f64::NAN)` (or non-finite values); use [`Self::transform_point`] for a checked
-    /// `Option<(f64, f64)>` interface with unclamped Web Mercator projection over `(-90°, +90°)`.
+    /// Hot-path API: failures come back as NaN. Web Mercator clamps latitude to
+    /// `±WEB_MERCATOR_MAX_LAT` for tile-matrix use. For a checked transform with a failure
+    /// reason, use [`Self::transformer_to`].
     #[inline(always)]
     pub fn from_lonlat_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
-        match self {
-            Self::Epsg3857 => lonlat_deg_to_mercator(lon_deg, lat_deg),
-            Self::WorldMercator => world_mercator_forward(lon_deg, lat_deg),
-            Self::Geographic => (lon_deg, lat_deg),
-            _ => self.project_lonlat_deg(lon_deg, lat_deg),
+        match &self.datum {
+            DatumBridge::Wgs84 => self.proj.forward_deg(lon_deg, lat_deg),
+            bridge => {
+                let (dlon, dlat) = bridge.wgs84_to_local(lon_deg, lat_deg);
+                self.proj.forward_deg(dlon, dlat)
+            }
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    fn project_lonlat_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
-        match_crs_rad!(self, p => p.forward(lon_deg.to_radians(), lat_deg.to_radians()), {
-            Self::Epsg3857 | Self::WorldMercator | Self::Geographic => unreachable!("handled by from_lonlat_deg"),
-            Self::DatumShifted { inner, helmert } => {
-                let (dlon, dlat) = helmert.wgs84_to_datum_deg(lon_deg, lat_deg);
-                inner.from_lonlat_deg(dlon, dlat)
-            }
-            Self::GridShifted { inner, grid, helmert, strict } => {
-                let (dlon, dlat) = wgs84_to_grid(grid, helmert.as_ref(), *strict, lon_deg, lat_deg);
-                inner.from_lonlat_deg(dlon, dlat)
-            }
-        })
+    /// Raw inverse map from this CRS's `(x, y)` to WGS84 `(lon_deg, lat_deg)`, with longitude
+    /// normalised into `[-180, 180]`. Failures come back as NaN.
+    pub fn to_lonlat_deg(&self, x: f64, y: f64) -> (f64, f64) {
+        let (lon, lat) = self.proj.inverse_deg(x, y);
+        let (lon, lat) = match &self.datum {
+            DatumBridge::Wgs84 => (lon, lat),
+            bridge => bridge.to_wgs84(normalize_lon(lon), lat),
+        };
+        (normalize_lon(lon), lat)
     }
 
-    /// Estimate metres per pixel as the shorter WGS84 geodesic from a sample to its
-    /// one-pixel neighbours along each grid axis. All three input points are in this CRS.
-    /// Returns zero if any projected longitude or latitude is non-finite.
+    /// Web Mercator metres to this CRS (raw, NaN on failure).
+    #[inline(always)]
+    pub(crate) fn project_from_3857(&self, mx: f64, my: f64) -> (f64, f64) {
+        match &self.datum {
+            DatumBridge::Wgs84 => self.proj.forward_from_3857(mx, my),
+            _ => {
+                let (lon, lat) = mercator_to_lonlat_deg(mx, my);
+                self.from_lonlat_deg(lon, lat)
+            }
+        }
+    }
+
+    /// Checked inverse to WGS84 degrees.
+    pub(crate) fn to_lonlat_deg_checked(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), TransformError> {
+        let (lon, lat) = self.proj.try_inverse_deg(x, y)?;
+        let (lon, lat) = self.datum.try_to_wgs84(normalize_lon(lon), lat)?;
+        if lon.is_finite() && lat.is_finite() {
+            Ok((normalize_lon(lon), lat))
+        } else {
+            Err(TransformError::InverseNotFinite)
+        }
+    }
+
+    /// Checked forward from WGS84 degrees.
+    pub(crate) fn lonlat_deg_to_crs_checked(
+        &self,
+        lon_deg: f64,
+        lat_deg: f64,
+    ) -> Result<(f64, f64), TransformError> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
+            return Err(TransformError::OutsideDestinationDomain);
+        }
+        let (lon, lat) = self.datum.try_wgs84_to_local(lon_deg, lat_deg)?;
+        self.proj
+            .forward_deg_checked(lon, lat)
+            .ok_or(TransformError::OutsideDestinationDomain)
+    }
+
+    /// Metres per pixel as the shorter WGS84 geodesic from a sample to its one-pixel neighbours
+    /// along each grid axis (all three points in this CRS). Zero if any point fails to project.
     pub fn ground_resolution_m(
         &self,
         (sx0, sy0): (f64, f64),
@@ -1446,441 +979,61 @@ impl CrsModel {
         let (lo0, la0) = self.to_lonlat_deg(sx0, sy0);
         let (lox, lax) = self.to_lonlat_deg(sxx, syx);
         let (loy, lay) = self.to_lonlat_deg(sxy, syy);
-        if !(lo0.is_finite()
-            && la0.is_finite()
-            && lox.is_finite()
-            && lax.is_finite()
-            && loy.is_finite()
-            && lay.is_finite())
-        {
+        if ![lo0, la0, lox, lax, loy, lay].iter().all(|v| v.is_finite()) {
             return 0.0;
         }
-        let dx_m = crate::geodesic_inverse(lo0, la0, lox, lax).distance_m;
-        let dy_m = crate::geodesic_inverse(lo0, la0, loy, lay).distance_m;
+        let dx_m = crate::geodesic::geodesic_inverse(lo0, la0, lox, lax).distance_m;
+        let dy_m = crate::geodesic::geodesic_inverse(lo0, la0, loy, lay).distance_m;
         dx_m.min(dy_m).max(0.0)
     }
 
-    /// Inverse map a point `(x, y)` in this CRS (linear units, or degrees for geographic /
-    /// rotated-pole CRSes) back to WGS84 `(lon_deg, lat_deg)` in **degrees**, normalizing
-    /// longitude into `[-180, 180]`.
-    ///
-    /// Out-of-domain or non-finite inputs produce `(f64::NAN, f64::NAN)` (or non-finite values);
-    /// use [`Self::transform_point`] for a checked `Option<(f64, f64)>` interface.
-    pub fn to_lonlat_deg(&self, x: f64, y: f64) -> (f64, f64) {
-        let (lon, lat) = match_crs_rad!(self, p => {
-            let (lon, lat) = p.inverse(x, y);
-            (lon.to_degrees(), lat.to_degrees())
-        }, {
-            Self::Epsg3857 => mercator_to_lonlat_deg(x, y),
-            Self::WorldMercator => world_mercator_inverse(x, y),
-            Self::Geographic => (x, y),
-            Self::DatumShifted { inner, helmert } => {
-                let (dlon, dlat) = inner.to_lonlat_deg(x, y);
-                helmert.datum_to_wgs84_deg(dlon, dlat)
-            }
-            Self::GridShifted { inner, grid, helmert, strict } => {
-                let (dlon, dlat) = inner.to_lonlat_deg(x, y);
-                grid_to_wgs84(grid, helmert.as_ref(), *strict, dlon, dlat)
-            }
-        });
-        let norm_lon = if lon.is_finite() && !(-180.0..=180.0).contains(&lon) {
-            ((lon + 180.0).rem_euclid(360.0)) - 180.0
-        } else {
-            lon
-        };
-        (norm_lon, lat)
-    }
-
-    /// Checked forward projection from WGS84 `(lon_deg, lat_deg)` into this CRS.
-    ///
-    /// Unlike [`Self::from_lonlat_deg`], `Self::Epsg3857` evaluates the spherical Web Mercator
-    /// formula on the open latitude domain `(-90°, +90°)` via [`lonlat_deg_to_mercator_checked`],
-    /// rejecting pole singularities (`|lat| >= 90°`) instead of clamping to
-    /// `±WEB_MERCATOR_MAX_LAT`.
-    #[inline]
-    fn project_lonlat_deg_checked(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
-        if !lon_deg.is_finite() || !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
-            return None;
-        }
-        let (x, y) = match self {
-            Self::Epsg3857 => return lonlat_deg_to_mercator_checked(lon_deg, lat_deg),
-            Self::DatumShifted { inner, helmert } => {
-                let (dlon, dlat) = helmert.wgs84_to_datum_deg(lon_deg, lat_deg);
-                return inner.project_lonlat_deg_checked(dlon, dlat);
-            }
-            Self::GridShifted {
-                inner,
-                grid,
-                helmert,
-                strict,
-            } => {
-                let (dlon, dlat) = wgs84_to_grid(grid, helmert.as_ref(), *strict, lon_deg, lat_deg);
-                return inner.project_lonlat_deg_checked(dlon, dlat);
-            }
-            Self::WorldMercator => Mercator::new_1sp(Ellipsoid::WGS84, 0.0, 1.0, 0.0, 0.0)
-                .forward(lon_deg.to_radians(), lat_deg.to_radians()),
-            other => other.from_lonlat_deg(lon_deg, lat_deg),
-        };
-        (x.is_finite() && y.is_finite()).then_some((x, y))
-    }
-
-    /// Transform a single point `(x, y)` from `self` into `dst` (in each CRS's native units:
-    /// degrees for geographic / rotated-pole CRSes, CRS linear units for projected CRSes).
-    ///
-    /// # Domain & Validation
-    ///
-    /// - Returns `None` if either input coordinate is non-finite.
-    /// - When `self` is a geographic CRS (including datum-shifted geographic CRSes), latitude
-    ///   (`y`) must lie in `[-90°, +90°]`. This check runs **before** the identical-CRS fast path
-    ///   and before projecting, so out-of-range latitudes such as `95°` return `None` even for
-    ///   `EPSG:4326 -> EPSG:4326`.
-    /// - Intermediate WGS84 geographic coordinates must also be finite with latitude in
-    ///   `[-90°, +90°]`.
-    /// - When `dst` is Web Mercator (`EPSG:3857`), valid latitudes on the open interval
-    ///   `(-90°, +90°)` are projected with the spherical Web Mercator formula
-    ///   `y = R * ln(tan(pi/4 + lat_rad/2))` without clamping to the `±85.051129°`
-    ///   `WebMercatorQuad` tile cap. Pole singularities (`|lat| >= 90°`) return `None`.
-    ///   For explicit tile-matrix clamping to `±WEB_MERCATOR_MAX_LAT`, use
-    ///   [`crate::mercator::lonlat_deg_to_mercator`].
-    /// - Returns `None` if the projected output is non-finite or falls outside either
-    ///   projection's valid domain.
-    #[inline]
-    pub fn transform_point(&self, dst: &CrsModel, x: f64, y: f64) -> Option<(f64, f64)> {
-        self.try_transform_point(dst, x, y).ok()
-    }
-
-    /// Fallible variant of [`Self::transform_point`] that reports *why* a transform failed.
-    ///
-    /// Applies exactly the same checks as [`Self::transform_point`] and returns
-    /// [`ProjError::TransformFailed`] with a [`TransformFailure`] reason instead of `None`.
-    pub fn try_transform_point(
-        &self,
-        dst: &CrsModel,
-        x: f64,
-        y: f64,
-    ) -> Result<(f64, f64), ProjError> {
-        let fail = |reason| Err(ProjError::TransformFailed { reason });
-        if !x.is_finite() || !y.is_finite() {
-            return fail(TransformFailure::NonFiniteInput);
-        }
-        if self.is_geographic() && !(-90.0..=90.0).contains(&y) {
-            return fail(TransformFailure::LatitudeOutOfRange);
-        }
-        if self == dst {
-            return Ok((x, y));
-        }
-        let (lon, lat) = self.to_lonlat_deg(x, y);
-        if !lon.is_finite() || !lat.is_finite() {
-            return fail(TransformFailure::InverseNotFinite);
-        }
-        if !(-90.0..=90.0).contains(&lat) {
-            return fail(TransformFailure::LatitudeOutOfRange);
-        }
-        dst.project_lonlat_deg_checked(lon, lat)
-            .map_or_else(|| fail(TransformFailure::OutsideDestinationDomain), Ok)
-    }
-
-    /// Fallible variant of [`Self::transform_bbox`] that reports *why* a transform failed.
-    pub fn try_transform_bbox(
-        &self,
-        dst: &CrsModel,
-        bbox: [f64; 4],
-    ) -> Result<[f64; 4], ProjError> {
-        if bbox.iter().any(|v| !v.is_finite()) {
-            return Err(ProjError::TransformFailed {
-                reason: TransformFailure::NonFiniteInput,
-            });
-        }
-        self.transform_bbox(dst, bbox)
-            .ok_or(ProjError::TransformFailed {
-                reason: TransformFailure::NoFiniteSamples,
-            })
-    }
-
-    /// Transform an axis-aligned bounding box `[min_x, min_y, max_x, max_y]` from `self` into
-    /// `dst` by sampling all four edges, projection footprint boundaries, and enclosed poles.
-    ///
-    /// Fast-paths identical CRSes (`self == dst`). Falls back to a 3×3 interior sample grid
-    /// when boundary sampling yields no points. Returns `None` if any input coordinate is
-    /// non-finite or no sampled point transforms to finite coordinates.
-    ///
-    /// For Web Mercator at an enclosed pole, the mathematical extent is unbounded. The finite
-    /// estimate includes sampled northings and reaches at least the corresponding tile-matrix edge.
-    pub fn transform_bbox(&self, dst: &CrsModel, bbox: [f64; 4]) -> Option<[f64; 4]> {
-        let [raw_x0, raw_y0, raw_x1, raw_y1] = bbox;
-        if !raw_x0.is_finite() || !raw_y0.is_finite() || !raw_x1.is_finite() || !raw_y1.is_finite()
-        {
-            return None;
-        }
-        let (x0, x1) = if raw_x0 <= raw_x1 {
-            (raw_x0, raw_x1)
-        } else {
-            (raw_x1, raw_x0)
-        };
-        let (y0, y1) = if raw_y0 <= raw_y1 {
-            (raw_y0, raw_y1)
-        } else {
-            (raw_y1, raw_y0)
-        };
-        if self.is_geographic() && (y1 < -90.0 || y0 > 90.0) {
-            return None;
-        }
-        if self == dst {
-            return Some([x0, y0, x1, y1]);
-        }
-
-        let steps = if matches!(self.unshifted(), Self::Geostationary(_)) {
-            32
-        } else {
-            16
-        };
-        let jump_threshold = if dst.is_geographic() {
-            180.0
-        } else if dst.is_web_mercator() {
-            ORIGIN_SHIFT
-        } else {
-            f64::INFINITY
-        };
-
-        let w = x1 - x0;
-        let h = y1 - y0;
-        let mut acc = walk_edge_bounds(w, h, steps, jump_threshold, |dx, dy| {
-            self.transform_point(dst, x0 + dx, y0 + dy)
-        });
-
-        // Intersect the box edges and the two symmetry axes with the source footprint.
-        // A full disk can have no valid edge samples; a narrow strip can miss every knot.
-        let project = |x, y| self.transform_point(dst, x, y);
-        self.sample_lobe_bounds(&mut acc, [x0, y0, x1, y1], project);
-
-        // Polar parallels are circular arcs with extrema a quarter turn apart.
-        if self.is_geographic()
-            && let Self::PolarStereographic(ps) = dst.unshifted()
-        {
-            for quadrant in 0..4 {
-                let lon = ps.lon0.to_degrees() + f64::from(quadrant) * 90.0;
-                if (lon - x0).rem_euclid(360.0) <= w {
-                    acc.push_point(project(lon, y0));
-                    acc.push_point(project(lon, y1));
-                }
-            }
-        }
-
-        if self.is_geographic()
-            && let Self::Mollweide(m) = dst.unshifted()
-        {
-            let lat = 0.0_f64.clamp(y0, y1);
-            acc.push_point(self.transform_point(dst, x0, lat));
-            acc.push_point(self.transform_point(dst, x1, lat));
-            // First copy of the cut at or east of the west edge. At the cut the
-            // two limiting eastings are symmetric about false easting.
-            let cut = x0 + (m.lon0.to_degrees() + 180.0 - x0).rem_euclid(360.0);
-            if cut <= x1 {
-                let (x, y) = m.forward(m.lon0 + std::f64::consts::PI, lat.to_radians());
-                let radius = (x - m.false_easting).abs();
-                if cut < x1 {
-                    acc.push_point(Some((m.false_easting - radius, y)));
-                }
-                if cut > x0 || cut + 360.0 <= x1 {
-                    acc.push_point(Some((m.false_easting + radius, y)));
-                }
-            }
-        }
-
-        if matches!(dst.unshifted(), Self::RotatedPole(_)) {
-            for lat in [-90.0, 90.0] {
-                if let Some((x, y)) = dst.transform_point(self, 0.0, lat)
-                    && (y0..=y1).contains(&y)
-                    && ((x0..=x1).contains(&x)
-                        || (self.is_geographic() && (x - x0).rem_euclid(360.0) <= w))
-                {
-                    acc.push_point(Some((-180.0, lat)));
-                    acc.push_point(Some((180.0, lat)));
-                }
-            }
-        }
-
-        if acc.crosses_seam {
-            if dst.is_geographic() {
-                acc.min_x = -180.0;
-                acc.max_x = 180.0;
-            } else if dst.is_web_mercator() {
-                acc.min_x = -ORIGIN_SHIFT;
-                acc.max_x = ORIGIN_SHIFT;
-            }
-        }
-
-        // Check whether North or South Pole lies inside the source bbox.
-        let skip_poles = matches!(
-            self.unshifted(),
-            Self::Epsg3857 | Self::Geographic | Self::WorldMercator | Self::Mercator(_)
-        );
-        if !skip_poles {
-            let is_line_pole = matches!(
-                self.unshifted(),
-                Self::CylindricalEqualArea(_) | Self::EqualEarth(_) | Self::Equirectangular(_)
-            );
-            for pole_lat in [90.0_f64, -90.0_f64] {
-                let (px, py) = self.from_lonlat_deg(0.0, pole_lat);
-                if px.is_finite() && py.is_finite() && px >= x0 && px <= x1 && py >= y0 && py <= y1
-                {
-                    if dst.is_geographic() {
-                        if !is_line_pole {
-                            acc.min_x = -180.0;
-                            acc.max_x = 180.0;
-                        }
-                        if pole_lat > 0.0 {
-                            acc.max_y = 90.0;
-                        } else {
-                            acc.min_y = -90.0;
-                        }
-                    } else if dst.is_web_mercator() {
-                        if !is_line_pole {
-                            acc.min_x = -ORIGIN_SHIFT;
-                            acc.max_x = ORIGIN_SHIFT;
-                        }
-                        if pole_lat > 0.0 {
-                            acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
-                        } else {
-                            acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
-                        }
-                    } else {
-                        let (dx, dy) = dst.from_lonlat_deg(0.0, pole_lat);
-                        acc.push_point((dx.is_finite() && dy.is_finite()).then_some((dx, dy)));
-                    }
-                }
-            }
-        }
-
-        // A geographic bbox touching a pole (`±90°`) has pole-edge samples rejected by
-        // `transform_point` when targeting Web Mercator; ensure the vertical extent still
-        // reaches at least the WebMercatorQuad tile edge (`±ORIGIN_SHIFT`).
-        if self.is_geographic() && dst.is_web_mercator() && acc.is_valid() {
-            if y1 == 90.0 {
-                acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
-            }
-            if y0 == -90.0 {
-                acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
-            }
-        }
-
-        // Interior 3×3 fallback for lobe-bounded projections whose edges fall outside domain.
-        if !acc.is_valid() {
-            for iy in 1..=3 {
-                for ix in 1..=3 {
-                    let sx = x0 + w * (ix as f64 / 4.0);
-                    let sy = y0 + h * (iy as f64 / 4.0);
-                    acc.push_point(self.transform_point(dst, sx, sy));
-                }
-            }
-        }
-
-        acc.is_valid().then(|| acc.bounds())
-    }
-
-    /// Compute the WGS84 (`EPSG:4326`) bounding box `[min_lon, min_lat, max_lon, max_lat]` in
-    /// degrees for an extent `[min_x, min_y, max_x, max_y]` in this CRS.
-    ///
-    /// Convenience wrapper around [`Self::transform_bbox`] targeting [`CrsModel::Geographic`],
-    /// avoiding the need to construct a synthetic pixel grid and [`Affine2D`] when only an extent
-    /// is available.
-    #[inline]
-    pub fn wgs84_bounds_of_bbox(&self, bbox: [f64; 4]) -> Option<[f64; 4]> {
-        self.transform_bbox(&Self::Geographic, bbox)
-    }
-
-    /// Transform a typed [`Bounds`] from `self` into `dst` (see [`Self::transform_bbox`]).
-    #[inline]
-    pub fn transform_bounds(&self, dst: &CrsModel, bounds: Bounds) -> Option<Bounds> {
-        self.transform_bbox(dst, bounds.to_array())
-            .map(Bounds::from_array)
-    }
-
-    /// Compute the WGS84 (`EPSG:4326`) [`Bounds`] in degrees for `bounds` in this CRS
-    /// (see [`Self::wgs84_bounds_of_bbox`]).
-    #[inline]
-    pub fn wgs84_bounds_of(&self, bounds: Bounds) -> Option<Bounds> {
-        self.wgs84_bounds_of_bbox(bounds.to_array())
-            .map(Bounds::from_array)
-    }
-
-    /// Canonical longitude domain (`0..360` wrap, `[-360..0]` wrap, and `#862` global half-cell
-    /// antimeridian clamp) derived from a `pixel_to_crs` affine transform and raster `width`.
-    ///
-    /// Returns [`LonDomain::NONE`] for non-geographic, non-rotated-pole CRS models.
+    /// Longitude domain derived from a `pixel_to_crs` affine and raster `width`;
+    /// [`LonDomain::Unwrapped`] for non-geographic, non-rotated-pole CRSs.
     #[inline]
     pub fn lon_domain(&self, pixel_to_crs: &Affine2D, width: u32) -> LonDomain {
-        if !self.is_geographic() && !matches!(self.unshifted(), Self::RotatedPole(_)) {
-            return LonDomain::NONE;
+        if !self.is_geographic() && !matches!(self.proj, Projection::RotatedPole(_)) {
+            return LonDomain::Unwrapped;
         }
         let (x0, _) = pixel_to_crs.forward(0.0, 0.0);
-        let (x1, _) = pixel_to_crs.forward(width as f64, 0.0);
+        let (x1, _) = pixel_to_crs.forward(f64::from(width), 0.0);
         LonDomain::from_bounds(x0.min(x1), x0.max(x1), width)
     }
 
-    /// Canonical longitude domain derived from a `crs_to_pixel` affine transform and raster `width`.
-    ///
-    /// Equivalent to [`Self::lon_domain`] on `crs_to_pixel.invert()`, with a direct zero-inversion
-    /// fast path for axis-aligned transforms.
+    /// [`Self::lon_domain`] from a `crs_to_pixel` affine, without inverting axis-aligned ones.
     #[inline]
     pub fn lon_domain_from_crs_to_pixel(&self, crs_to_pixel: &Affine2D, width: u32) -> LonDomain {
-        if !self.is_geographic() && !matches!(self.unshifted(), Self::RotatedPole(_)) {
-            return LonDomain::NONE;
+        if !self.is_geographic() && !matches!(self.proj, Projection::RotatedPole(_)) {
+            return LonDomain::Unwrapped;
         }
         if crs_to_pixel.is_axis_aligned() {
             if crs_to_pixel.a.abs() <= 1e-18 {
-                return LonDomain::NONE;
+                return LonDomain::Unwrapped;
             }
             let x0 = -crs_to_pixel.c / crs_to_pixel.a;
-            let x1 = (width as f64 - crs_to_pixel.c) / crs_to_pixel.a;
+            let x1 = (f64::from(width) - crs_to_pixel.c) / crs_to_pixel.a;
             LonDomain::from_bounds(x0.min(x1), x0.max(x1), width)
         } else if let Some(pixel_to_crs) = crs_to_pixel.invert() {
             self.lon_domain(&pixel_to_crs, width)
         } else {
-            LonDomain::NONE
+            LonDomain::Unwrapped
         }
     }
 
-    /// Returns `Some(min_lon)` when this is a Geographic CRS whose raster extent uses `0..360`
-    /// longitudes (including pixel-centered NOAA GFS / ECMWF ERA5 grids with `-dx/2` western
-    /// overhang), so longitudes `< min_lon` should be wrapped by `+360.0` while longitudes in
-    /// `[min_lon, 0.0)` remain directly in column 0.
-    #[inline]
-    pub fn geographic_0_360_min_lon(&self, pixel_to_crs: &Affine2D, width: u32) -> Option<f64> {
-        self.lon_domain(pixel_to_crs, width).wrap_lo
-    }
-
-    /// Returns `Some(max_lon)` when this is a Geographic CRS whose raster extent uses negative
-    /// west-antimeridian longitudes (e.g. `[-190, -170]`), so longitudes `> max_lon` (e.g. `+175°E`)
-    /// should be wrapped by `-360.0` into the raster's domain.
-    #[inline]
-    pub fn geographic_neg_180_max_lon(&self, pixel_to_crs: &Affine2D, width: u32) -> Option<f64> {
-        self.lon_domain(pixel_to_crs, width).wrap_hi
-    }
-
-    /// Returns `true` when this is a Geographic CRS whose raster extent uses `0..360` longitudes
-    /// (including pixel-centered NOAA GFS / ECMWF ERA5 grids with `-dx/2` western overhang).
-    #[inline]
-    pub fn is_geographic_0_360(&self, pixel_to_crs: &Affine2D, width: u32) -> bool {
-        self.geographic_0_360_min_lon(pixel_to_crs, width).is_some()
-    }
-
-    /// Exact WGS84 geographic bounding box `[min_lon, min_lat, max_lon, max_lat]`, using a
-    /// nonlinear `GcpPoly` when present or delegating directly to the zero-overhead affine path
-    /// when `gcp_poly` is `None`.
+    /// WGS84 footprint of a `width`×`height` raster, using the nonlinear `gcp_poly` when present
+    /// and the affine fast path otherwise.
     pub fn wgs84_bounds(
         &self,
         pixel_to_crs: &Affine2D,
         gcp_poly: Option<&GcpPoly>,
         width: u32,
         height: u32,
-    ) -> [f64; 4] {
+    ) -> GeoBounds {
         let Some(poly) = gcp_poly else {
             return self.wgs84_bounds_affine(pixel_to_crs, width, height);
         };
         let acc = walk_edge_bounds(
-            width as f64,
-            height as f64,
+            f64::from(width),
+            f64::from(height),
             16,
             f64::INFINITY,
             |col, row| {
@@ -1888,13 +1041,13 @@ impl CrsModel {
                 Some(self.to_lonlat_deg(sx, sy))
             },
         );
-        if !acc.is_valid() {
-            return self.wgs84_bounds_affine(pixel_to_crs, width, height);
+        match GeoBounds::from_acc(&acc) {
+            Some(b) => b,
+            None => self.wgs84_bounds_affine(pixel_to_crs, width, height),
         }
-        acc.bounds()
     }
 
-    /// Affine-only fast path for [`Self::wgs84_bounds`] (edge samples + pole check).
+    /// Affine-only fast path of [`Self::wgs84_bounds`] (edge samples plus a pole check).
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub fn wgs84_bounds_affine(
@@ -1902,55 +1055,52 @@ impl CrsModel {
         pixel_to_crs: &Affine2D,
         width: u32,
         height: u32,
-    ) -> [f64; 4] {
-        let w = width as f64;
-        let h = height as f64;
+    ) -> GeoBounds {
+        let w = f64::from(width);
+        let h = f64::from(height);
         if self.is_wgs84_degrees() {
             let mut acc = EdgeBoundsAcc::new(f64::INFINITY);
             for (col, row) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)] {
                 acc.push_point(Some(pixel_to_crs.forward(col, row)));
             }
-            if !acc.is_valid() {
-                return [-180.0, -85.05112878, 180.0, 85.05112878];
-            }
-            // Publish full-period grids in canonical longitude so footprint culling agrees
-            // with the wrapped column lookup. Keep regional antimeridian bounds in native degrees.
+            let Some(mut out) = GeoBounds::from_acc(&acc) else {
+                return GeoBounds::WEB_MERCATOR_WORLD;
+            };
+            // Full-period grids publish the whole globe so footprint culling agrees with the
+            // wrapped column lookup.
             let domain = self.lon_domain(pixel_to_crs, width);
-            if (domain.global.is_some() || domain.wrap_lo.is_some())
-                && acc.max_x - acc.min_x >= 359.0
-            {
-                return [-180.0, acc.min_y, 180.0, acc.max_y];
+            if (domain.is_global() || domain.is_0_360()) && acc.max_x - acc.min_x >= 359.0 {
+                out.lon = LonSpan::GLOBE;
             }
-            return acc.bounds();
+            return out;
         }
         if pixel_to_crs.is_axis_aligned()
             && matches!(
-                self.unshifted(),
-                Self::Geostationary(_) | Self::Sinusoidal(_) | Self::Mollweide(_)
+                self.proj,
+                Projection::Geostationary(_) | Projection::Sinusoidal(_) | Projection::Mollweide(_)
             )
         {
             let (x0, y0) = pixel_to_crs.forward(0.0, 0.0);
             let (x1, y1) = pixel_to_crs.forward(w, h);
-            return self.wgs84_bounds_of_bbox([x0, y0, x1, y1]).unwrap_or([
-                -180.0,
-                -85.05112878,
-                180.0,
-                85.05112878,
-            ]);
+            return self
+                .transformer_to(&Self::WGS84)
+                .bounds(crate::Bounds::new(x0, y0, x1, y1))
+                .ok()
+                .and_then(|b| GeoBounds::from_west_east(b.min_x, b.min_y, b.max_x, b.max_y))
+                .unwrap_or(GeoBounds::WEB_MERCATOR_WORLD);
         }
-        let steps = if matches!(self.unshifted(), Self::Geostationary(_)) {
+        let steps = if matches!(self.proj, Projection::Geostationary(_)) {
             32
         } else {
             8
         };
 
         // Datum-shifted `0..360` grids: keep shifted samples in the raster's own longitude
-        // domain so a footprint straddling 180° stays contiguous instead of splitting at the seam.
-        // Shifted samples can land a hair outside the nominal domain edge, so re-centre on the
-        // raster's mid-longitude rather than wrapping at a hard edge.
-        let lon_center = (self.is_geographic()
-            && self.lon_domain(pixel_to_crs, width).wrap_lo.is_some())
-        .then(|| 0.5 * (pixel_to_crs.forward(0.0, 0.0).0 + pixel_to_crs.forward(w, 0.0).0));
+        // domain so a footprint straddling 180° stays contiguous instead of splitting at the
+        // seam. Shifted samples can land a hair outside the nominal domain edge, so re-centre on
+        // the raster's mid-longitude rather than wrapping at a hard edge.
+        let lon_center = (self.is_geographic() && self.lon_domain(pixel_to_crs, width).is_0_360())
+            .then(|| 0.5 * (pixel_to_crs.forward(0.0, 0.0).0 + pixel_to_crs.forward(w, 0.0).0));
         let sample_pt = |col: f64, row: f64| -> Option<(f64, f64)> {
             let (sx, sy) = pixel_to_crs.forward(col, row);
             let (lon, lat) = self.to_lonlat_deg(sx, sy);
@@ -1963,12 +1113,11 @@ impl CrsModel {
 
         let mut acc = walk_edge_bounds(w, h, steps, 180.0, sample_pt);
 
-        // For rotated/sheared lobe-bounded projections (Geostationary, Sinusoidal, Mollweide),
-        // intersect the 4-corner CRS bbox and symmetry axes with the projection footprint and
-        // filter samples back to the raster rectangle.
+        // For rotated/sheared lobe-bounded projections, intersect the 4-corner CRS bbox and
+        // symmetry axes with the projection footprint and filter samples back to the raster.
         if matches!(
-            self.unshifted(),
-            Self::Geostationary(_) | Self::Sinusoidal(_) | Self::Mollweide(_)
+            self.proj,
+            Projection::Geostationary(_) | Projection::Sinusoidal(_) | Projection::Mollweide(_)
         ) && let Some(crs_to_pixel) = pixel_to_crs.invert()
         {
             let corners = [
@@ -1999,17 +1148,11 @@ impl CrsModel {
             acc.max_x = 180.0;
         }
 
-        // Check whether North or South Pole lies inside the raster footprint.
-        // For polar/azimuthal projections, enclosing a pole means the raster spans all longitudes
-        // [-180, 180]; for cylindrical/pseudocylindrical projections (CEA, EqualEarth), poles are
-        // horizontal lines, so only extend min_lat / max_lat without expanding longitude.
+        // A raster enclosing a pole spans all longitudes for polar/azimuthal projections; for
+        // cylindrical/pseudocylindrical ones the pole is a line, so only latitude extends.
         let (north_pole, south_pole) = self.poles_inside_raster(pixel_to_crs, w, h, true);
         if north_pole || south_pole {
-            let is_line_pole = matches!(
-                self.unshifted(),
-                Self::CylindricalEqualArea(_) | Self::EqualEarth(_) | Self::Equirectangular(_)
-            );
-            if !is_line_pole {
+            if !self.has_line_poles() {
                 acc.min_x = -180.0;
                 acc.max_x = 180.0;
             }
@@ -2021,31 +1164,34 @@ impl CrsModel {
             }
         }
 
-        // Fallback if all border samples fell outside a lobe-bounded projection (e.g. Sinusoidal)
+        // Fallback if all border samples fell outside a lobe-bounded projection.
         if !acc.is_valid() {
             for iy in 1..=3 {
                 for ix in 1..=3 {
-                    acc.push_point(sample_pt(w * ix as f64 / 4.0, h * iy as f64 / 4.0));
+                    acc.push_point(sample_pt(w * f64::from(ix) / 4.0, h * f64::from(iy) / 4.0));
                 }
             }
         }
-        if !acc.is_valid() {
-            return [-180.0, -85.05112878, 180.0, 85.05112878];
+        let Some(mut out) = GeoBounds::from_acc(&acc) else {
+            return GeoBounds::WEB_MERCATOR_WORLD;
+        };
+        if lon_center.is_some() && acc.max_x - acc.min_x >= 359.0 {
+            out.lon = LonSpan::GLOBE;
         }
-        if self.is_geographic() && self.is_geographic_0_360(pixel_to_crs, width) {
-            if acc.max_x - acc.min_x >= 359.0 {
-                return [-180.0, acc.min_y, 180.0, acc.max_y];
-            } else if acc.min_x >= 180.0 {
-                return [acc.min_x - 360.0, acc.min_y, acc.max_x - 360.0, acc.max_y];
-            }
-            // Regions straddling 180° keep native (non-inverted) degrees, matching the
-            // unshifted WGS84 path above.
-        }
-
-        acc.bounds()
+        out
     }
 
-    /// Check whether the North and/or South Pole lies inside the `[0..w] × [0..h]` raster.
+    /// Whether this projection maps the poles to lines rather than points.
+    pub(crate) fn has_line_poles(&self) -> bool {
+        matches!(
+            self.proj,
+            Projection::CylindricalEqualArea(_)
+                | Projection::EqualEarth(_)
+                | Projection::Equirectangular(_)
+        )
+    }
+
+    /// Whether the North and/or South Pole lies inside the `[0..w] × [0..h]` raster.
     pub fn poles_inside_raster(
         &self,
         pixel_to_crs: &Affine2D,
@@ -2054,13 +1200,12 @@ impl CrsModel {
         include_line_poles: bool,
     ) -> (bool, bool) {
         let skip = matches!(
-            self.unshifted(),
-            Self::Epsg3857 | Self::Geographic | Self::WorldMercator | Self::Mercator(_)
-        ) || (!include_line_poles
-            && matches!(
-                self.unshifted(),
-                Self::CylindricalEqualArea(_) | Self::EqualEarth(_) | Self::Equirectangular(_)
-            ));
+            self.proj,
+            Projection::WebMercator
+                | Projection::Geographic
+                | Projection::WorldMercator
+                | Projection::Mercator(_)
+        ) || (!include_line_poles && self.has_line_poles());
         if skip {
             return (false, false);
         }
@@ -2078,9 +1223,198 @@ impl CrsModel {
         };
         (contains_pole(90.0), contains_pole(-90.0))
     }
+
+    /// Clip horizontal and vertical sections of a symmetric projection footprint to the box.
+    pub(crate) fn sample_lobe_bounds(
+        &self,
+        acc: &mut EdgeBoundsAcc,
+        bounds: [f64; 4],
+        project: impl Fn(f64, f64) -> Option<(f64, f64)>,
+    ) {
+        match &self.proj {
+            Projection::Geostationary(g) => sample_lobe_sections(
+                acc,
+                bounds,
+                (g.false_easting, g.false_northing),
+                |dy| g.limb_half_span(dy, g.ab2, 1.0),
+                |dx| g.limb_half_span(dx, 1.0, g.ab2),
+                project,
+            ),
+            Projection::Sinusoidal(s) => {
+                let r = s.a * std::f64::consts::PI / s.unit;
+                sample_lobe_sections(
+                    acc,
+                    bounds,
+                    (s.false_easting, s.false_northing),
+                    |dy| {
+                        let (_, lat) = s.inverse(s.false_easting, s.false_northing + dy);
+                        r * lat.cos() / (1.0 - s.e2 * lat.sin().powi(2)).sqrt()
+                    },
+                    |dx| {
+                        // Solve x²/r² = cos²(phi)/(1-e² sin²(phi)) on the cut.
+                        let q = (dx / r).powi(2);
+                        let lat = ((1.0 - q) / (1.0 - s.e2 * q)).sqrt().asin();
+                        s.forward(s.lon0, lat).1 - s.false_northing
+                    },
+                    project,
+                );
+            }
+            Projection::Mollweide(m) => {
+                let ry = m.a * std::f64::consts::SQRT_2 / m.unit;
+                let rx = 2.0 * ry;
+                sample_lobe_sections(
+                    acc,
+                    bounds,
+                    (m.false_easting, m.false_northing),
+                    |dy| rx * (1.0 - (dy / ry).powi(2)).sqrt(),
+                    |dx| ry * (1.0 - (dx / rx).powi(2)).sqrt(),
+                    project,
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
-/// Construct a projected [`CrsModel`] from a canonical [`crate::epsg_extended::ExtMethod`] tag,
+/// Well-known projected EPSG codes outside the WGS84-like table:
+/// Equirectangular, Mercator variants, Oblique Stereographic (Dutch RD New),
+/// Swiss Oblique Mercator (LV95/LV03), British National Grid (OSGB36), and NAD27 UTM.
+pub(crate) fn well_known_special_projected_epsg(code: u16) -> Option<CrsModel> {
+    match code {
+        // OSGB36 / British National Grid (Airy 1830 TM + EPSG:1314 Helmert)
+        27700 => Some(shifted(
+            Projection::TransverseMercator(TransverseMercator::new(
+                Ellipsoid::AIRY_1830,
+                -2.0,
+                49.0,
+                0.999_601_271_7,
+                400_000.0,
+                -100_000.0,
+            )),
+            HelmertTransform::OSGB36_TO_WGS84,
+        )),
+        // Amersfoort / RD New (Dutch Oblique Stereographic + EPSG:15934 Helmert)
+        28992 => Some(shifted(
+            Projection::ObliqueStereographic(ObliqueStereographic::new(
+                Ellipsoid::BESSEL_1841,
+                52.156_160_555_555_55,
+                5.387_638_888_888_89,
+                0.999_907_9,
+                155_000.0,
+                463_000.0,
+            )),
+            HelmertTransform::AMERSFOORT_TO_WGS84,
+        )),
+        // CH1903+ / LV95 (Swiss Oblique Mercator + EPSG:1676 Helmert)
+        2056 => Some(shifted(
+            Projection::SwissObliqueMercator(SwissObliqueMercator::new(
+                Ellipsoid::BESSEL_1841,
+                46.952_405_555_555_56,
+                7.439_583_333_333_333,
+                2_600_000.0,
+                1_200_000.0,
+            )),
+            HelmertTransform::CH1903_TO_WGS84,
+        )),
+        // CH1903 / LV03 (Swiss Oblique Mercator + EPSG:1676 Helmert)
+        21781 => Some(shifted(
+            Projection::SwissObliqueMercator(SwissObliqueMercator::new(
+                Ellipsoid::BESSEL_1841,
+                46.952_405_555_555_56,
+                7.439_583_333_333_333,
+                600_000.0,
+                200_000.0,
+            )),
+            HelmertTransform::CH1903_TO_WGS84,
+        )),
+        // NAD27 / UTM zones 1N–23N
+        26701..=26723 => {
+            let zone = (code - 26700) as u8;
+            Some(shifted(
+                Projection::TransverseMercator(TransverseMercator::utm(
+                    Ellipsoid::CLARKE_1866,
+                    zone,
+                    false,
+                )),
+                HelmertTransform::NAD27_TO_WGS84,
+            ))
+        }
+        // S-JTSK / Krovak East North (Greenwich & Ferro)
+        5514 | 5221 => Some(shifted(
+            Projection::Krovak(Krovak::sjtsk(true)),
+            HelmertTransform::SJTSK_TO_WGS84,
+        )),
+        // S-JTSK / Krovak South-West (Greenwich & Ferro)
+        5513 | 2065 => Some(shifted(
+            Projection::Krovak(Krovak::sjtsk(false)),
+            HelmertTransform::SJTSK_TO_WGS84,
+        )),
+        // Kertau (RSO) / RSO Malaya (m) (Everest 1830 RSO 1969 + Kertau Helmert)
+        3168 => Some(shifted(
+            Projection::HotineObliqueMercator(HotineObliqueMercator::new(
+                HotineObliqueMercatorParams {
+                    ellip: Ellipsoid::EVEREST_1830_RSO,
+                    lat0_deg: 4.0,
+                    lonc_deg: 102.25,
+                    alpha_deg: 323.025_790_5,
+                    gamma_deg: 323.130_102_361_111_1,
+                    k0: 0.999_84,
+                    false_easting: 804_670.24,
+                    false_northing: 0.0,
+                    no_uoff: true,
+                },
+            )),
+            HelmertTransform::KERTAU_TO_WGS84,
+        )),
+        // Tananarive (Paris) / Laborde Grid approximation (Intl 1924 + Paris PM + Tananarive Helmert)
+        29702 => Some(shifted(
+            Projection::HotineObliqueMercator(HotineObliqueMercator::new(
+                HotineObliqueMercatorParams {
+                    ellip: Ellipsoid::INTL_1924,
+                    lat0_deg: -18.9,
+                    lonc_deg: 44.1 + (2.0 + 20.0 / 60.0 + 14.025 / 3600.0),
+                    alpha_deg: 18.9,
+                    gamma_deg: 18.9,
+                    k0: 0.9995,
+                    false_easting: 400_000.0,
+                    false_northing: 800_000.0,
+                    no_uoff: false,
+                },
+            )),
+            HelmertTransform::TANANARIVE_TO_WGS84,
+        )),
+        _ => None,
+    }
+}
+
+/// Well-known geographic (degree-based) EPSG codes on non-WGS84 datums supported via Helmert shifts.
+pub(crate) fn well_known_special_geographic_epsg(code: u16) -> Option<CrsModel> {
+    match code {
+        // OSGB36 Geographic
+        4277 => Some(shifted(
+            Projection::Geographic,
+            HelmertTransform::OSGB36_TO_WGS84,
+        )),
+        // Amersfoort Geographic
+        4289 => Some(shifted(
+            Projection::Geographic,
+            HelmertTransform::AMERSFOORT_TO_WGS84,
+        )),
+        // CH1903 / CH1903+ Geographic
+        4149 | 4150 => Some(shifted(
+            Projection::Geographic,
+            HelmertTransform::CH1903_TO_WGS84,
+        )),
+        // NAD27 Geographic (Clarke 1866 + EPSG:1173 CONUS Helmert)
+        4267 => Some(shifted(
+            Projection::Geographic,
+            HelmertTransform::NAD27_TO_WGS84,
+        )),
+        _ => None,
+    }
+}
+
+/// Construct a projected [`Projection`] from a canonical [`crate::epsg_extended::ExtMethod`] tag,
 /// ellipsoid, linear unit (`metres per CRS unit`), and 7-slot parameter vector whose false
 /// easting/northing offsets are already expressed in CRS units.
 pub(crate) fn build_projected_model_in_crs_units(
@@ -2088,7 +1422,7 @@ pub(crate) fn build_projected_model_in_crs_units(
     ellip: Ellipsoid,
     unit: f64,
     p: &[f64; 7],
-) -> CrsModel {
+) -> Projection {
     use crate::epsg_extended::ExtMethod as M;
     use crate::projection_spec::{ProjectionMethod as PM, ProjectionSpec};
 
@@ -2225,42 +1559,43 @@ pub(crate) fn build_projected_model_in_crs_units(
     ProjectionSpec {
         method: pm,
         ellipsoid: ellip,
-        metres_per_unit: unit,
+        unit: LinearUnit::new(unit).unwrap_or(LinearUnit::METRE),
         false_easting,
         false_northing,
     }
     .build_base()
 }
 
-/// Construct a [`CrsModel::Mollweide`] from metre-denominated false easting/northing offsets,
-/// returning `(model, 54009)` for World Mollweide and `(model, 0)` otherwise.
+/// Construct a Mollweide [`CrsModel`] from metre-denominated false easting/northing offsets,
+/// returning `(model, Some(54009))` for World Mollweide and `(model, None)` otherwise.
 pub(crate) fn build_mollweide_from_metres(
     ellip: Ellipsoid,
     lon0_deg: f64,
     fe_m: f64,
     fn_m: f64,
     unit_m: f64,
-) -> (CrsModel, u16) {
+) -> (CrsModel, Option<u32>) {
     use crate::projection_spec::{ProjectionMethod, ProjectionSpec};
 
-    let model = ProjectionSpec {
-        method: ProjectionMethod::Mollweide { lon0_deg },
-        ellipsoid: ellip,
-        metres_per_unit: unit_m,
-        false_easting: fe_m / unit_m,
-        false_northing: fn_m / unit_m,
-    }
-    .build_base();
+    let model = CrsModel::new(
+        ProjectionSpec {
+            method: ProjectionMethod::Mollweide { lon0_deg },
+            ellipsoid: ellip,
+            unit: LinearUnit::new(unit_m).unwrap_or(LinearUnit::METRE),
+            false_easting: fe_m / unit_m,
+            false_northing: fn_m / unit_m,
+        }
+        .build_base(),
+    );
     let is_world_mollweide = (ellip.a - Ellipsoid::WGS84.a).abs() <= 1.0
         && lon0_deg.abs() <= 1e-9
         && fe_m.abs() <= 1e-6
         && fn_m.abs() <= 1e-6
         && (unit_m - 1.0).abs() <= 1e-9;
-    let code = if is_world_mollweide { 54009 } else { 0 };
-    (model, code)
+    (model, is_world_mollweide.then_some(54009))
 }
 
-/// Construct a [`CrsModel::Geostationary`] from metre-denominated height and false
+/// Construct a Geostationary [`CrsModel`] from metre-denominated height and false
 /// easting/northing offsets.
 pub(crate) fn build_geostationary_from_metres(
     ellip: Ellipsoid,
@@ -2270,86 +1605,35 @@ pub(crate) fn build_geostationary_from_metres(
     fe_m: f64,
     fn_m: f64,
     unit_m: f64,
-) -> (CrsModel, u16) {
+) -> (CrsModel, Option<u32>) {
     use crate::projection_spec::{ProjectionMethod, ProjectionSpec};
 
-    let model = ProjectionSpec {
-        method: ProjectionMethod::Geostationary {
-            height_m: h_m,
-            lon0_deg,
-            sweep,
-        },
-        ellipsoid: ellip,
-        metres_per_unit: unit_m,
-        false_easting: fe_m / unit_m,
-        false_northing: fn_m / unit_m,
-    }
-    .build_base();
-    (model, 0)
+    let model = CrsModel::new(
+        ProjectionSpec {
+            method: ProjectionMethod::Geostationary {
+                height_m: h_m,
+                lon0_deg,
+                sweep,
+            },
+            ellipsoid: ellip,
+            unit: LinearUnit::new(unit_m).unwrap_or(LinearUnit::METRE),
+            false_easting: fe_m / unit_m,
+            false_northing: fn_m / unit_m,
+        }
+        .build_base(),
+    );
+    (model, None)
 }
 
 impl EpsgDef {
-    /// Build the closed-form [`CrsModel`] for this table entry (outputs in the CRS's own linear units).
-    pub fn to_model(&self) -> CrsModel {
-        build_projected_model_in_crs_units(
+    /// Build the closed-form [`CrsModel`] for this table entry (outputs in the CRS's own units).
+    pub(crate) fn to_model(self) -> CrsModel {
+        CrsModel::new(build_projected_model_in_crs_units(
             self.method,
             Ellipsoid::new(self.a, self.rf),
             unit_metres(self.unit),
             &self.p,
-        )
-    }
-}
-
-/// Clip horizontal and vertical sections of a symmetric projection footprint to the box.
-impl CrsModel {
-    fn sample_lobe_bounds(
-        &self,
-        acc: &mut EdgeBoundsAcc,
-        bounds: [f64; 4],
-        project: impl Fn(f64, f64) -> Option<(f64, f64)>,
-    ) {
-        match self.unshifted() {
-            Self::Geostationary(g) => sample_lobe_sections(
-                acc,
-                bounds,
-                (g.false_easting, g.false_northing),
-                |dy| g.limb_half_span(dy, g.ab2, 1.0),
-                |dx| g.limb_half_span(dx, 1.0, g.ab2),
-                project,
-            ),
-            Self::Sinusoidal(s) => {
-                let r = s.a * std::f64::consts::PI / s.unit;
-                sample_lobe_sections(
-                    acc,
-                    bounds,
-                    (s.false_easting, s.false_northing),
-                    |dy| {
-                        let (_, lat) = s.inverse(s.false_easting, s.false_northing + dy);
-                        r * lat.cos() / (1.0 - s.e2 * lat.sin().powi(2)).sqrt()
-                    },
-                    |dx| {
-                        // Solve x²/r² = cos²(phi)/(1-e² sin²(phi)) on the cut.
-                        let q = (dx / r).powi(2);
-                        let lat = ((1.0 - q) / (1.0 - s.e2 * q)).sqrt().asin();
-                        s.forward(s.lon0, lat).1 - s.false_northing
-                    },
-                    project,
-                );
-            }
-            Self::Mollweide(m) => {
-                let ry = m.a * std::f64::consts::SQRT_2 / m.unit;
-                let rx = 2.0 * ry;
-                sample_lobe_sections(
-                    acc,
-                    bounds,
-                    (m.false_easting, m.false_northing),
-                    |dy| rx * (1.0 - (dy / ry).powi(2)).sqrt(),
-                    |dx| ry * (1.0 - (dx / rx).powi(2)).sqrt(),
-                    project,
-                );
-            }
-            _ => {}
-        }
+        ))
     }
 }
 
@@ -2407,7 +1691,7 @@ fn world_mercator_forward(lon_deg: f64, lat_deg: f64) -> (f64, f64) {
 
 /// WGS84 ellipsoidal World Mercator (`EPSG:3395`) inverse `(x, y) -> (lon_deg, lat_deg)`.
 #[inline]
-fn world_mercator_inverse(x: f64, y: f64) -> (f64, f64) {
+fn world_mercator_inverse(x: f64, y: f64) -> Result<(f64, f64), InverseFailure> {
     const A: f64 = 6_378_137.0;
     const E: f64 = 0.081_819_190_842_621_49;
     let lon_deg = (x / A).to_degrees();
@@ -2424,11 +1708,13 @@ fn world_mercator_inverse(x: f64, y: f64) -> (f64, f64) {
             break;
         }
     }
-    // NaN (non-finite input) also fails this test.
-    if last.is_nan() || last >= 1e-9 {
-        return (f64::NAN, f64::NAN);
+    if !x.is_finite() || !y.is_finite() || last.is_nan() {
+        return Err(InverseFailure::Domain);
     }
-    (lon_deg, phi.to_degrees())
+    if last >= 1e-9 {
+        return Err(InverseFailure::NotConverged);
+    }
+    Ok((lon_deg, phi.to_degrees()))
 }
 
 /// Fast-path recognition of WGS84 UTM zones (`EPSG:32601..=32660` North, `32701..=32760` South).
@@ -2467,26 +1753,26 @@ fn utm_wgs84_epsg(tm: &TransverseMercator) -> Option<u16> {
 /// Reverse-lookup a projected `CrsModel` in the built-in EPSG table.
 fn lookup_epsg_table(model: &CrsModel) -> Option<u16> {
     use crate::epsg_table::{EPSG_TABLE, expand_entry};
-    let model_unit = model.linear_unit_metres();
+    let model_unit = model.linear_unit().metres();
     for &entry in EPSG_TABLE {
         let method_matches = matches!(
-            (model, entry.method()),
-            (CrsModel::TransverseMercator(_), Method::Tm)
+            (model.projection(), entry.method()),
+            (Projection::TransverseMercator(_), Method::Tm)
                 | (
-                    CrsModel::LambertConformalConic(_),
+                    Projection::LambertConformalConic(_),
                     Method::Lcc2sp | Method::Lcc1sp
                 )
-                | (CrsModel::Albers(_), Method::Albers)
+                | (Projection::Albers(_), Method::Albers)
                 | (
-                    CrsModel::PolarStereographic(_),
+                    Projection::PolarStereographic(_),
                     Method::PolarTs | Method::PolarK
                 )
-                | (CrsModel::Laea(_), Method::Laea)
-                | (CrsModel::Sinusoidal(_), Method::Sinusoidal)
-                | (CrsModel::CylindricalEqualArea(_), Method::Cea)
-                | (CrsModel::EqualEarth(_), Method::EqualEarth)
+                | (Projection::Laea(_), Method::Laea)
+                | (Projection::Sinusoidal(_), Method::Sinusoidal)
+                | (Projection::CylindricalEqualArea(_), Method::Cea)
+                | (Projection::EqualEarth(_), Method::EqualEarth)
                 | (
-                    CrsModel::HotineObliqueMercator(_),
+                    Projection::HotineObliqueMercator(_),
                     Method::OmercA | Method::OmercB
                 )
         );
@@ -2503,12 +1789,19 @@ fn lookup_epsg_table(model: &CrsModel) -> Option<u16> {
     None
 }
 
+/// Special projected EPSG codes outside the generated tables (plus NAD27 UTM `26701..=26723`).
+const SPECIAL_PROJECTED: &[u16] = &[
+    27700, 28992, 2056, 21781, 5514, 5221, 5513, 2065, 3168, 29702,
+];
+/// Special datum-shifted geographic EPSG codes.
+const SPECIAL_GEOGRAPHIC: &[u16] = &[4277, 4289, 4149, 4150, 4267];
+/// Every special EPSG code resolved by `well_known_special_*_epsg`, except NAD27 UTM.
+pub(crate) const SPECIAL_EPSG_CODES: &[u16] = &[
+    27700, 28992, 2056, 21781, 5514, 5221, 5513, 2065, 3168, 29702, 4277, 4289, 4149, 4150, 4267,
+];
+
 /// Reverse-lookup well-known special projected and datum-shifted EPSG codes.
 fn lookup_special_epsg(model: &CrsModel) -> Option<u16> {
-    const SPECIAL_PROJECTED: &[u16] = &[
-        4087, 3832, 3994, 27700, 28992, 2056, 21781, 5514, 5513, 3168, 29702,
-    ];
-    const SPECIAL_GEOGRAPHIC: &[u16] = &[4277, 4289, 4150, 4267];
     for &code in SPECIAL_PROJECTED {
         if well_known_special_projected_epsg(code).as_ref() == Some(model) {
             return Some(code);
@@ -2522,28 +1815,8 @@ fn lookup_special_epsg(model: &CrsModel) -> Option<u16> {
     SPECIAL_GEOGRAPHIC
         .iter()
         .copied()
+        .filter(|&c| c != 4149)
         .find(|&code| well_known_special_geographic_epsg(code).as_ref() == Some(model))
-}
-
-/// Extract the WKT payload from a GDAL GeoTIFF citation containing `ESRI PE String = PROJCS[...]`.
-///
-/// GDAL separates multiple citation fields with `|`, so we inspect each pipe-delimited segment
-/// case-insensitively for the `ESRI PE String` key.
-fn extract_esri_pe_wkt(citation: &str) -> Option<&str> {
-    for segment in citation.split('|') {
-        let trimmed = segment.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("esri pe string") {
-            let after_prefix = &trimmed[trimmed.len() - rest.len()..];
-            if let Some(wkt) = after_prefix.trim_start().strip_prefix('=') {
-                let wkt = wkt.trim();
-                if !wkt.is_empty() {
-                    return Some(wkt);
-                }
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -11,8 +11,8 @@
 //!   projects to/from rotated `(rlon_deg, rlat_deg)` in **degrees**, while its geodetic inputs
 //!   and outputs are still in **radians**).
 //! - **Domain / error behavior**: low-level kernels return `(f64::NAN, f64::NAN)` (or non-finite
-//!   values) for non-finite or out-of-domain inputs. For a higher-level degree-based API that
-//!   returns `Option<(f64, f64)>`, use [`crate::CrsModel::transform_point`].
+//!   values) for non-finite or out-of-domain inputs. For a checked, degree-based API with a
+//!   failure reason, use [`crate::Transformer::point`].
 
 mod conformal;
 mod cylindrical;
@@ -34,20 +34,103 @@ pub use oblique::{
 };
 pub use pseudocylindrical::{EqualEarth, Mollweide, Sinusoidal};
 
+/// Why an iterative inverse produced no position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InverseFailure {
+    /// The input is outside the projection's domain (or not finite).
+    Domain,
+    /// The iteration did not converge.
+    NotConverged,
+}
+
+/// Shared read accessors for projection parameter structs with a linear unit and false origin.
+macro_rules! linear_projection_accessors {
+    ($($T:ident),+ $(,)?) => {$(
+        impl $T {
+            /// Central meridian (longitude of origin or projection centre), in degrees.
+            #[inline]
+            pub fn lon0_deg(&self) -> f64 {
+                self.lon0.to_degrees()
+            }
+
+            /// False easting, in CRS linear units.
+            #[inline]
+            pub fn false_easting(&self) -> f64 {
+                self.false_easting
+            }
+
+            /// False northing, in CRS linear units.
+            #[inline]
+            pub fn false_northing(&self) -> f64 {
+                self.false_northing
+            }
+
+            /// Metres per CRS linear unit.
+            #[inline]
+            pub fn linear_unit(&self) -> crate::LinearUnit {
+                crate::LinearUnit::new(self.unit).unwrap_or(crate::LinearUnit::METRE)
+            }
+        }
+    )+};
+}
+
+linear_projection_accessors!(
+    TransverseMercator,
+    AlbersEqualArea,
+    LambertConformalConic,
+    PolarStereographic,
+    LambertAzimuthalEqualArea,
+    Sinusoidal,
+    CylindricalEqualArea,
+    EqualEarth,
+    Mollweide,
+    Equirectangular,
+    Mercator,
+    ObliqueStereographic,
+    SwissObliqueMercator,
+    Geostationary,
+    HotineObliqueMercator,
+    Krovak,
+);
+
 /// Ellipsoid parameters for closed-form geodetic projections.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ellipsoid {
     /// Semi-major axis (equatorial radius), in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// Flattening `f = (a - b) / a` (dimensionless; `0` for a sphere).
-    pub f: f64,
+    pub(crate) f: f64,
     /// First eccentricity `e = sqrt(e2)`.
-    pub e: f64,
+    pub(crate) e: f64,
     /// First eccentricity squared `e2 = f * (2 - f)`.
-    pub e2: f64,
+    pub(crate) e2: f64,
 }
 
 impl Ellipsoid {
+    /// Semi-major axis (equatorial radius), in metres.
+    #[inline]
+    pub const fn a(&self) -> f64 {
+        self.a
+    }
+
+    /// Flattening `f = (a - b) / a` (`0` for a sphere).
+    #[inline]
+    pub const fn f(&self) -> f64 {
+        self.f
+    }
+
+    /// Inverse flattening `1 / f` (`0` for a sphere, by convention).
+    #[inline]
+    pub fn inv_f(&self) -> f64 {
+        if self.f == 0.0 { 0.0 } else { 1.0 / self.f }
+    }
+
+    /// First eccentricity squared `e² = f (2 - f)`.
+    #[inline]
+    pub const fn e2(&self) -> f64 {
+        self.e2
+    }
+
     /// WGS 84 ellipsoid (`a = 6378137 m`, `1/f = 298.257223563`).
     pub const WGS84: Self = Self::from_a_inv_f(6_378_137.0, 298.257_223_563);
     /// GRS 1980 ellipsoid (`a = 6378137 m`, `1/f = 298.257222101`).

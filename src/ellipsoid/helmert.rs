@@ -5,24 +5,30 @@ use super::Ellipsoid;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HelmertTransform {
     /// Ellipsoid of the local (source) datum.
-    pub local_ellip: Ellipsoid,
+    pub(crate) local_ellip: Ellipsoid,
     /// X-axis translation, in metres (local → WGS84).
-    pub dx: f64,
+    pub(crate) dx: f64,
     /// Y-axis translation, in metres (local → WGS84).
-    pub dy: f64,
+    pub(crate) dy: f64,
     /// Z-axis translation, in metres (local → WGS84).
-    pub dz: f64,
+    pub(crate) dz: f64,
     /// Rotation angles in radians (Position Vector convention, local → WGS84).
-    pub rx: f64,
+    pub(crate) rx: f64,
     /// Rotation about the Y axis, in radians (Position Vector convention, local → WGS84).
-    pub ry: f64,
+    pub(crate) ry: f64,
     /// Rotation about the Z axis, in radians (Position Vector convention, local → WGS84).
-    pub rz: f64,
+    pub(crate) rz: f64,
     /// Scale factor `1 + ds_ppm * 1e-6`.
-    pub scale: f64,
+    pub(crate) scale: f64,
 }
 
 impl HelmertTransform {
+    /// Ellipsoid of the local (source) datum.
+    #[inline]
+    pub const fn local_ellipsoid(&self) -> Ellipsoid {
+        self.local_ellip
+    }
+
     /// Construct a 7-parameter Helmert datum shift using the Position Vector convention
     /// (`translation_m = [dx, dy, dz]` in metres, `rotation_arcsec = [rx, ry, rz]` in arc-seconds,
     /// `ds_ppm` in parts per million).

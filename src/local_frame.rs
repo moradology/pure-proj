@@ -105,7 +105,7 @@ fn meters_per_degree_exact(e: Ellipsoid, lat_deg: f64) -> (f64, f64) {
 mod tests {
     use super::*;
 
-    fn frame(epsg: u16, lon: f64, lat: f64) -> LocalFrame {
+    fn frame(epsg: u32, lon: f64, lat: f64) -> LocalFrame {
         let crs = CrsModel::from_epsg(epsg).unwrap();
         let (x, y) = crs.from_lonlat_deg(lon, lat);
         crs.local_frame(x, y).unwrap()
@@ -123,7 +123,7 @@ mod tests {
         assert!((f.lon_deg + 122.0).abs() < 1e-9 && (f.lat_deg - 37.0).abs() < 1e-9);
         // Projected origin (0, 0) in EPSG:3857 must not lose precision on small deltas:
         // spherical Mercator has dE/dx = 1.0 and dN/dy = M(0)/a = 1 - e² on WGS84.
-        let origin = CrsModel::Epsg3857.local_frame(0.0, 0.0).unwrap();
+        let origin = CrsModel::WEB_MERCATOR.local_frame(0.0, 0.0).unwrap();
         assert!((origin.meters_per_unit_x - 1.0).abs() < 1e-7);
         assert!((origin.meters_per_unit_y - (1.0 - Ellipsoid::WGS84.e2)).abs() < 1e-7);
     }
@@ -132,10 +132,10 @@ mod tests {
     fn antimeridian_and_pole() {
         assert!((wrap_delta_lon_deg(-179.999 - 179.999) - 0.002).abs() < 1e-12);
         assert!((wrap_delta_lon_deg(179.999 - (-179.999)) + 0.002).abs() < 1e-12);
-        let f = CrsModel::Geographic.local_frame(180.0, 10.0).unwrap();
+        let f = CrsModel::WGS84.local_frame(180.0, 10.0).unwrap();
         assert!(f.grid_convergence_rad.abs() < 1e-9 && f.meters_per_unit_x > 1e5);
-        assert!(CrsModel::Geographic.local_frame(0.0, 90.0).is_none());
-        assert!(CrsModel::Geographic.local_frame(f64::NAN, 0.0).is_none());
+        assert!(CrsModel::WGS84.local_frame(0.0, 90.0).is_none());
+        assert!(CrsModel::WGS84.local_frame(f64::NAN, 0.0).is_none());
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Canonical user CRS-string parsing and WKT EPSG extraction.
 
-use crate::crs::{CrsModel, ProjError};
+use crate::crs::Projection;
 use crate::ellipsoid::{Ellipsoid, SweepAxis};
+use crate::{CrsError, CrsModel};
 
-/// Maximum number of input characters echoed back in a [`ProjError::InvalidCrsString`].
+/// Maximum number of input characters echoed back in a [`CrsError::Invalid`].
 const MAX_ERROR_INPUT_CHARS: usize = 256;
 
 /// Copy at most [`MAX_ERROR_INPUT_CHARS`] characters of `input` into an error message so that
@@ -17,10 +18,14 @@ pub(crate) fn truncate_for_error(input: &str) -> String {
 
 impl CrsModel {
     /// Parse a user CRS string (`EPSG:32610`, `EPSG:900913`, `CRS84`, `http://.../EPSG/0/32610`,
-    /// `urn:ogc:def:crs:EPSG::32610`, common PROJ4 fragments, etc.) into `(CrsModel, epsg_code)`
-    /// using the built-in 3,260+ EPSG table.
-    pub fn from_user_str(raw: &str) -> Result<(Self, u16), ProjError> {
-        let invalid = |reason: String| ProjError::InvalidCrsString {
+    /// `urn:ogc:def:crs:EPSG::32610`, `ESRI:54009`, common PROJ4 fragments, etc.) into the model
+    /// and its authority code (the EPSG code, or `54009` for ESRI World Mollweide).
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::Invalid`] for malformed or unsupported strings.
+    pub fn from_user_str(raw: &str) -> Result<(Self, Option<u32>), CrsError> {
+        let invalid = |reason: String| CrsError::Invalid {
             input: truncate_for_error(raw),
             reason,
         };
@@ -36,16 +41,16 @@ impl CrsModel {
             || lower.ends_with(":crs84")
             || lower.ends_with("/crs84")
         {
-            return Ok((Self::Geographic, 4326));
+            return Ok((Self::WGS84, Some(4326)));
         }
         if lower == "esri:102100" || lower == "esri:102113" {
-            return Ok((Self::Epsg3857, 3857));
+            return Ok((Self::WEB_MERCATOR, Some(3857)));
         }
         if lower == "esri:54009"
             || lower.ends_with(":esri::54009")
             || lower.ends_with("/esri/0/54009")
         {
-            return Ok((Self::world_mollweide(), 54009));
+            return Ok((Self::world_mollweide(), Some(54009)));
         }
         // Common PROJ4 strings (both `%2Bproj=...` and raw `+proj=...` where `+` was decoded as space)
         if lower.contains("proj=") || lower.contains("init=epsg:") {
@@ -66,68 +71,55 @@ impl CrsModel {
             ));
         };
         if digits == "900913" {
-            return Ok((Self::Epsg3857, 3857));
+            return Ok((Self::WEB_MERCATOR, Some(3857)));
         }
-        let Ok(code) = digits.parse::<u16>() else {
+        let Ok(code) = digits.parse::<u32>() else {
             return Err(invalid("expected EPSG:<code> or CRS84".into()));
         };
         let model = Self::from_epsg(code).map_err(|e| invalid(e.to_string()))?;
-        Ok((model, code))
+        Ok((model, Some(code)))
     }
-    /// Parse a WKT1 or WKT2 CRS string into `(CrsModel, epsg_code)`, validating WKT syntax and
-    /// verifying that any explicit parameters in the WKT (CRS kind, datum/ellipsoid, prime
-    /// meridian, projection method, projection parameters, linear unit) agree with the EPSG
-    /// code's known definition.
+    /// Parse a WKT1 or WKT2 CRS string into the model and its authority code (the top-level
+    /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
+    /// Mollweide/Geostationary definition), validating syntax and checking that any explicit
+    /// parameters (CRS kind, datum/ellipsoid, prime meridian, projection method and parameters,
+    /// linear unit) agree with the code's definition.
     ///
-    /// Returns [`ProjError::InvalidCrsString`] when the WKT is syntactically malformed (including
-    /// unclosed brackets or trailing unparsed tokens), has no top-level EPSG authority code, or
-    /// when its explicit parameters contradict the named EPSG code.
-    pub fn from_wkt(wkt: &str) -> Result<(Self, u16), ProjError> {
-        let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| match e {
-            crate::wkt::WktParseError::Limit(limit) => ProjError::WktLimitExceeded { limit },
-            crate::wkt::WktParseError::Invalid(detail) => ProjError::InvalidCrsString {
-                input: truncate_for_error(wkt),
-                reason: format!("invalid WKT syntax: {detail}"),
-            },
-        })?;
+    /// # Errors
+    ///
+    /// [`CrsError::WktLimitExceeded`] for oversized input, [`CrsError::Invalid`] for malformed
+    /// WKT or WKT without a usable authority code, [`CrsError::Mismatch`] when declared
+    /// parameters contradict the EPSG definition, and [`CrsError::UnsupportedEpsg`] for an
+    /// unknown code.
+    pub fn from_wkt(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
+        let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| e.into_crs_error(wkt))?;
         if let Some(code) = root.top_level_epsg_code() {
+            let code = u32::from(code);
             let model = Self::from_epsg(code)?;
-            crate::wkt::validate_wkt_node_against_epsg(&root, code, &model).map_err(|detail| {
-                ProjError::InvalidCrsString {
-                    input: format!("EPSG:{code}"),
-                    reason: format!("WKT parameters contradict EPSG:{code}: {detail}"),
-                }
-            })?;
-            return Ok((model, code));
+            let declared =
+                crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
+            declared.validate_against_with(
+                &model,
+                &crate::wkt::ValidateOptions::new().with_epsg(code),
+            )?;
+            return Ok((model, Some(code)));
         }
         if let Some(54009) = root.top_level_esri_code() {
             let model = Self::world_mollweide();
-            crate::wkt::validate_wkt_against_model(wkt, "ESRI:54009", &model).map_err(
-                |detail| ProjError::InvalidCrsString {
-                    input: "ESRI:54009".into(),
-                    reason: format!("WKT parameters contradict ESRI:54009: {detail}"),
-                },
-            )?;
-            return Ok((model, 54009));
+            let declared =
+                crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
+            declared.validate_against(&model)?;
+            return Ok((model, Some(54009)));
         }
         match crate::wkt::model_from_wkt_node(&root) {
             Ok(Some(resolved)) => Ok(resolved),
-            Ok(None) => Err(ProjError::InvalidCrsString {
+            Ok(None) => Err(CrsError::Invalid {
                 input: truncate_for_error(wkt),
                 reason: "WKT does not contain a top-level EPSG authority code".into(),
             }),
-            Err(detail) => Err(ProjError::InvalidCrsString {
-                input: truncate_for_error(wkt),
-                reason: detail,
-            }),
+            Err(e) => Err(e.into_crs_error(wkt)),
         }
     }
-}
-
-/// Parse a user CRS string (`EPSG:32610`, `CRS84`, URN, OGC URL, PROJ4 fragment, etc.) into
-/// `(CrsModel, epsg_code)`, returning a human-readable error message on failure.
-pub fn parse_coord_crs_with_epsg(raw: &str) -> Result<(CrsModel, u16), String> {
-    CrsModel::from_user_str(raw).map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,8 +165,8 @@ fn set_unique<T: PartialEq>(
     slot: &mut Option<T>,
     val: T,
     label: &str,
-    invalid: &impl Fn(String) -> ProjError,
-) -> Result<(), ProjError> {
+    invalid: &impl Fn(String) -> CrsError,
+) -> Result<(), CrsError> {
     if let Some(prev) = slot.as_ref()
         && *prev != val
     {
@@ -186,10 +178,7 @@ fn set_unique<T: PartialEq>(
     Ok(())
 }
 
-fn parse_proj_unit_metres(
-    u: &str,
-    invalid: &impl Fn(String) -> ProjError,
-) -> Result<f64, ProjError> {
+fn parse_proj_unit_metres(u: &str, invalid: &impl Fn(String) -> CrsError) -> Result<f64, CrsError> {
     match u {
         "m" | "metre" | "meter" => Ok(1.0),
         "km" | "kilometre" | "kilometer" => Ok(1000.0),
@@ -209,8 +198,8 @@ fn parse_proj_unit_metres(
 fn resolve_proj_linear_unit(
     units: Option<&str>,
     to_meter: Option<f64>,
-    invalid: &impl Fn(String) -> ProjError,
-) -> Result<f64, ProjError> {
+    invalid: &impl Fn(String) -> CrsError,
+) -> Result<f64, CrsError> {
     let named_unit_m = units
         .map(|u| parse_proj_unit_metres(u, invalid))
         .transpose()?;
@@ -231,15 +220,15 @@ fn resolve_proj_linear_unit(
 
 fn parse_proj4(
     tokens: &[&str],
-    invalid: &impl Fn(String) -> ProjError,
-) -> Result<(CrsModel, u16), ProjError> {
-    let parse_finite = |label: &str, val: &str| -> Result<f64, ProjError> {
+    invalid: &impl Fn(String) -> CrsError,
+) -> Result<(CrsModel, Option<u32>), CrsError> {
+    let parse_finite = |label: &str, val: &str| -> Result<f64, CrsError> {
         val.parse::<f64>()
             .ok()
             .filter(|v| v.is_finite())
             .ok_or_else(|| invalid(format!("invalid '+{label}={val}' in PROJ string")))
     };
-    let set_finite = |slot: &mut Option<f64>, label: &str, val: &str| -> Result<(), ProjError> {
+    let set_finite = |slot: &mut Option<f64>, label: &str, val: &str| -> Result<(), CrsError> {
         set_unique(slot, parse_finite(label, val)?, label, invalid)
     };
     let mut init_epsg: Option<&str> = None;
@@ -392,32 +381,32 @@ fn parse_proj4(
             ));
         }
         let (model, code) = if digits == "900913" {
-            (CrsModel::Epsg3857, 3857)
+            (CrsModel::WEB_MERCATOR, 3857)
         } else {
             let code = digits
-                .parse::<u16>()
+                .parse::<u32>()
                 .map_err(|_| invalid(format!("invalid EPSG code in '+init=epsg:{digits}'")))?;
             let model = CrsModel::from_epsg(code).map_err(|e| invalid(e.to_string()))?;
             (model, code)
         };
         if let Some(u) = units {
-            if model.is_geographic() || matches!(model.unshifted(), CrsModel::RotatedPole(_)) {
+            if model.is_geographic() || matches!(model.projection(), Projection::RotatedPole(_)) {
                 return Err(invalid(format!(
                     "linear units '+units={u}' cannot be used with geographic EPSG:{code}"
                 )));
             }
             let unit_m = parse_proj_unit_metres(u, invalid)?;
-            let expected_unit = model.linear_unit_metres();
+            let expected_unit = model.linear_unit().metres();
             if (unit_m - expected_unit).abs() / expected_unit.max(unit_m) > 1e-6 {
                 return Err(invalid(format!(
                     "linear units '+units={u}' ({unit_m} m) contradict EPSG:{code} (expected {expected_unit} m)"
                 )));
             }
         }
-        return Ok((model, code));
+        return Ok((model, Some(code)));
     }
 
-    let check_metre_units = || -> Result<(), ProjError> {
+    let check_metre_units = || -> Result<(), CrsError> {
         if let Some(u) = units
             && !matches!(u, "m" | "metre" | "meter")
         {
@@ -428,7 +417,7 @@ fn parse_proj4(
         Ok(())
     };
 
-    let resolve_datum = || -> Result<ProjDatum, ProjError> {
+    let resolve_datum = || -> Result<ProjDatum, CrsError> {
         if nadgrids.is_some() {
             return Err(invalid("unsupported '+nadgrids' in PROJ string".into()));
         }
@@ -461,7 +450,7 @@ fn parse_proj4(
     };
 
     let check_common_proj_unsupported =
-        |proj_label: &str, allow_geos_params: bool| -> Result<(), ProjError> {
+        |proj_label: &str, allow_geos_params: bool| -> Result<(), CrsError> {
             if zone.is_some() || is_south || lat_ts.is_some() || k.is_some() {
                 return Err(invalid(format!(
                     "unsupported parameters (+zone/+south/+lat_ts/+k) for '{proj_label}'"
@@ -482,7 +471,7 @@ fn parse_proj4(
 
     let resolve_wgs84_or_sphere_ellipsoid = |proj_label: &str,
                                              allow_explicit_ab_rf: bool|
-     -> Result<Ellipsoid, ProjError> {
+     -> Result<Ellipsoid, CrsError> {
         if let Some(radius) = r {
             if a.is_some() || b.is_some() || rf.is_some() {
                 return Err(invalid(format!(
@@ -586,7 +575,7 @@ fn parse_proj4(
                 ProjDatum::Nad27 => 4267,
             };
             let model = CrsModel::from_epsg(code).map_err(|e| invalid(e.to_string()))?;
-            Ok((model, code))
+            Ok((model, Some(code)))
         }
         Some("utm") => {
             check_metre_units()?;
@@ -605,7 +594,7 @@ fn parse_proj4(
             }
             let eff_datum = resolve_datum()?;
             let zone_num = zone
-                .and_then(|z| z.parse::<u16>().ok())
+                .and_then(|z| z.parse::<u32>().ok())
                 .filter(|&z| (1..=60).contains(&z))
                 .ok_or_else(|| invalid("missing or invalid '+zone=' for '+proj=utm'".into()))?;
             let code = match eff_datum {
@@ -634,7 +623,7 @@ fn parse_proj4(
                 }
             };
             let model = CrsModel::from_epsg(code).map_err(|e| invalid(e.to_string()))?;
-            Ok((model, code))
+            Ok((model, Some(code)))
         }
         Some("merc") => {
             check_metre_units()?;
@@ -678,11 +667,11 @@ fn parse_proj4(
                         "unsupported '+nadgrids={grid}' on Web Mercator PROJ string"
                     )));
                 }
-                return Ok((CrsModel::Epsg3857, 3857));
+                return Ok((CrsModel::WEB_MERCATOR, Some(3857)));
             }
             let eff_datum = resolve_datum()?;
             if eff_datum == ProjDatum::Wgs84 {
-                return Ok((CrsModel::WorldMercator, 3395));
+                return Ok((CrsModel::WORLD_MERCATOR, Some(3395)));
             }
             Err(invalid(
                 "unsupported datum for '+proj=merc' in PROJ string".into(),
@@ -722,28 +711,6 @@ fn parse_proj4(
             proj_name.unwrap_or("")
         ))),
     }
-}
-
-/// Extract the top-level EPSG code from a WKT1 (`AUTHORITY["EPSG","<code>"]`) or WKT2
-/// (`ID["EPSG",<code>]`) CRS string, returning `None` if the WKT is syntactically malformed,
-/// has trailing unparsed tokens, has no top-level EPSG code, or if the WKT's explicit CRS
-/// parameters contradict the EPSG code's known definition.
-///
-/// Parses the WKT in a single pass so only top-level `AUTHORITY` / `ID` clauses belonging to the
-/// outer CRS node are matched. Inner datum, ellipsoid, prime-meridian, base-CRS, and unit
-/// authorities (such as `9001` for metre) are ignored, even when they appear after the outer CRS
-/// authority or when the outer CRS has no authority clause of its own.
-///
-/// For a detailed syntax or mismatch error message, prefer [`CrsModel::from_wkt`].
-pub fn extract_epsg_from_wkt(wkt: &str) -> Option<u16> {
-    let root = crate::wkt::parse_wkt(wkt).ok()?;
-    let code = root.top_level_epsg_code()?;
-    if let Ok(model) = CrsModel::from_epsg(code)
-        && crate::wkt::validate_wkt_node_against_epsg(&root, code, &model).is_err()
-    {
-        return None;
-    }
-    Some(code)
 }
 
 #[cfg(test)]

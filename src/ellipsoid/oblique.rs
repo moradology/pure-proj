@@ -6,31 +6,31 @@ use super::{Ellipsoid, inverse_isometric_lat, wrap_dlon};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObliqueStereographic {
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Longitude of natural origin, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Scale factor at the natural origin (dimensionless).
-    pub k0: f64,
+    pub(crate) k0: f64,
     /// Radius of the conformal sphere `sqrt(rho0 * nu0)` at the origin, in metres.
-    pub r: f64,
+    pub(crate) r: f64,
     /// Exponent `n` mapping ellipsoidal to conformal-sphere longitude/latitude (EPSG 9809).
-    pub n: f64,
+    pub(crate) n: f64,
     /// Constant `c` of the ellipsoid-to-conformal-sphere mapping (EPSG 9809).
-    pub c: f64,
+    pub(crate) c: f64,
     /// Natural logarithm of `c`.
-    pub ln_c: f64,
+    pub(crate) ln_c: f64,
     /// Conformal latitude of the origin on the conformal sphere, in radians.
-    pub chi0: f64,
+    pub(crate) chi0: f64,
     /// Sine of `chi0`.
-    pub sin_chi0: f64,
+    pub(crate) sin_chi0: f64,
     /// Cosine of `chi0`.
-    pub cos_chi0: f64,
+    pub(crate) cos_chi0: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl ObliqueStereographic {
@@ -143,27 +143,27 @@ impl ObliqueStereographic {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwissObliqueMercator {
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Longitude of the projection centre, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Exponent `alpha` mapping ellipsoidal longitude/isometric latitude to the sphere.
-    pub alpha: f64,
+    pub(crate) alpha: f64,
     /// Spherical latitude of the projection centre `b0`, in radians.
-    pub b0: f64,
+    pub(crate) b0: f64,
     /// Sine of `b0`.
-    pub sin_b0: f64,
+    pub(crate) sin_b0: f64,
     /// Cosine of `b0`.
-    pub cos_b0: f64,
+    pub(crate) cos_b0: f64,
     /// Isometric-latitude offset constant `K` of the ellipsoid-to-sphere mapping.
-    pub k: f64,
+    pub(crate) k: f64,
     /// Radius of the projection sphere, in metres.
-    pub r: f64,
+    pub(crate) r: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl SwissObliqueMercator {
@@ -267,42 +267,42 @@ impl SwissObliqueMercator {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HotineObliqueMercator {
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// EPSG constant `A = a * B * k0 * sqrt(1 - e^2) / (1 - e^2 sin^2(lat0))`, in metres.
-    pub big_a: f64,
+    pub(crate) big_a: f64,
     /// EPSG constant `B` (aposphere exponent), dimensionless.
-    pub big_b: f64,
+    pub(crate) big_b: f64,
     /// EPSG constant `E`, dimensionless.
-    pub big_e: f64,
+    pub(crate) big_e: f64,
     /// Longitude of the natural origin `lambda0` (where the initial line crosses the aposphere
     /// equator), in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Azimuth `gamma0` of the initial line at the aposphere equator, in radians.
-    pub gamma0: f64,
+    pub(crate) gamma0: f64,
     /// Sine of `gamma0`.
-    pub sin_gamma0: f64,
+    pub(crate) sin_gamma0: f64,
     /// Cosine of `gamma0`.
-    pub cos_gamma0: f64,
+    pub(crate) cos_gamma0: f64,
     /// Azimuth of the initial line at the projection centre, in radians.
-    pub alpha_c: f64,
+    pub(crate) alpha_c: f64,
     /// Angle from the rectified grid to the skew (oblique) grid, in radians.
-    pub gamma_c: f64,
+    pub(crate) gamma_c: f64,
     /// Sine of `gamma_c`.
-    pub sin_gamma_c: f64,
+    pub(crate) sin_gamma_c: f64,
     /// Cosine of `gamma_c`.
-    pub cos_gamma_c: f64,
+    pub(crate) cos_gamma_c: f64,
     /// Distance `u_c` along the initial line from the natural origin to the projection centre, in
     /// metres (`0.0` for Variant A).
-    pub u_c: f64,
+    pub(crate) u_c: f64,
     /// `true` for EPSG Variant A (false origin at the natural origin), `false` for Variant B
     /// (false origin at the projection centre).
-    pub no_uoff: bool,
+    pub(crate) no_uoff: bool,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 /// Parameters for constructing a [`HotineObliqueMercator`] projection.
@@ -475,11 +475,11 @@ impl HotineObliqueMercator {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RotatedPole {
     /// Latitude of the rotated grid's north pole in geographic coordinates, in degrees.
-    pub grid_north_pole_lat: f64,
+    pub(crate) grid_north_pole_lat: f64,
     /// Longitude of the rotated grid's north pole in geographic coordinates, in degrees.
-    pub grid_north_pole_lon: f64,
+    pub(crate) grid_north_pole_lon: f64,
     /// Longitude of the true north pole in the rotated grid, in degrees.
-    pub north_pole_grid_lon: f64,
+    pub(crate) north_pole_grid_lon: f64,
     sin_phi_p: f64,
     cos_phi_p: f64,
     lam_p: f64,
@@ -559,33 +559,33 @@ impl RotatedPole {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Krovak {
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// Longitude of origin, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// EPSG constant `B` (Gaussian sphere exponent), dimensionless.
-    pub alpha: f64,
+    pub(crate) alpha: f64,
     /// Sine of the cone axis azimuth `alpha_c` (co-latitude of the cone axis).
-    pub sin_alpha_c: f64,
+    pub(crate) sin_alpha_c: f64,
     /// Cosine of the cone axis azimuth `alpha_c`.
-    pub cos_alpha_c: f64,
+    pub(crate) cos_alpha_c: f64,
     /// Latitude of the pseudo standard parallel, in radians.
-    pub s0: f64,
+    pub(crate) s0: f64,
     /// Natural logarithm of the EPSG constant `t0` (written `K` in some sources) of the
     /// ellipsoid-to-sphere mapping.
-    pub ln_k: f64,
+    pub(crate) ln_k: f64,
     /// Cone constant `n = sin(s0)`, dimensionless.
-    pub n: f64,
+    pub(crate) n: f64,
     /// Radius of the pseudo standard parallel on the cone (includes `k0`), in metres.
-    pub rho0: f64,
+    pub(crate) rho0: f64,
     /// `true` for the East-North axis order (`EPSG:5514`), `false` for the classic
     /// south-west-oriented Krovak axes (`EPSG:5513`).
-    pub east_north: bool,
+    pub(crate) east_north: bool,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 /// Parameters for constructing a [`Krovak`] projection.

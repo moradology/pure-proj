@@ -1,5 +1,6 @@
 use super::{
-    Ellipsoid, authalic_q, eval_sin2_series, lat_from_authalic_q, meridional_arc_series, wrap_dlon,
+    Ellipsoid, InverseFailure, authalic_q, eval_sin2_series, lat_from_authalic_q,
+    meridional_arc_series, wrap_dlon,
 };
 
 /// Sinusoidal (Sanson-Flamsteed), ellipsoidal or spherical. MODIS and VIIRS
@@ -7,23 +8,23 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sinusoidal {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Central meridian, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Rectifying radius: meridian distance is `rect_a * mu`.
-    pub rect_a: f64,
+    pub(crate) rect_a: f64,
     /// Series taking geodetic latitude to rectifying latitude, and back.
-    pub to_mu: [f64; 4],
+    pub(crate) to_mu: [f64; 4],
     /// Series coefficients taking rectifying latitude `mu` back to geodetic latitude.
-    pub from_mu: [f64; 4],
+    pub(crate) from_mu: [f64; 4],
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl Sinusoidal {
@@ -100,23 +101,23 @@ impl Sinusoidal {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EqualEarth {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// First eccentricity.
-    pub e: f64,
+    pub(crate) e: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Central meridian, in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Authalic `q` at the pole (`q(90°)`; `2` on a sphere).
-    pub qp: f64,
+    pub(crate) qp: f64,
     /// Authalic sphere radius `a * sqrt(qp / 2)`.
-    pub rq: f64,
+    pub(crate) rq: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl EqualEarth {
@@ -177,15 +178,29 @@ impl EqualEarth {
     /// Inverse Equal Earth projection: `(easting, northing)` in CRS linear units ->
     /// geodetic `(lon, lat)` in **radians**.
     ///
-    /// Returns `(f64::NAN, f64::NAN)` outside the Equal Earth lobe or for non-finite inputs.
+    /// Returns `(f64::NAN, f64::NAN)` outside the Equal Earth lobe, for non-finite inputs, or
+    /// when the latitude iteration fails to converge.
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        self.try_inverse(easting, northing)
+            .unwrap_or((f64::NAN, f64::NAN))
+    }
+
+    /// [`Self::inverse`] distinguishing a domain failure from non-convergence.
+    pub(crate) fn try_inverse(
+        &self,
+        easting: f64,
+        northing: f64,
+    ) -> Result<(f64, f64), InverseFailure> {
         let x = (easting - self.false_easting) * self.unit / self.rq;
         let y = (northing - self.false_northing) * self.unit / self.rq;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(InverseFailure::Domain);
+        }
         // Maximum |y| at the poles (theta = asin(sqrt(3)/2) = pi/3).
         const THETA_MAX: f64 = std::f64::consts::FRAC_PI_3;
         let (y_max, _) = Self::poly(THETA_MAX);
         if y.abs() > y_max * (1.0 + 1e-9) {
-            return (f64::NAN, f64::NAN);
+            return Err(InverseFailure::Domain);
         }
         let y_clamped = y.clamp(-y_max, y_max);
         let mut theta = (y_clamped / Self::A1).clamp(-THETA_MAX, THETA_MAX);
@@ -200,17 +215,17 @@ impl EqualEarth {
             }
         }
         if last.is_nan() || last >= 1e-9 {
-            return (f64::NAN, f64::NAN);
+            return Err(InverseFailure::NotConverged);
         }
         theta = theta.clamp(-THETA_MAX, THETA_MAX);
         let (_, df) = Self::poly(theta);
         let dlon = x * (Self::M * df) / theta.cos();
         if dlon.abs() > std::f64::consts::PI + 1e-9 {
-            return (f64::NAN, f64::NAN);
+            return Err(InverseFailure::Domain);
         }
         let sin_b = (theta.sin() / Self::M).clamp(-1.0, 1.0);
         let lat = lat_from_authalic_q(self.e, self.e2, self.qp * sin_b, self.qp);
-        (self.lon0 + dlon, lat)
+        Ok((self.lon0 + dlon, lat))
     }
 }
 
@@ -222,15 +237,15 @@ impl EqualEarth {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mollweide {
     /// Sphere radius / semi-major axis in metres (`6_378_137.0` for WGS84 / `ESRI:54009`).
-    pub a: f64,
+    pub(crate) a: f64,
     /// Central meridian in **radians**.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Metres per CRS linear unit (1.0 for metres). False origins are in CRS units.
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl Mollweide {

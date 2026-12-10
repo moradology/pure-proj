@@ -1,5 +1,5 @@
-//! PROJ GeoTIFF (GTG) grids as pure in-memory data (#789): horizontal datum shift grids
-//! ([`ShiftGrid`]) and geoid undulation grids ([`GeoidGrid`]).
+//! PROJ GeoTIFF (GTG) grids as pure in-memory data: horizontal datum shift grids
+//! ([`ShiftGrid`]) and geoid undulation grids ([`GeoidGrid`]), on a [`GridLattice`].
 //!
 //! Loading and fetching are the caller's job; this module only samples and applies grids.
 //! Both kinds may carry subgrids (PROJ multi-grid files): a point is sampled from the finest
@@ -7,12 +7,68 @@
 
 use std::sync::Arc;
 
+use crate::CrsError;
+
+/// An EPSG geodetic datum code (e.g. `6326` WGS 84, `6267` NAD27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DatumCode(u32);
+
+impl DatumCode {
+    /// WGS 84 (`EPSG:6326`).
+    pub const WGS84: Self = Self(6326);
+    /// NAD27 (`EPSG:6267`).
+    pub const NAD27: Self = Self(6267);
+    /// NAD83 (`EPSG:6269`).
+    pub const NAD83: Self = Self(6269);
+
+    /// The datum with EPSG code `code`.
+    #[inline]
+    pub const fn new(code: u32) -> Self {
+        Self(code)
+    }
+
+    /// The EPSG datum code.
+    #[inline]
+    pub const fn epsg(self) -> u32 {
+        self.0
+    }
+
+    /// The geodetic datum of a geographic or projected EPSG CRS code, where known: the datums
+    /// with built-in shifts (NAD27, OSGB36, CH1903, CH1903+, Amersfoort), GDA94 / GDA2020,
+    /// NAD83, NAD83(2011), WGS 84, and every code of the extended EPSG table.
+    pub fn of_crs_epsg(crs_code: u32) -> Option<Self> {
+        let code = u16::try_from(crs_code).ok()?;
+        let known = match code {
+            4267 | 26701..=26723 => Some(6267),
+            4277 | 27700 => Some(6277),
+            4149 | 21781 => Some(6149),
+            4150 | 2056 => Some(6150),
+            4289 | 28992 => Some(6289),
+            4283 | 28348..=28358 => Some(6283),
+            7844 | 7846..=7859 => Some(1168),
+            4269 => Some(6269),
+            6318 | 6319 => Some(1116),
+            4326 | 4979 => Some(6326),
+            _ => None,
+        };
+        known
+            .or_else(|| crate::epsg_extended::lookup_datum_epsg(code))
+            .map(|d| Self(u32::from(d)))
+    }
+}
+
+impl std::fmt::Display for DatumCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EPSG:{}", self.0)
+    }
+}
+
 /// Row-major lon/lat lattice geometry shared by every grid kind.
 ///
 /// `west`/`north` locate pixel `(0, 0)` as in the GeoTIFF tiepoint: its centre for
 /// `PixelIsPoint`, its outer corner for `PixelIsArea`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lattice {
+pub struct GridLattice {
     west: f64,
     north: f64,
     step_lon: f64,
@@ -22,7 +78,7 @@ pub struct Lattice {
     pixel_is_point: bool,
 }
 
-impl Lattice {
+impl GridLattice {
     /// A lattice of `width`×`height` nodes; `None` unless at least 2×2 with finite, positive
     /// steps. `west`/`north` place pixel `(0, 0)` as in the GeoTIFF tiepoint.
     pub fn new(
@@ -59,8 +115,59 @@ impl Lattice {
         self.cell()
     }
 
+    /// Longitude of pixel `(0, 0)` in degrees: its centre when [`Self::pixel_is_point`],
+    /// otherwise its western edge.
+    #[inline]
+    pub fn west_deg(&self) -> f64 {
+        self.west
+    }
+
+    /// Latitude of pixel `(0, 0)` in degrees: its centre when [`Self::pixel_is_point`],
+    /// otherwise its northern edge.
+    #[inline]
+    pub fn north_deg(&self) -> f64 {
+        self.north
+    }
+
+    /// Node spacing in longitude, in degrees.
+    #[inline]
+    pub fn step_lon_deg(&self) -> f64 {
+        self.step_lon
+    }
+
+    /// Node spacing in latitude, in degrees (positive; rows run north to south).
+    #[inline]
+    pub fn step_lat_deg(&self) -> f64 {
+        self.step_lat
+    }
+
+    /// Number of node columns.
+    #[inline]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Number of node rows.
+    #[inline]
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Whether `west`/`north` address node centres (`true`) or outer cell edges (`false`).
+    #[inline]
+    pub fn pixel_is_point(&self) -> bool {
+        self.pixel_is_point
+    }
+
+    /// Number of nodes (`width * height`).
+    #[inline]
+    fn len(&self) -> usize {
+        self.width * self.height
+    }
+
     fn valid(&self) -> bool {
-        self.width >= 2
+        self.width.checked_mul(self.height).is_some()
+            && self.width >= 2
             && self.height >= 2
             && self.west.is_finite()
             && self.north.is_finite()
@@ -187,7 +294,7 @@ impl Fnv {
             self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
     }
-    fn lattice(&mut self, l: &Lattice) {
+    fn lattice(&mut self, l: &GridLattice) {
         for v in [l.west, l.north, l.step_lon, l.step_lat] {
             self.mix(v.to_bits());
         }
@@ -200,7 +307,7 @@ impl Fnv {
 /// One lattice with `K` sample planes, plus finer subgrids sorted finest first.
 #[derive(Clone)]
 struct Grid<const K: usize> {
-    lat: Lattice,
+    lat: GridLattice,
     planes: [Vec<f64>; K],
     /// Flattened descendants, finest first; each entry has no subgrids of its own.
     subgrids: Arc<[Grid<K>]>,
@@ -210,15 +317,16 @@ struct Grid<const K: usize> {
 }
 
 impl<const K: usize> Grid<K> {
-    fn new(lat: Lattice, planes: [Vec<f64>; K]) -> Option<Self> {
-        let n = lat.width.checked_mul(lat.height)?;
-        if !lat.valid() || planes.iter().any(|p| p.len() != n) {
-            return None;
+    fn new(lat: GridLattice, planes: [Vec<f64>; K]) -> Result<Self, CrsError> {
+        if planes.iter().any(|p| p.len() != lat.len()) {
+            return Err(CrsError::InvalidGrid {
+                reason: "sample plane length differs from width * height",
+            });
         }
         let mut h = Fnv::new();
         h.lattice(&lat);
         planes.iter().flatten().for_each(|v| h.mix(v.to_bits()));
-        Some(Self {
+        Ok(Self {
             lat,
             planes,
             subgrids: Arc::from([]),
@@ -234,7 +342,14 @@ impl<const K: usize> Grid<K> {
             s.subgrids = Arc::from([]);
             flat.push(s);
         }
-        flat.sort_by(|a, b| a.lat.cell().total_cmp(&b.lat.cell()));
+        // Order by cell size, then by content, so the identity hash (and the sampling order of
+        // equal-resolution subgrids) never depends on insertion order.
+        flat.sort_by(|a, b| {
+            a.lat
+                .cell()
+                .total_cmp(&b.lat.cell())
+                .then(a.base_id.cmp(&b.base_id))
+        });
         let mut h = Fnv(self.base_id);
         flat.iter().for_each(|s| h.mix(s.base_id));
         self.id = h.0;
@@ -259,7 +374,7 @@ impl<const K: usize> Grid<K> {
     }
 
     /// Samples from the finest covering grid with valid nodes, and that grid's lattice.
-    fn sample(&self, lon: f64, lat: f64) -> Option<([f64; K], &Lattice)> {
+    fn sample(&self, lon: f64, lat: f64) -> Option<([f64; K], &GridLattice)> {
         self.subgrids
             .iter()
             .find_map(|g| g.sample_own(lon, lat).map(|v| (v, &g.lat)))
@@ -270,29 +385,36 @@ impl<const K: usize> Grid<K> {
 /// A lon/lat grid of horizontal offsets (in degrees) from a source datum to WGS84, with
 /// optional finer subgrids.
 ///
-/// Offsets are stored east- and north-positive in degrees, whatever the file's units and
-/// sign convention were.
+/// Offsets are stored east- and north-positive in degrees, whatever the file's units and sign
+/// convention were. The grid is bound to its source datum, so it can only be attached to a CRS
+/// on that datum (see [`crate::CrsModel::with_shift_grid`]).
 #[derive(Clone)]
-pub struct ShiftGrid(Grid<2>);
+pub struct ShiftGrid {
+    grid: Grid<2>,
+    source_datum: DatumCode,
+}
 
 impl std::fmt::Debug for ShiftGrid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let l = &self.0.lat;
+        let l = &self.grid.lat;
         f.debug_struct("ShiftGrid")
+            .field("source_datum", &self.source_datum)
             .field("west_deg", &l.west)
             .field("north_deg", &l.north)
             .field("step_deg", &(l.step_lon, l.step_lat))
             .field("size", &(l.width, l.height))
             .field("pixel_is_point", &l.pixel_is_point)
-            .field("subgrids", &self.0.subgrids.len())
-            .field("id", &format_args!("{:016x}", self.0.id))
+            .field("subgrids", &self.grid.subgrids.len())
+            .field("id", &format_args!("{:016x}", self.grid.id))
             .finish()
     }
 }
 
 impl PartialEq for ShiftGrid {
     fn eq(&self, other: &Self) -> bool {
-        self.0.id == other.0.id && self.0.lat == other.0.lat
+        self.source_datum == other.source_datum
+            && self.grid.id == other.grid.id
+            && self.grid.lat == other.grid.lat
     }
 }
 
@@ -302,137 +424,105 @@ impl ShiftGrid {
     const INVERSE_TOL_DEG: f64 = 1e-12;
     const INVERSE_CHECK_DEG: f64 = 1e-10;
 
-    /// Build a grid from row-major (north to south) east/north offsets in degrees. Returns
-    /// `None` unless the grid is at least 2×2, steps are finite and positive, and both offset
-    /// arrays hold `width * height` values.
-    #[allow(clippy::too_many_arguments)]
+    /// A grid from row-major (north to south) east/north offsets in degrees, shifting
+    /// `source_datum` to WGS84.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::InvalidGrid`] unless both offset arrays hold `width * height` values.
     pub fn new(
-        west_deg: f64,
-        north_deg: f64,
-        step_lon_deg: f64,
-        step_lat_deg: f64,
-        width: usize,
-        height: usize,
-        pixel_is_point: bool,
+        lattice: GridLattice,
+        source_datum: DatumCode,
         dlon_deg: Vec<f64>,
         dlat_deg: Vec<f64>,
-    ) -> Option<Self> {
-        let lat = Lattice {
-            west: west_deg,
-            north: north_deg,
-            step_lon: step_lon_deg,
-            step_lat: step_lat_deg,
-            width,
-            height,
-            pixel_is_point,
-        };
-        Grid::new(lat, [dlon_deg, dlat_deg]).map(Self)
+    ) -> Result<Self, CrsError> {
+        Ok(Self {
+            grid: Grid::new(lattice, [dlon_deg, dlat_deg])?,
+            source_datum,
+        })
     }
 
     /// Like [`Self::new`] with offsets in metres east/north, converted per node row to degrees
     /// on the GRS80 ellipsoid (PROJ's `easting_offset` / `northing_offset` bands).
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
     pub fn from_metres(
-        west_deg: f64,
-        north_deg: f64,
-        step_lon_deg: f64,
-        step_lat_deg: f64,
-        width: usize,
-        height: usize,
-        pixel_is_point: bool,
+        lattice: GridLattice,
+        source_datum: DatumCode,
         mut east_m: Vec<f64>,
         mut north_m: Vec<f64>,
-    ) -> Option<Self> {
-        let n = width.checked_mul(height)?;
+    ) -> Result<Self, CrsError> {
+        let n = lattice.len();
         if east_m.len() != n || north_m.len() != n {
-            return None;
+            return Err(CrsError::InvalidGrid {
+                reason: "sample plane length differs from width * height",
+            });
         }
-        let half = if pixel_is_point { 0.0 } else { 0.5 };
-        for r in 0..height {
-            let lat = north_deg - (r as f64 + half) * step_lat_deg;
+        let half = if lattice.pixel_is_point { 0.0 } else { 0.5 };
+        let width = lattice.width;
+        for r in 0..lattice.height {
+            let lat = lattice.north - (r as f64 + half) * lattice.step_lat;
             for i in r * width..(r + 1) * width {
                 let (dlon, dlat) = metres_to_degrees(lat, east_m[i], north_m[i]);
                 (east_m[i], north_m[i]) = (dlon, dlat);
             }
         }
-        Self::new(
-            west_deg,
-            north_deg,
-            step_lon_deg,
-            step_lat_deg,
-            width,
-            height,
-            pixel_is_point,
-            east_m,
-            north_m,
-        )
+        Self::new(lattice, source_datum, east_m, north_m)
     }
 
     /// Attach finer subgrids (and their own subgrids). Sampling prefers the finest grid that
-    /// covers a point with valid nodes, falling back to this grid.
-    #[must_use]
-    pub fn with_subgrids(self, subgrids: impl IntoIterator<Item = Self>) -> Self {
-        Self(self.0.with_subgrids(subgrids.into_iter().map(|s| s.0)))
+    /// covers a point with valid nodes, falling back to this grid. The result does not depend
+    /// on the order (or grouping) in which subgrids are attached.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::InvalidGrid`] if a subgrid has a different source datum.
+    pub fn with_subgrids(self, subgrids: impl IntoIterator<Item = Self>) -> Result<Self, CrsError> {
+        let mut subs = Vec::new();
+        for s in subgrids {
+            if s.source_datum != self.source_datum {
+                return Err(CrsError::InvalidGrid {
+                    reason: "subgrid source datum differs from the parent grid",
+                });
+            }
+            subs.push(s.grid);
+        }
+        Ok(Self {
+            grid: self.grid.with_subgrids(subs),
+            source_datum: self.source_datum,
+        })
+    }
+
+    /// The datum this grid shifts from.
+    #[inline]
+    pub fn source_datum(&self) -> DatumCode {
+        self.source_datum
+    }
+
+    /// The top-level lattice geometry.
+    #[inline]
+    pub fn lattice(&self) -> &GridLattice {
+        &self.grid.lat
     }
 
     /// Number of attached subgrids (all levels).
     #[inline]
     pub fn subgrid_count(&self) -> usize {
-        self.0.subgrids.len()
+        self.grid.subgrids.len()
     }
 
     /// Stable content hash identifying this grid and its subgrids.
     #[inline]
     pub fn id(&self) -> u64 {
-        self.0.id
-    }
-
-    /// Longitude of the grid's western edge in degrees (the first node column when `pixel_is_point`, otherwise half a step west of it).
-    #[inline]
-    pub fn west_deg(&self) -> f64 {
-        self.0.lat.west
-    }
-
-    /// Latitude of the grid's northern edge in degrees (the first node row when `pixel_is_point`, otherwise half a step north of it).
-    #[inline]
-    pub fn north_deg(&self) -> f64 {
-        self.0.lat.north
-    }
-
-    /// Node spacing in longitude, in degrees.
-    #[inline]
-    pub fn step_lon_deg(&self) -> f64 {
-        self.0.lat.step_lon
-    }
-
-    /// Node spacing in latitude, in degrees (positive; rows run north to south).
-    #[inline]
-    pub fn step_lat_deg(&self) -> f64 {
-        self.0.lat.step_lat
-    }
-
-    /// Number of node columns.
-    #[inline]
-    pub fn width(&self) -> usize {
-        self.0.lat.width
-    }
-
-    /// Number of node rows.
-    #[inline]
-    pub fn height(&self) -> usize {
-        self.0.lat.height
-    }
-
-    /// Whether `west_deg`/`north_deg` address node centres (`true`) or the outer cell edges (`false`).
-    #[inline]
-    pub fn pixel_is_point(&self) -> bool {
-        self.0.lat.pixel_is_point
+        self.grid.id
     }
 
     /// Bilinear `(dlon_deg, dlat_deg)` at a source-datum point from the finest covering grid,
     /// or `None` outside every grid or next to non-finite samples.
     pub fn sample(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
-        self.0
+        self.grid
             .sample(lon_deg, lat_deg)
             .map(|([dlon, dlat], _)| (dlon, dlat))
     }
@@ -455,16 +545,16 @@ impl ShiftGrid {
             return None;
         }
         let first = self
-            .0
+            .grid
             .sample(lon_deg, lat_deg)
-            .map_or(&self.0.lat, |(_, l)| l);
+            .map_or(&self.grid.lat, |(_, l)| l);
         let (mut lon, mut lat) = first.clamp(lon_deg, lat_deg);
         for _ in 0..Self::MAX_INVERSE_ITERS {
-            let ([dlon, dlat], lattice) = self.0.sample(lon, lat)?;
+            let ([dlon, dlat], lattice) = self.grid.sample(lon, lat)?;
             // A candidate some grid covers is kept as is, so iterates can cross from a child
             // into its parent; only uncovered candidates are pulled back into the last grid.
             let (clon, clat) = (lon_deg - dlon, lat_deg - dlat);
-            let (nlon, nlat) = if self.0.sample(clon, clat).is_some() {
+            let (nlon, nlat) = if self.grid.sample(clon, clat).is_some() {
                 (clon, clat)
             } else {
                 lattice.clamp(clon, clat)
@@ -509,35 +599,25 @@ impl PartialEq for GeoidGrid {
 }
 
 impl GeoidGrid {
-    /// Build a grid from row-major (north to south) undulations in metres; same geometry
-    /// rules as [`ShiftGrid::new`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        west_deg: f64,
-        north_deg: f64,
-        step_lon_deg: f64,
-        step_lat_deg: f64,
-        width: usize,
-        height: usize,
-        pixel_is_point: bool,
-        undulation_m: Vec<f64>,
-    ) -> Option<Self> {
-        let lat = Lattice {
-            west: west_deg,
-            north: north_deg,
-            step_lon: step_lon_deg,
-            step_lat: step_lat_deg,
-            width,
-            height,
-            pixel_is_point,
-        };
-        Grid::new(lat, [undulation_m]).map(Self)
+    /// A grid from row-major (north to south) undulations in metres.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::InvalidGrid`] unless `undulation_m` holds `width * height` values.
+    pub fn new(lattice: GridLattice, undulation_m: Vec<f64>) -> Result<Self, CrsError> {
+        Grid::new(lattice, [undulation_m]).map(Self)
     }
 
     /// Attach finer subgrids; see [`ShiftGrid::with_subgrids`].
     #[must_use]
     pub fn with_subgrids(self, subgrids: impl IntoIterator<Item = Self>) -> Self {
         Self(self.0.with_subgrids(subgrids.into_iter().map(|s| s.0)))
+    }
+
+    /// The top-level lattice geometry.
+    #[inline]
+    pub fn lattice(&self) -> &GridLattice {
+        &self.0.lat
     }
 
     /// Stable content hash identifying this grid and its subgrids.
@@ -609,7 +689,7 @@ impl VerticalDatum {
 
     /// The vertical datum of a GeoTIFF `VerticalCSTypeGeoKey` (EPSG vertical CRS) code:
     /// EGM96 (5773), EGM2008 (3855), NAVD88 (5703). Other codes are not recognised.
-    pub fn from_vertical_epsg(code: u16) -> Option<Self> {
+    pub fn from_vertical_epsg(code: u32) -> Option<Self> {
         match code {
             5773 => Some(Self::Egm96),
             3855 => Some(Self::Egm2008),

@@ -1,6 +1,6 @@
 //! Fixed-height bounds of the inverse-projected image footprint.
 use super::RpcModel;
-use crate::{Bounds, edge_bounds::EdgeBoundsAcc};
+use crate::{Bounds, GeoBounds, edge_bounds::EdgeBoundsAcc};
 
 // Refine where an edge bends enough to affect the envelope. Reuse both endpoint
 // inverses when splitting, and only contribute points returned by the inverse.
@@ -34,9 +34,10 @@ fn refine_edge(
 }
 
 impl RpcModel {
-    /// Estimate the fixed-height footprint as `[west, south, east, north]` in WGS84 degrees.
-    /// Sample the image interior and refine its four edges on the branch selected by the inverse.
-    pub fn wgs84_bounds(&self, width: u32, height: u32, height_m: f64) -> [f64; 4] {
+    /// Estimate the fixed-height footprint in WGS84 degrees (the whole world when no image
+    /// point inverts). Samples the image interior and refines its four edges on the branch
+    /// selected by the inverse.
+    pub fn wgs84_bounds(&self, width: u32, height: u32, height_m: f64) -> GeoBounds {
         let w = f64::from(width.max(1));
         let h = f64::from(height.max(1));
         let project = |x: f64, y: f64| {
@@ -86,7 +87,7 @@ impl RpcModel {
             }
         }
         if !acc.is_valid() {
-            return [-180.0, -90.0, 180.0, 90.0];
+            return GeoBounds::WORLD;
         }
         let bounds = Bounds::from_array(acc.bounds());
         let bounds = bounds.expand(margin(bounds.width()), margin(bounds.height()));
@@ -95,6 +96,7 @@ impl RpcModel {
         if west > east || bounds.width() >= 360.0 {
             (west, east) = (-180.0, 180.0);
         }
-        [west, bounds.min_y.max(-90.0), east, bounds.max_y.min(90.0)]
+        GeoBounds::from_west_east(west, bounds.min_y.max(-90.0), east, bounds.max_y.min(90.0))
+            .unwrap_or(GeoBounds::WORLD)
     }
 }

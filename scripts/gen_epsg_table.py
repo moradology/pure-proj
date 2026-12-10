@@ -346,13 +346,13 @@ def generate_core():
         "//   Extracted via PROJ (MIT License, Copyright (c) 2000 Frank Warmerdam and",
         "//   PROJ contributors). See NOTICE at the repository root.",
         "//",
-        "// Every entry is checked against PROJ in tests/epsg_table.rs.",
+        "// Every entry is checked against PROJ in src/table_tests.rs (epsg_table).",
         "",
         "use crate::epsg_def::{CompactEpsgDef, EpsgDef, Method::*};",
         "",
         "/// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`] (#1328).",
         "#[rustfmt::skip]",
-        "pub static ELLIPSOIDS: &[(f64, f64)] = &[",
+        "pub(crate) static ELLIPSOIDS: &[(f64, f64)] = &[",
     ]
     for a_s, rf_s in ell_list:
         lines.append(f"    ({a_s}, {rf_s}),")
@@ -361,7 +361,7 @@ def generate_core():
         "",
         f"/// {len(param_list)} deduplicated projection parameters referenced by [`EPSG_TABLE`] (#1328).",
         "#[rustfmt::skip]",
-        "pub static PARAM_POOL: &[f64] = &[",
+        "pub(crate) static PARAM_POOL: &[f64] = &[",
     ]
     for i in range(0, len(param_list), 8):
         lines.append("    " + ", ".join(param_list[i : i + 8]) + ",")
@@ -370,7 +370,7 @@ def generate_core():
         "",
         f"/// {len(compact_entries)} projected EPSG codes, sorted by code (compact 18-byte entries).",
         "#[rustfmt::skip]",
-        "pub static EPSG_TABLE: &[CompactEpsgDef] = &[",
+        "pub(crate) static EPSG_TABLE: &[CompactEpsgDef] = &[",
     ]
     for code, method, unit_id, ei, p_idxs in compact_entries:
         ps = ", ".join(str(i) for i in p_idxs)
@@ -382,20 +382,15 @@ def generate_core():
         "",
         "/// Expand a compact table entry into its full [`EpsgDef`].",
         "#[inline]",
-        "pub fn expand_entry(entry: CompactEpsgDef) -> EpsgDef {",
+        "pub(crate) fn expand_entry(entry: CompactEpsgDef) -> EpsgDef {",
         "    entry.expand(ELLIPSOIDS, PARAM_POOL)",
         "}",
-        "",
-    ]
-    lines += [
-        "/// Geographic CRS codes on a datum within 2 m of WGS84 (single source of truth in `crate::georef`).",
-        "pub use crate::georef::WGS84_LIKE_GCS;",
         "",
     ]
     for name, doc, vals in (
         ("WGS84_LIKE_DATUM", "Geodetic datum codes within 2 m of WGS84.", datums),
     ):
-        lines += [f"/// {doc}", "#[rustfmt::skip]", f"pub static {name}: &[u16] = &["]
+        lines += [f"/// {doc}", "#[rustfmt::skip]", f"pub(crate) static {name}: &[u16] = &["]
         for i in range(0, len(vals), 12):
             lines.append("    " + ", ".join(str(v) for v in vals[i : i + 12]) + ",")
         lines += ["];", ""]
@@ -1060,26 +1055,26 @@ def generate_extended(core_proj: set[int], core_gcs: set[int], max_accuracy: flo
         "//   Extracted via PROJ (MIT License, Copyright (c) 2000 Frank Warmerdam and",
         "//   PROJ contributors). See NOTICE at the repository root.",
         "//",
-        "// Every entry is checked directionally against PROJ in tests/extended_epsg_table.rs.",
+        "// Every entry is checked directionally against PROJ in src/table_tests.rs (extended_epsg_table).",
         "",
         "use crate::epsg_extended::{ExtMethod::*, ExtendedGcsDef, ExtendedProjDef, HelmertEntry};",
         "",
         f"/// {len(ell_list)} deduplicated `(a, rf)` ellipsoids for extended EPSG tables.",
         "#[rustfmt::skip]",
-        "pub static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[",
+        "pub(crate) static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[",
     ]
     for a_s, rf_s in ell_list:
         lines.append(f"    ({a_s}, {rf_s}),")
-    lines += ["];", "", f"/// {len(param_list)} deduplicated f64 parameters for extended EPSG tables.", "#[rustfmt::skip]", "pub static EXTENDED_PARAM_POOL: &[f64] = &["]
+    lines += ["];", "", f"/// {len(param_list)} deduplicated f64 parameters for extended EPSG tables.", "#[rustfmt::skip]", "pub(crate) static EXTENDED_PARAM_POOL: &[f64] = &["]
     for i in range(0, len(param_list), 8):
         lines.append("    " + ", ".join(param_list[i:i + 8]) + ",")
-    lines += ["];", "", f"/// {len(helmert_list)} deduplicated 7-parameter Position-Vector Helmert shifts (local -> WGS84).", "#[rustfmt::skip]", "pub static EXTENDED_HELMERTS: &[HelmertEntry] = &["]
+    lines += ["];", "", f"/// {len(helmert_list)} deduplicated 7-parameter Position-Vector Helmert shifts (local -> WGS84).", "#[rustfmt::skip]", "pub(crate) static EXTENDED_HELMERTS: &[HelmertEntry] = &["]
     for op_code, idxs in helmert_list:
         lines.append(f"    HelmertEntry {{ epsg_op: {op_code}, coeff: [{', '.join(map(str, idxs))}] }},")
-    lines += ["];", "", f"/// {len(compact_gcs)} datum-shifted geographic 2D EPSG codes, sorted by code.", "#[rustfmt::skip]", "pub static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &["]
+    lines += ["];", "", f"/// {len(compact_gcs)} datum-shifted geographic 2D EPSG codes, sorted by code.", "#[rustfmt::skip]", "pub(crate) static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &["]
     for code, datum_epsg, e_idx, h_idx in compact_gcs:
         lines.append(f"    ExtendedGcsDef {{ code: {code}, datum_epsg: {datum_epsg}, ell_idx: {e_idx}, shift_idx: {h_idx} }},")
-    lines += ["];", "", f"/// {len(compact_proj)} extended projected EPSG codes, sorted by code.", "#[rustfmt::skip]", "pub static EXTENDED_PROJ_TABLE: &[ExtendedProjDef] = &["]
+    lines += ["];", "", f"/// {len(compact_proj)} extended projected EPSG codes, sorted by code.", "#[rustfmt::skip]", "pub(crate) static EXTENDED_PROJ_TABLE: &[ExtendedProjDef] = &["]
     for code, datum_epsg, method, unit_id, e_idx, h_idx, p_idxs in compact_proj:
         lines.append(
             f"    ExtendedProjDef {{ code: {code}, datum_epsg: {datum_epsg}, ell_idx: {e_idx}, shift_idx: {h_idx}, "
@@ -1106,7 +1101,7 @@ def main():
     if args.extended_only:
         txt = TABLE.read_text()
         core_proj = {int(m) for m in re.findall(r"CompactEpsgDef::new\((\d+),", txt)}
-        georef_txt = (ROOT / "src" / "georef.rs").read_text()
+        georef_txt = (ROOT / "src" / "geotiff.rs").read_text()
         gb = re.search(r"WGS84_LIKE_GCS:\s*&\[u16\]\s*=\s*&\[(.*?)\];", georef_txt, re.S)
         core_gcs = {int(m) for m in re.findall(r"\b(\d+)\b", gb.group(1))} if gb else set()
     else:

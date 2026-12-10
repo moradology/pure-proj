@@ -10,6 +10,21 @@ use std::f64::consts::PI;
 
 use crate::wrap_degrees;
 
+pub use crate::local_frame::LocalFrame;
+
+/// Symmetric longitude normalisation for geographic (`EPSG:4326` / CRS84) coordinates.
+///
+/// Accepts finite longitudes within ±2 full turns (`[-720°, +720°]`) and wraps them
+/// symmetrically into `[-180°, +180°]` (preserving `-180.0` and `+180.0`). Returns `None`
+/// for non-finite or out-of-range values (`|lon| > 720°`).
+#[inline]
+pub fn normalize_geographic_lon(lon: f64) -> Option<f64> {
+    if !lon.is_finite() || lon.abs() > 720.0 {
+        return None;
+    }
+    Some(wrap_degrees(lon))
+}
+
 /// WGS84 semi-major axis in metres.
 pub const WGS84_A: f64 = 6_378_137.0;
 /// WGS84 flattening.

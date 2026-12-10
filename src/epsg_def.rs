@@ -3,7 +3,7 @@
 /// Projection method of a table entry. The meaning of `EpsgDef::p` depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Method {
+pub(crate) enum Method {
     /// `[lat0, lon0, k0, x0, y0]`
     Tm = 0,
     /// `[lat1, lat2, lat0, lon0, x0, y0]`
@@ -43,7 +43,7 @@ pub enum Method {
 impl Method {
     /// Decode a method from its `#[repr(u8)]` discriminant; values above 15 map to [`Method::Somerc`].
     #[inline]
-    pub const fn from_u8(v: u8) -> Self {
+    pub(crate) const fn from_u8(v: u8) -> Self {
         match v {
             0 => Self::Tm,
             1 => Self::Lcc2sp,
@@ -70,19 +70,19 @@ impl Method {
 ///
 /// `meta` packs `(method as u8) | (unit << 4) | (ellipsoid_idx << 6)`.
 #[derive(Debug, Clone, Copy)]
-pub struct CompactEpsgDef {
+pub(crate) struct CompactEpsgDef {
     /// EPSG code of the projected CRS.
-    pub code: u16,
+    pub(crate) code: u16,
     /// Indices into the shared parameter table for each of the seven [`EpsgDef::p`] values.
-    pub p: [u16; 7],
+    pub(crate) p: [u16; 7],
     /// Packed method (bits 0-3), unit id (bits 4-5), and ellipsoid index (bits 6-7).
-    pub meta: u8,
+    pub(crate) meta: u8,
 }
 
 impl CompactEpsgDef {
     /// Pack a definition. `unit` and `ell_idx` must fit in 2 bits; `method` must fit in 4 bits.
     #[inline]
-    pub const fn new(code: u16, method: Method, unit: u8, ell_idx: u8, p: [u16; 7]) -> Self {
+    pub(crate) const fn new(code: u16, method: Method, unit: u8, ell_idx: u8, p: [u16; 7]) -> Self {
         assert!((method as u8) < 16, "CompactEpsgDef packs method in 4 bits");
         Self {
             code,
@@ -93,28 +93,27 @@ impl CompactEpsgDef {
 
     /// Projection method unpacked from `meta`.
     #[inline]
-    pub const fn method(self) -> Method {
+    pub(crate) const fn method(self) -> Method {
         Method::from_u8(self.meta & 0x0F)
     }
 
     /// Unit id unpacked from `meta` (0 metres, 1 international feet, 2 US survey feet).
     #[inline]
-    pub const fn unit(self) -> u8 {
+    pub(crate) const fn unit(self) -> u8 {
         (self.meta >> 4) & 0x03
     }
 
     /// Ellipsoid table index unpacked from `meta`.
     #[inline]
-    pub const fn ellipsoid_idx(self) -> usize {
+    pub(crate) const fn ellipsoid_idx(self) -> usize {
         ((self.meta >> 6) & 0x03) as usize
     }
 
     /// Expand into a full [`EpsgDef`] by looking up the ellipsoid `(a, rf)` and parameter values in the shared tables.
     #[inline]
-    pub fn expand(self, ellipsoids: &[(f64, f64)], params: &[f64]) -> EpsgDef {
+    pub(crate) fn expand(self, ellipsoids: &[(f64, f64)], params: &[f64]) -> EpsgDef {
         let (a, rf) = ellipsoids[self.ellipsoid_idx()];
         EpsgDef {
-            code: self.code,
             method: self.method(),
             unit: self.unit(),
             a,
@@ -134,23 +133,21 @@ impl CompactEpsgDef {
 
 /// One projected CRS. Angles are degrees; `x0`/`y0` are in the CRS's own units.
 #[derive(Debug, Clone, Copy)]
-pub struct EpsgDef {
-    /// EPSG code of the projected CRS.
-    pub code: u16,
+pub(crate) struct EpsgDef {
     /// Projection method; determines the meaning of [`EpsgDef::p`].
-    pub method: Method,
+    pub(crate) method: Method,
     /// 0 metres, 1 international feet, 2 US survey feet.
-    pub unit: u8,
+    pub(crate) unit: u8,
     /// Semi-major axis in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// Inverse flattening (0 for a sphere).
-    pub rf: f64,
+    pub(crate) rf: f64,
     /// Method parameters (layout per [`Method`]); angles in degrees, `x0`/`y0` in CRS units.
-    pub p: [f64; 7],
+    pub(crate) p: [f64; 7],
 }
 
 /// Metres per unit for a table unit id.
-pub fn unit_metres(unit: u8) -> f64 {
+pub(crate) fn unit_metres(unit: u8) -> f64 {
     match unit {
         1 => 0.3048,
         2 => 1200.0 / 3937.0,

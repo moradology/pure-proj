@@ -4,8 +4,7 @@
 //! `scripts/gen_epsg_table.py` (zero runtime SQLite or C dependencies).
 //!
 //! The ~135 KB extended tables (`crate::epsg_extended_table`) are compiled only with the
-//! default-on `epsg-extended` Cargo feature. Without it the entry types in this module remain
-//! available, but every lookup returns `None` / `false`.
+//! default-on `epsg-extended` Cargo feature. Without it every lookup returns `None` / `false`.
 
 use crate::crs::{CrsModel, build_projected_model_in_crs_units};
 use crate::ellipsoid::{Ellipsoid, HelmertTransform};
@@ -34,54 +33,54 @@ use disabled::{
 };
 
 /// Sentinel `shift_idx` indicating no Helmert datum shift (WGS84-equivalent datum).
-pub const SHIFT_NONE: u16 = u16::MAX;
+pub(crate) const SHIFT_NONE: u16 = u16::MAX;
 
 /// Projection method tag for [`ExtendedProjDef`] (unified with [`crate::epsg_def::Method`]).
-pub type ExtMethod = crate::epsg_def::Method;
+pub(crate) type ExtMethod = crate::epsg_def::Method;
 
 /// Deduplicated 7-parameter Position-Vector Helmert shift (`local -> WGS84`).
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-pub struct HelmertEntry {
+pub(crate) struct HelmertEntry {
     /// EPSG coordinate operation code the parameters were taken from.
-    pub epsg_op: u32,
+    pub(crate) epsg_op: u32,
     /// Indices into `EXTENDED_PARAM_POOL`: `[dx_m, dy_m, dz_m, rx_arcsec, ry_arcsec, rz_arcsec, ds_ppm]`.
-    pub coeff: [u16; 7],
+    pub(crate) coeff: [u16; 7],
 }
 
 /// Compact static entry for a datum-shifted geographic 2D EPSG CRS (8 bytes).
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-pub struct ExtendedGcsDef {
+pub(crate) struct ExtendedGcsDef {
     /// EPSG code of the geographic 2D CRS.
-    pub code: u16,
+    pub(crate) code: u16,
     /// EPSG code of its geodetic datum (`0` if unknown).
-    pub datum_epsg: u16,
+    pub(crate) datum_epsg: u16,
     /// Index into `EXTENDED_ELLIPSOIDS`.
-    pub ell_idx: u16,
+    pub(crate) ell_idx: u16,
     /// Index into `EXTENDED_HELMERTS`, or [`SHIFT_NONE`].
-    pub shift_idx: u16,
+    pub(crate) shift_idx: u16,
 }
 
 /// Compact static entry for an extended projected EPSG CRS (24 bytes).
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-pub struct ExtendedProjDef {
+pub(crate) struct ExtendedProjDef {
     /// EPSG code of the projected CRS.
-    pub code: u16,
+    pub(crate) code: u16,
     /// EPSG code of its geodetic datum (`0` if unknown).
-    pub datum_epsg: u16,
+    pub(crate) datum_epsg: u16,
     /// Index into `EXTENDED_ELLIPSOIDS`.
-    pub ell_idx: u16,
+    pub(crate) ell_idx: u16,
     /// Index into `EXTENDED_HELMERTS`, or [`SHIFT_NONE`] for a WGS84-equivalent datum.
-    pub shift_idx: u16,
+    pub(crate) shift_idx: u16,
     /// Indices into `EXTENDED_PARAM_POOL` for the method's projection parameters
     /// (same slot layout as [`crate::epsg::EpsgDef`]).
-    pub p: [u16; 7],
+    pub(crate) p: [u16; 7],
     /// Projection method.
-    pub method: ExtMethod,
+    pub(crate) method: ExtMethod,
     /// 0 metres, 1 international feet, 2 US survey feet.
-    pub unit: u8,
+    pub(crate) unit: u8,
 }
 
 fn expand_helmert(ellip: Ellipsoid, shift_idx: u16) -> HelmertTransform {
@@ -104,7 +103,7 @@ fn expand_helmert(ellip: Ellipsoid, shift_idx: u16) -> HelmertTransform {
 }
 
 /// Look up an extended projected EPSG code, returning `(CrsModel, unit_id)`.
-pub fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
+pub(crate) fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
     let idx = EXTENDED_PROJ_TABLE
         .binary_search_by_key(&code, |d| d.code)
         .ok()?;
@@ -114,36 +113,41 @@ pub fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
     let unit = unit_metres(def.unit);
     let p: [f64; 7] = std::array::from_fn(|i| EXTENDED_PARAM_POOL[def.p[i] as usize]);
 
-    let inner = build_projected_model_in_crs_units(def.method, ellip, unit, &p);
+    let inner = CrsModel::new(build_projected_model_in_crs_units(
+        def.method, ellip, unit, &p,
+    ));
 
     let model = if def.shift_idx == SHIFT_NONE {
         inner
     } else {
-        CrsModel::DatumShifted {
-            inner: Box::new(inner),
-            helmert: expand_helmert(ellip, def.shift_idx),
-        }
+        inner.with_helmert(expand_helmert(ellip, def.shift_idx))
     };
     Some((model, def.unit))
 }
 
 /// Look up an extended datum-shifted geographic 2D EPSG code.
-pub fn lookup_geographic(code: u16) -> Option<CrsModel> {
+pub(crate) fn lookup_geographic(code: u16) -> Option<CrsModel> {
     let idx = EXTENDED_GCS_TABLE
         .binary_search_by_key(&code, |d| d.code)
         .ok()?;
     let def = EXTENDED_GCS_TABLE[idx];
     let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
     let ellip = Ellipsoid::new(a, rf);
-    Some(CrsModel::DatumShifted {
-        inner: Box::new(CrsModel::Geographic),
-        helmert: expand_helmert(ellip, def.shift_idx),
-    })
+    Some(CrsModel::WGS84.with_helmert(expand_helmert(ellip, def.shift_idx)))
+}
+
+/// Every extended projected and geographic EPSG code.
+pub(crate) fn codes() -> impl Iterator<Item = u16> {
+    EXTENDED_PROJ_TABLE
+        .iter()
+        .map(|d| d.code)
+        .chain(EXTENDED_GCS_TABLE.iter().map(|d| d.code))
 }
 
 /// Returns `true` if `code` is an admitted extended geographic 2D EPSG CRS.
 #[inline]
-pub fn is_extended_geographic(code: u16) -> bool {
+#[cfg(all(test, feature = "epsg-extended"))]
+pub(crate) fn is_extended_geographic(code: u16) -> bool {
     EXTENDED_GCS_TABLE
         .binary_search_by_key(&code, |d| d.code)
         .is_ok()
@@ -175,8 +179,8 @@ pub(crate) fn lookup_proj_params(code: u16) -> Option<(ExtMethod, f64, f64, [f64
 }
 
 /// Reverse lookup from a [`CrsModel`] to its lowest matching extended EPSG code, if any.
-pub fn reverse_lookup(model: &CrsModel) -> Option<u16> {
-    if matches!(model.unshifted(), CrsModel::Geographic) {
+pub(crate) fn reverse_lookup(model: &CrsModel) -> Option<u16> {
+    if model.is_geographic() {
         for def in EXTENDED_GCS_TABLE {
             if lookup_geographic(def.code).as_ref() == Some(model) {
                 return Some(def.code);

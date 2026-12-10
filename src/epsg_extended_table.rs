@@ -9,14 +9,14 @@
 //   Extracted via PROJ (MIT License, Copyright (c) 2000 Frank Warmerdam and
 //   PROJ contributors). See NOTICE at the repository root.
 //
-// Every entry is checked directionally against PROJ in tests/extended_epsg_table.rs.
+// Every entry is checked directionally against PROJ in src/table_tests.rs (extended_epsg_table).
 
 use crate::epsg_def::Method::*;
 use crate::epsg_extended::{ExtendedGcsDef, ExtendedProjDef, HelmertEntry};
 
 /// 16 deduplicated `(a, rf)` ellipsoids for extended EPSG tables.
 #[rustfmt::skip]
-pub static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[
+pub(crate) static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[
     (6378249.145, 293.465),
     (6378137.0, 298.257222101),
     (6378388.0, 297.0),
@@ -37,7 +37,7 @@ pub static EXTENDED_ELLIPSOIDS: &[(f64, f64)] = &[
 
 /// 813 deduplicated f64 parameters for extended EPSG tables.
 #[rustfmt::skip]
-pub static EXTENDED_PARAM_POOL: &[f64] = &[
+pub(crate) static EXTENDED_PARAM_POOL: &[f64] = &[
     -153.0, 153.0, 307.0, 0.0, -62.0, 0.9995, 400000.0, 195.671,
     332.517, 274.607, 23.772, 17.49, 17.859, -0.3132, -1.85274, 1.67299,
     -5.4262, 31.7343936111111, 35.2045169444444, 1.0000067, 219529.584, 626907.39, -124.76, 53.0,
@@ -144,7 +144,7 @@ pub static EXTENDED_PARAM_POOL: &[f64] = &[
 
 /// 85 deduplicated 7-parameter Position-Vector Helmert shifts (local -> WGS84).
 #[rustfmt::skip]
-pub static EXTENDED_HELMERTS: &[HelmertEntry] = &[
+pub(crate) static EXTENDED_HELMERTS: &[HelmertEntry] = &[
     HelmertEntry { epsg_op: 6897, coeff: [0, 1, 2, 3, 3, 3, 3] },
     HelmertEntry { epsg_op: 1959, coeff: [7, 8, 9, 3, 3, 3, 3] },
     HelmertEntry { epsg_op: 9676, coeff: [10, 11, 12, 13, 14, 15, 16] },
@@ -234,7 +234,7 @@ pub static EXTENDED_HELMERTS: &[HelmertEntry] = &[
 
 /// 70 datum-shifted geographic 2D EPSG codes, sorted by code.
 #[rustfmt::skip]
-pub static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &[
+pub(crate) static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &[
     ExtendedGcsDef { code: 4121, datum_epsg: 6121, ell_idx: 1, shift_idx: 12 },
     ExtendedGcsDef { code: 4123, datum_epsg: 6123, ell_idx: 2, shift_idx: 21 },
     ExtendedGcsDef { code: 4124, datum_epsg: 6124, ell_idx: 6, shift_idx: 22 },
@@ -309,7 +309,7 @@ pub static EXTENDED_GCS_TABLE: &[ExtendedGcsDef] = &[
 
 /// 842 extended projected EPSG codes, sorted by code.
 #[rustfmt::skip]
-pub static EXTENDED_PROJ_TABLE: &[ExtendedProjDef] = &[
+pub(crate) static EXTENDED_PROJ_TABLE: &[ExtendedProjDef] = &[
     ExtendedProjDef { code: 2006, datum_epsg: 6606, ell_idx: 0, shift_idx: 0, p: [3, 4, 5, 6, 3, 3, 3], method: Tm, unit: 0 },
     ExtendedProjDef { code: 2007, datum_epsg: 6607, ell_idx: 0, shift_idx: 1, p: [3, 4, 5, 6, 3, 3, 3], method: Tm, unit: 0 },
     ExtendedProjDef { code: 2039, datum_epsg: 6141, ell_idx: 1, shift_idx: 2, p: [17, 18, 19, 20, 21, 3, 3], method: Tm, unit: 0 },

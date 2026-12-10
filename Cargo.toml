@@ -34,8 +34,11 @@ default = ["epsg-extended"]
 epsg-extended = []
 # PROJJSON parameter/identifier extraction (needs serde_json).
 projjson = ["dep:serde_json"]
+# `Transformer` methods over `geo_types::Coord` / `Point` / `Rect`.
+geo-types = ["dep:geo-types"]
 
 [dependencies]
+geo-types = { version = "0.7", optional = true, default-features = false }
 serde_json = { version = "1", optional = true }
 thiserror = "2"
 

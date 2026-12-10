@@ -7,13 +7,13 @@
 //   Extracted via PROJ (MIT License, Copyright (c) 2000 Frank Warmerdam and
 //   PROJ contributors). See NOTICE at the repository root.
 //
-// Every entry is checked against PROJ in tests/epsg_table.rs.
+// Every entry is checked against PROJ in src/table_tests.rs (epsg_table).
 
 use crate::epsg_def::{CompactEpsgDef, EpsgDef, Method::*};
 
 /// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`] (#1328).
 #[rustfmt::skip]
-pub static ELLIPSOIDS: &[(f64, f64)] = &[
+pub(crate) static ELLIPSOIDS: &[(f64, f64)] = &[
     (6378137.0, 298.257222101),
     (6378137.0, 298.257223563),
     (6370997.0, 0.0),
@@ -22,7 +22,7 @@ pub static ELLIPSOIDS: &[(f64, f64)] = &[
 
 /// 1988 deduplicated projection parameters referenced by [`EPSG_TABLE`] (#1328).
 #[rustfmt::skip]
-pub static PARAM_POOL: &[f64] = &[
+pub(crate) static PARAM_POOL: &[f64] = &[
     0.0, -69.0, 0.9996, 500000.0, -63.0, 45.0, 51.0, -36.8797222222222,
     174.764166666667, 0.9999, 400000.0, 800000.0, -37.7611111111111, 176.466111111111, 1.0, -38.6244444444444,
     177.885555555556, -39.6508333333333, 176.673611111111, -39.1355555555556, 174.227777777778, -39.5122222222222, 175.64, -40.2419444444444,
@@ -276,7 +276,7 @@ pub static PARAM_POOL: &[f64] = &[
 
 /// 3247 projected EPSG codes, sorted by code (compact 18-byte entries).
 #[rustfmt::skip]
-pub static EPSG_TABLE: &[CompactEpsgDef] = &[
+pub(crate) static EPSG_TABLE: &[CompactEpsgDef] = &[
     CompactEpsgDef::new(2037, Tm, 0, 0, [0, 1, 2, 3, 0, 0, 0]),
     CompactEpsgDef::new(2038, Tm, 0, 0, [0, 4, 2, 3, 0, 0, 0]),
     CompactEpsgDef::new(2089, Tm, 0, 1, [0, 5, 2, 3, 0, 0, 0]),
@@ -3528,16 +3528,13 @@ pub static EPSG_TABLE: &[CompactEpsgDef] = &[
 
 /// Expand a compact table entry into its full [`EpsgDef`].
 #[inline]
-pub fn expand_entry(entry: CompactEpsgDef) -> EpsgDef {
+pub(crate) fn expand_entry(entry: CompactEpsgDef) -> EpsgDef {
     entry.expand(ELLIPSOIDS, PARAM_POOL)
 }
 
-/// Geographic CRS codes on a datum within 2 m of WGS84 (single source of truth in `crate::georef`).
-pub use crate::georef::WGS84_LIKE_GCS;
-
 /// Geodetic datum codes within 2 m of WGS84.
 #[rustfmt::skip]
-pub static WGS84_LIKE_DATUM: &[u16] = &[
+pub(crate) static WGS84_LIKE_DATUM: &[u16] = &[
     1026, 1029, 1032, 1033, 1034, 1035, 1036, 1038, 1041, 1042, 1043, 1047,
     1056, 1057, 1058, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068,
     1069, 1073, 1076, 1078, 1095, 1100, 1113, 1115, 1116, 1117, 1118, 1120,

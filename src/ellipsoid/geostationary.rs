@@ -13,32 +13,44 @@ pub enum SweepAxis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Geostationary {
     /// Semi-major axis, in metres.
-    pub a: f64,
+    pub(crate) a: f64,
     /// Semi-minor axis `a * (1 - f)`, in metres.
-    pub b: f64,
+    pub(crate) b: f64,
     /// First eccentricity squared.
-    pub e2: f64,
+    pub(crate) e2: f64,
     /// Axis ratio squared `(a / b)^2`.
-    pub ab2: f64,
+    pub(crate) ab2: f64,
     /// Axis ratio squared `(b / a)^2`.
-    pub ba2: f64,
+    pub(crate) ba2: f64,
     /// Perspective point height above the ellipsoid equator (metres).
-    pub h: f64,
+    pub(crate) h: f64,
     /// Orbital radius `a + h` (metres).
-    pub big_h: f64,
+    pub(crate) big_h: f64,
     /// Sub-satellite longitude in radians.
-    pub lon0: f64,
+    pub(crate) lon0: f64,
     /// Scan sweep axis of the instrument.
-    pub sweep: SweepAxis,
+    pub(crate) sweep: SweepAxis,
     /// False easting, in CRS linear units.
-    pub false_easting: f64,
+    pub(crate) false_easting: f64,
     /// False northing, in CRS linear units.
-    pub false_northing: f64,
+    pub(crate) false_northing: f64,
     /// Linear unit in metres (`1.0` for metre coordinates; `h` for GOES-R radian scan angles).
-    pub unit: f64,
+    pub(crate) unit: f64,
 }
 
 impl Geostationary {
+    /// Satellite height above the ellipsoid, in metres.
+    #[inline]
+    pub fn height_m(&self) -> f64 {
+        self.h
+    }
+
+    /// Scan sweep axis.
+    #[inline]
+    pub fn sweep(&self) -> SweepAxis {
+        self.sweep
+    }
+
     /// Construct a Geostationary projection on `ellip` with perspective point height `h` (metres
     /// above the equator), sub-satellite longitude `lon0_deg` (degrees), sweep axis `sweep`, and false
     /// easting/northing in CRS linear units (`unit` defaults to metres).
