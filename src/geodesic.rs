@@ -533,14 +533,40 @@ fn inverse_start(
 }
 
 /// Solve the WGS84 inverse geodesic problem from `(lon1_deg, lat1_deg)` to `(lon2_deg, lat2_deg)`.
+///
+/// Returns `NaN` for all fields when any input coordinate is non-finite or either latitude is
+/// outside `[-90°, +90°]`.
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::geodesic::geodesic_inverse;
+///
+/// let inv = geodesic_inverse(0.0, 0.0, 1.0, 0.0);
+/// assert!((inv.distance_m - 111_319.491).abs() < 1e-3);
+/// assert!((inv.azi1_deg - 90.0).abs() < 1e-9);
+/// ```
 pub fn geodesic_inverse(
     lon1_deg: f64,
     lat1_deg: f64,
     lon2_deg: f64,
     lat2_deg: f64,
 ) -> GeodesicInverse {
-    let mut lat1 = lat1_deg.clamp(-90.0, 90.0);
-    let mut lat2 = lat2_deg.clamp(-90.0, 90.0);
+    if !lon1_deg.is_finite()
+        || !lat1_deg.is_finite()
+        || !lon2_deg.is_finite()
+        || !lat2_deg.is_finite()
+        || !(-90.0..=90.0).contains(&lat1_deg)
+        || !(-90.0..=90.0).contains(&lat2_deg)
+    {
+        return GeodesicInverse {
+            distance_m: f64::NAN,
+            azi1_deg: f64::NAN,
+            azi2_deg: f64::NAN,
+        };
+    }
+    let mut lat1 = lat1_deg;
+    let mut lat2 = lat2_deg;
     let mut lon12 = ang_diff(lon1_deg, lon2_deg);
 
     // Coincident endpoints (including same pole at any longitude).
@@ -732,7 +758,7 @@ pub fn geodesic_inverse(
         distance_m: if s12.is_finite() {
             clamp_nonneg(s12)
         } else {
-            0.0
+            f64::NAN
         },
         azi1_deg: atan2d(salp1, calp1),
         azi2_deg: atan2d(salp2, calp2),
@@ -741,6 +767,16 @@ pub fn geodesic_inverse(
 
 /// Solve the WGS84 direct geodesic problem from `(lon1_deg, lat1_deg)`, forward azimuth `azi1_deg`,
 /// and arc length `distance_m` along the ellipsoid.
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::geodesic::geodesic_direct;
+///
+/// let end = geodesic_direct(0.0, 0.0, 90.0, 111_319.490_793);
+/// assert!((end.lon_deg - 1.0).abs() < 1e-7);
+/// assert!(end.lat_deg.abs() < 1e-12);
+/// ```
 pub fn geodesic_direct(
     lon1_deg: f64,
     lat1_deg: f64,

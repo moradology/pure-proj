@@ -45,15 +45,15 @@ impl Sinusoidal {
         }
     }
 
-    /// Forward Sinusoidal projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Sinusoidal projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        let dlon = wrap_dlon(lon - self.lon0);
-        let (s, c) = lat.sin_cos();
-        let mu = eval_sin2_series(lat, &self.to_mu);
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        let dlon = wrap_dlon(lon_rad - self.lon0);
+        let (s, c) = lat_rad.sin_cos();
+        let mu = eval_sin2_series(lat_rad, &self.to_mu);
         let x = self.a * dlon * c / (1.0 - self.e2 * s * s).sqrt();
         let y = self.rect_a * mu;
         (
@@ -158,14 +158,14 @@ impl EqualEarth {
         )
     }
 
-    /// Forward Equal Earth projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Equal Earth projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        let dlon = wrap_dlon(lon - self.lon0);
-        let sin_b = (authalic_q(self.e, self.e2, lat.sin()) / self.qp).clamp(-1.0, 1.0);
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        let dlon = wrap_dlon(lon_rad - self.lon0);
+        let sin_b = (authalic_q(self.e, self.e2, lat_rad.sin()) / self.qp).clamp(-1.0, 1.0);
         let theta = (Self::M * sin_b).asin();
         let (p, dp) = Self::poly(theta);
         let x = self.rq * dlon * theta.cos() / (Self::M * dp);
@@ -269,21 +269,24 @@ impl Mollweide {
         }
     }
 
-    /// Forward Mollweide projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Mollweide projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Non-finite inputs or latitudes outside `[-π/2, π/2]` produce `(f64::NAN, f64::NAN)`.
-    /// At the exact poles (`|lat| == π/2`), `θ = ±π/2`, yielding `x = 0` and `y = ±√2 R`.
+    /// At the exact poles (`|lat_rad| == π/2`), `θ = ±π/2`, yielding `x = 0` and `y = ±√2 R`.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if !lon.is_finite() || !lat.is_finite() || lat.abs() > std::f64::consts::FRAC_PI_2 + 1e-12 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() > std::f64::consts::FRAC_PI_2 + 1e-12
+        {
             return (f64::NAN, f64::NAN);
         }
-        let dlon = wrap_dlon(lon - self.lon0);
-        let lat_abs = lat.abs();
+        let dlon = wrap_dlon(lon_rad - self.lon0);
+        let lat_abs = lat_rad.abs();
         let delta = (std::f64::consts::FRAC_PI_2 - lat_abs).max(0.0);
         if delta == 0.0 {
-            let y = self.a * Self::C_Y * lat.signum();
+            let y = self.a * Self::C_Y * lat_rad.signum();
             return (self.false_easting, self.false_northing + y / self.unit);
         }
 
@@ -320,11 +323,11 @@ impl Mollweide {
             }
             eps = eps.clamp(0.0, std::f64::consts::FRAC_PI_2);
             let (sin_e, cos_e) = eps.sin_cos();
-            (lat.signum() * cos_e, sin_e)
+            (lat_rad.signum() * cos_e, sin_e)
         } else {
-            // Solve 2*theta + sin(2*theta) = pi * sin(lat) via Newton-Raphson.
-            let k = std::f64::consts::PI * lat.sin();
-            let mut theta = lat;
+            // Solve 2*theta + sin(2*theta) = pi * sin(lat_rad) via Newton-Raphson.
+            let k = std::f64::consts::PI * lat_rad.sin();
+            let mut theta = lat_rad;
             let mut last = f64::INFINITY;
             for _ in 0..20 {
                 let two_theta = 2.0 * theta;

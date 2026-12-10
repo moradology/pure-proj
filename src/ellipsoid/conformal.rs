@@ -85,13 +85,13 @@ impl TransverseMercator {
         self.k0
     }
 
-    /// Construct a Transverse Mercator projection on `ellip` with central meridian `lon0_deg`,
-    /// latitude of origin `lat0_deg` (degrees), scale factor `k0` on the central meridian, and false
+    /// Construct a Transverse Mercator projection on `ellip` with latitude of origin `lat0_deg`,
+    /// central meridian `lon0_deg` (degrees), scale factor `k0` on the central meridian, and false
     /// easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(
         ellip: Ellipsoid,
-        lon0_deg: f64,
         lat0_deg: f64,
+        lon0_deg: f64,
         k0: f64,
         false_easting: f64,
         false_northing: f64,
@@ -148,7 +148,7 @@ impl TransverseMercator {
     pub fn utm(ellip: Ellipsoid, zone: u8, south: bool) -> Self {
         let lon0_deg = (zone as f64) * 6.0 - 183.0;
         let fn_m = if south { 10_000_000.0 } else { 0.0 };
-        Self::new(ellip, lon0_deg, 0.0, 0.9996, 500_000.0, fn_m)
+        Self::new(ellip, 0.0, lon0_deg, 0.9996, 500_000.0, fn_m)
     }
 
     #[inline(always)]
@@ -183,8 +183,8 @@ impl TransverseMercator {
     /// Returns `(f64::NAN, f64::NAN)` outside the valid domain (`|Δlon| > 1.32 rad` / ~75.6°
     /// from the central meridian, `|lat| > 1.56 rad`, or non-finite inputs).
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        let (x, y) = self.forward_raw(lon, lat);
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        let (x, y) = self.forward_raw(lon_rad, lat_rad);
         (
             self.false_easting + x / self.unit,
             self.false_northing + (y - self.m0) / self.unit,
@@ -321,25 +321,25 @@ impl LambertConformalConic {
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the opposite pole singularity or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         // Reject the opposite pole where tan(pi/4 - lat/2) overflows to ~1e16 in f64 instead of inf.
-        if (self.n > 0.0 && lat <= -std::f64::consts::FRAC_PI_2 + 1e-12)
-            || (self.n < 0.0 && lat >= std::f64::consts::FRAC_PI_2 - 1e-12)
+        if (self.n > 0.0 && lat_rad <= -std::f64::consts::FRAC_PI_2 + 1e-12)
+            || (self.n < 0.0 && lat_rad >= std::f64::consts::FRAC_PI_2 - 1e-12)
         {
             return (f64::NAN, f64::NAN);
         }
         // At the same-hemisphere pole, tan(pi/4 - lat/2) is 0 (north) or finite ~1.63e16 (south
         // in f64 instead of +inf), so clamp rho directly to the cone apex 0.0.
-        let rho = if (self.n > 0.0 && lat >= std::f64::consts::FRAC_PI_2 - 1e-12)
-            || (self.n < 0.0 && lat <= -std::f64::consts::FRAC_PI_2 + 1e-12)
+        let rho = if (self.n > 0.0 && lat_rad >= std::f64::consts::FRAC_PI_2 - 1e-12)
+            || (self.n < 0.0 && lat_rad <= -std::f64::consts::FRAC_PI_2 + 1e-12)
         {
             0.0
         } else {
-            let (sin_lat, cos_lat) = lat.sin_cos();
+            let (sin_lat, cos_lat) = lat_rad.sin_cos();
             let psi = (sin_lat / cos_lat).asinh() - self.e * (self.e * sin_lat).atanh();
             self.a * self.f_const * (-self.n * psi).exp()
         };
-        let theta = self.n * wrap_dlon(lon - self.lon0);
+        let theta = self.n * wrap_dlon(lon_rad - self.lon0);
         let (st, ct) = theta.sin_cos();
         (
             self.false_easting + rho * st / self.unit,
@@ -462,15 +462,15 @@ impl PolarStereographic {
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the opposite pole singularity or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         let sign = if self.south { -1.0 } else { 1.0 };
-        let phi = sign * lat;
+        let phi = sign * lat_rad;
         // Reject the opposite pole where tan(pi/4 - phi/2) overflows to ~1e16 in f64 instead of inf.
         if phi <= -std::f64::consts::FRAC_PI_2 + 1e-12 {
             return (f64::NAN, f64::NAN);
         }
         let rho = self.scale_factor * isometric_t(self.e, phi);
-        let dlon = lon - self.lon0;
+        let dlon = lon_rad - self.lon0;
         let (s, c) = dlon.sin_cos();
         let x = self.false_easting + rho * s / self.unit;
         let y = self.false_northing + if self.south { rho * c } else { -rho * c } / self.unit;
@@ -560,31 +560,31 @@ impl Mercator {
         Self::new_1sp(ellip, lon0_deg, k, false_easting, false_northing)
     }
 
-    /// Forward Mercator easting from longitude `lon` in **radians** -> CRS linear units.
+    /// Forward Mercator easting from longitude `lon_rad` in **radians** -> CRS linear units.
     #[inline(always)]
-    pub fn forward_x(&self, lon: f64) -> f64 {
-        (self.ak * wrap_dlon(lon - self.lon0)) / self.unit + self.false_easting
+    pub fn forward_x(&self, lon_rad: f64) -> f64 {
+        (self.ak * wrap_dlon(lon_rad - self.lon0)) / self.unit + self.false_easting
     }
 
-    /// Forward Mercator northing from latitude `lat` in **radians** -> CRS linear units.
+    /// Forward Mercator northing from latitude `lat_rad` in **radians** -> CRS linear units.
     ///
-    /// Returns `f64::NAN` at or beyond the poles (`|lat| >= π/2 - 1e-9`).
+    /// Returns `f64::NAN` at or beyond the poles (`|lat_rad| >= π/2 - 1e-9`).
     #[inline(always)]
-    pub fn forward_y(&self, lat: f64) -> f64 {
-        if lat.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+    pub fn forward_y(&self, lat_rad: f64) -> f64 {
+        if lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
             return f64::NAN;
         }
-        let psi = lat.tan().asinh() - self.e * (self.e * lat.sin()).atanh();
+        let psi = lat_rad.tan().asinh() - self.e * (self.e * lat_rad.sin()).atanh();
         (self.ak * psi) / self.unit + self.false_northing
     }
 
-    /// Forward ellipsoidal Mercator projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward ellipsoidal Mercator projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(x, y)` in CRS linear units.
     ///
     /// Returns non-finite coordinates at the poles or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        (self.forward_x(lon), self.forward_y(lat))
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 
     /// Inverse ellipsoidal Mercator projection: `(x, y)` in CRS linear units -> geodetic

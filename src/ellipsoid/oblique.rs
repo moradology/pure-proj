@@ -80,21 +80,21 @@ impl ObliqueStereographic {
         }
     }
 
-    /// Forward Oblique Stereographic double projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Oblique Stereographic double projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(x, y)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the poles, the antipode, or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if lat.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
             return (f64::NAN, f64::NAN);
         }
-        let sin_lat = lat.sin();
+        let sin_lat = lat_rad.sin();
         let sa = (1.0 + sin_lat) / (1.0 - sin_lat);
         let sb = (1.0 - self.e * sin_lat) / (1.0 + self.e * sin_lat);
         let w = self.c * (sa * sb.powf(self.e)).powf(self.n);
         let chi = 2.0 * w.sqrt().atan() - std::f64::consts::FRAC_PI_2;
-        let lam = self.n * wrap_dlon(lon - self.lon0);
+        let lam = self.n * wrap_dlon(lon_rad - self.lon0);
         let (sin_chi, cos_chi) = chi.sin_cos();
         let (sin_lam, cos_lam) = lam.sin_cos();
         let b = 1.0 + sin_chi * self.sin_chi0 + cos_chi * self.cos_chi0 * cos_lam;
@@ -204,24 +204,24 @@ impl SwissObliqueMercator {
         }
     }
 
-    /// Forward Swiss Oblique Mercator (`EPSG:2056` / `21781`) projection: geodetic `(lon, lat)`
+    /// Forward Swiss Oblique Mercator (`EPSG:2056` / `21781`) projection: geodetic `(lon_rad, lat_rad)`
     /// in **radians** -> `(x, y)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the poles or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if lat.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
             return (f64::NAN, f64::NAN);
         }
-        let sin_lat = lat.sin();
-        let s = self.alpha * (std::f64::consts::FRAC_PI_4 + 0.5 * lat).tan().ln()
+        let sin_lat = lat_rad.sin();
+        let s = self.alpha * (std::f64::consts::FRAC_PI_4 + 0.5 * lat_rad).tan().ln()
             - self.alpha
                 * self.e
                 * 0.5
                 * ((1.0 + self.e * sin_lat) / (1.0 - self.e * sin_lat)).ln()
             + self.k;
         let b = 2.0 * (s.exp().atan() - std::f64::consts::FRAC_PI_4);
-        let l = self.alpha * wrap_dlon(lon - self.lon0);
+        let l = self.alpha * wrap_dlon(lon_rad - self.lon0);
         let (sin_l, cos_l) = l.sin_cos();
         let (sin_b, cos_b) = b.sin_cos();
         let l_rot = (cos_b * sin_l).atan2(self.sin_b0 * sin_b + self.cos_b0 * cos_b * cos_l);
@@ -399,17 +399,20 @@ impl HotineObliqueMercator {
         }
     }
 
-    /// Forward Hotine Oblique Mercator projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Hotine Oblique Mercator projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the poles, singularities, or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if !lon.is_finite() || !lat.is_finite() || lat.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9
+        {
             return (f64::NAN, f64::NAN);
         }
-        let s_lat = self.e * lat.sin();
-        let t = (std::f64::consts::FRAC_PI_4 - 0.5 * lat).tan()
+        let s_lat = self.e * lat_rad.sin();
+        let t = (std::f64::consts::FRAC_PI_4 - 0.5 * lat_rad).tan()
             / ((1.0 - s_lat) / (1.0 + s_lat)).powf(0.5 * self.e);
         if t <= 0.0 || !t.is_finite() {
             return (f64::NAN, f64::NAN);
@@ -417,7 +420,7 @@ impl HotineObliqueMercator {
         let q = self.big_e / t.powf(self.big_b);
         let s = 0.5 * (q - 1.0 / q);
         let big_t = 0.5 * (q + 1.0 / q);
-        let dl = self.big_b * wrap_dlon(lon - self.lon0);
+        let dl = self.big_b * wrap_dlon(lon_rad - self.lon0);
         let v_sin = dl.sin();
         let big_u = (-v_sin * self.cos_gamma0 + s * self.sin_gamma0) / big_t;
         if big_u.abs() >= 1.0 - 1e-12 {
@@ -507,17 +510,20 @@ impl RotatedPole {
         }
     }
 
-    /// Forward CF Rotated Pole transform: geodetic `(lon, lat)` in **radians** -> rotated
-    /// `(rlon_deg, rlat_deg)` in **degrees**.
+    /// Forward CF Rotated Pole transform: geodetic `(lon_rad, lat_rad)` in **radians** ->
+    /// rotated `(rlon_deg, rlat_deg)` in **degrees**.
+    ///
+    /// **Mixed units:** inputs are in **radians** (matching all other `projections::*::forward`
+    /// kernels), while outputs are rotated grid coordinates in **degrees**.
     ///
     /// Returns `(f64::NAN, f64::NAN)` for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if !lon.is_finite() || !lat.is_finite() {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
             return (f64::NAN, f64::NAN);
         }
-        let dl = lon - self.lam_p - std::f64::consts::PI;
-        let (sin_phi, cos_phi) = lat.sin_cos();
+        let dl = lon_rad - self.lam_p - std::f64::consts::PI;
+        let (sin_phi, cos_phi) = lat_rad.sin_cos();
         let (sin_dl, cos_dl) = dl.sin_cos();
         let phi_r = (self.sin_phi_p * sin_phi - self.cos_phi_p * cos_phi * cos_dl)
             .clamp(-1.0, 1.0)
@@ -530,7 +536,10 @@ impl RotatedPole {
     }
 
     /// Inverse CF Rotated Pole transform: rotated `(rlon_deg, rlat_deg)` in **degrees** ->
-    /// geodetic `(lon, lat)` in **radians**.
+    /// geodetic `(lon_rad, lat_rad)` in **radians**.
+    ///
+    /// **Mixed units:** inputs are rotated grid coordinates in **degrees**, while outputs are
+    /// geodetic coordinates in **radians** (matching all other `projections::*::inverse` kernels).
     ///
     /// Returns `(f64::NAN, f64::NAN)` for non-finite inputs.
     #[inline(always)]
@@ -672,20 +681,23 @@ impl Krovak {
         })
     }
 
-    /// Forward Krovak pseudo-oblique conformal conic projection: geodetic `(lon, lat)` in
+    /// Forward Krovak pseudo-oblique conformal conic projection: geodetic `(lon_rad, lat_rad)` in
     /// **radians** -> `(x, y)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the poles or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if !lon.is_finite() || !lat.is_finite() || lat.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9
+        {
             return (f64::NAN, f64::NAN);
         }
-        let sin_lat = lat.sin();
-        let iso = (std::f64::consts::FRAC_PI_4 + 0.5 * lat).tan().ln()
+        let sin_lat = lat_rad.sin();
+        let iso = (std::f64::consts::FRAC_PI_4 + 0.5 * lat_rad).tan().ln()
             - 0.5 * self.e * ((1.0 + self.e * sin_lat) / (1.0 - self.e * sin_lat)).ln();
         let u = 2.0 * ((self.alpha * iso + self.ln_k).exp().atan() - std::f64::consts::FRAC_PI_4);
-        let dv = self.alpha * wrap_dlon(self.lon0 - lon);
+        let dv = self.alpha * wrap_dlon(self.lon0 - lon_rad);
         let (sin_u, cos_u) = u.sin_cos();
         let (sin_dv, cos_dv) = dv.sin_cos();
         let sin_s = (self.cos_alpha_c * sin_u + self.sin_alpha_c * cos_u * cos_dv).clamp(-1.0, 1.0);

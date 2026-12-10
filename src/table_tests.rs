@@ -291,7 +291,7 @@ mod extended_epsg_table {
                     let unit_m = crs_epsg.linear_unit().metres();
                     (fx - ref_x).hypot(fy - ref_y) * unit_m
                 }
-                "G" => geodesic_inverse(fy, fx, ref_y, ref_x).distance_m,
+                "G" => geodesic_inverse(fx, fy, ref_x, ref_y).distance_m,
                 _ => unreachable!(),
             };
             assert!(
@@ -303,7 +303,7 @@ mod extended_epsg_table {
             }
 
             let (ilon, ilat) = crs_epsg.to_lonlat_deg(ref_x, ref_y);
-            let inv_err_m = geodesic_inverse(ilat, ilon, inv_lat, inv_lon).distance_m;
+            let inv_err_m = geodesic_inverse(ilon, ilat, inv_lon, inv_lat).distance_m;
             assert!(
                 inv_err_m < TOLERANCE_M,
                 "EPSG:{code} ({kind}): inverse({ref_x}, {ref_y}) = ({ilon}, {ilat}), PROJ says ({inv_lon}, {inv_lat}); off by {inv_err_m:.4} m"

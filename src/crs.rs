@@ -933,9 +933,13 @@ impl CrsModel {
 
     /// Raw forward map from WGS84 `(lon_deg, lat_deg)` into this CRS's `(x, y)`.
     ///
-    /// Hot-path API: failures come back as NaN. Web Mercator clamps latitude to
-    /// `±WEB_MERCATOR_MAX_LAT` for tile-matrix use. For a checked transform with a failure
-    /// reason, use [`Self::transformer_to`].
+    /// Hot-path API: failures come back as NaN.
+    ///
+    /// **Web Mercator clamping:** for `EPSG:3857`, this method silently clamps latitude to
+    /// `±WEB_MERCATOR_MAX_LAT` (`±85.05112878°`) for tile-matrix use. By contrast,
+    /// [`Self::transformer_to`] / [`Transformer::point`] does **not** clamp and projects the full
+    /// open interval `(-90°, +90°)` (returning [`TransformError::OutsideDestinationDomain`] at
+    /// `±90°`).
     #[inline(always)]
     pub fn from_lonlat_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
         match &self.datum {
@@ -1004,22 +1008,26 @@ impl CrsModel {
     }
 
     /// Metres per pixel as the shorter WGS84 geodesic from a sample to its one-pixel neighbours
-    /// along each grid axis (all three points in this CRS). Zero if any point fails to project.
+    /// along each grid axis (all three points in this CRS), or `None` if any point fails to
+    /// project to valid WGS84 coordinates.
     pub fn ground_resolution_m(
         &self,
         (sx0, sy0): (f64, f64),
         (sxx, syx): (f64, f64),
         (sxy, syy): (f64, f64),
-    ) -> f64 {
+    ) -> Option<f64> {
         let (lo0, la0) = self.to_lonlat_deg(sx0, sy0);
         let (lox, lax) = self.to_lonlat_deg(sxx, syx);
         let (loy, lay) = self.to_lonlat_deg(sxy, syy);
         if ![lo0, la0, lox, lax, loy, lay].iter().all(|v| v.is_finite()) {
-            return 0.0;
+            return None;
         }
         let dx_m = crate::geodesic::geodesic_inverse(lo0, la0, lox, lax).distance_m;
         let dy_m = crate::geodesic::geodesic_inverse(lo0, la0, loy, lay).distance_m;
-        dx_m.min(dy_m).max(0.0)
+        if !dx_m.is_finite() || !dy_m.is_finite() {
+            return None;
+        }
+        Some(dx_m.min(dy_m).max(0.0))
     }
 
     /// Longitude domain derived from a `pixel_to_crs` affine and raster `width`;
@@ -1083,6 +1091,10 @@ impl CrsModel {
     }
 
     /// Affine-only fast path of [`Self::wgs84_bounds`] (edge samples plus a pole check).
+    ///
+    /// Falls back to [`GeoBounds::WORLD`] (`[-180, -90, 180, 90]`, matching
+    /// [`crate::sensor::RpcModel::wgs84_bounds`]) if no sampled point projects to finite
+    /// WGS84 coordinates.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub fn wgs84_bounds_affine(
@@ -1099,7 +1111,7 @@ impl CrsModel {
                 acc.push_point(Some(pixel_to_crs.forward(col, row)));
             }
             let Some(mut out) = GeoBounds::from_acc(&acc) else {
-                return GeoBounds::WEB_MERCATOR_WORLD;
+                return GeoBounds::WORLD;
             };
             // Full-period grids publish the whole globe so footprint culling agrees with the
             // wrapped column lookup.
@@ -1122,7 +1134,7 @@ impl CrsModel {
                 .bounds(crate::Bounds::new(x0, y0, x1, y1))
                 .ok()
                 .and_then(|b| GeoBounds::from_west_east(b.min_x, b.min_y, b.max_x, b.max_y))
-                .unwrap_or(GeoBounds::WEB_MERCATOR_WORLD);
+                .unwrap_or(GeoBounds::WORLD);
         }
         let steps = if matches!(self.proj, Projection::Geostationary(_)) {
             32
@@ -1208,7 +1220,7 @@ impl CrsModel {
             }
         }
         let Some(mut out) = GeoBounds::from_acc(&acc) else {
-            return GeoBounds::WEB_MERCATOR_WORLD;
+            return GeoBounds::WORLD;
         };
         if lon_center.is_some() && acc.max_x - acc.min_x >= 359.0 {
             out.lon = LonSpan::GLOBE;
@@ -1320,8 +1332,8 @@ pub(crate) fn well_known_special_projected_epsg(code: u16) -> Option<CrsModel> {
         27700 => Some(shifted(
             Projection::TransverseMercator(TransverseMercator::new(
                 Ellipsoid::AIRY_1830,
-                -2.0,
                 49.0,
+                -2.0,
                 0.999_601_271_7,
                 400_000.0,
                 -100_000.0,

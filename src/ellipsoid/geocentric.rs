@@ -26,25 +26,31 @@ impl Ellipsoid {
     }
 
     #[inline(always)]
-    pub(crate) fn geodetic_rad_to_ecef(&self, lon: f64, lat: f64, h: f64) -> [f64; 3] {
-        self.geodetic_sin_cos_to_ecef(lat.sin_cos(), lon.sin_cos(), h)
+    pub(crate) fn geodetic_rad_to_ecef(
+        &self,
+        lon_rad: f64,
+        lat_rad: f64,
+        height_m: f64,
+    ) -> [f64; 3] {
+        self.geodetic_sin_cos_to_ecef(lon_rad.sin_cos(), lat_rad.sin_cos(), height_m)
     }
 
-    /// [`Self::geodetic_to_ecef`] from precomputed `(sin, cos)` of latitude and longitude (in
-    /// that order), bit-identical to it, so lattices can evaluate the trigonometry once per row
-    /// and column instead of once per point.
+    /// [`Self::geodetic_to_ecef`] from precomputed `(sin, cos)` of longitude and latitude —
+    /// `((sin_lon, cos_lon), (sin_lat, cos_lat), height_m)`, matching [`Self::geodetic_to_ecef`]'s
+    /// `(lon, lat, h)` order — bit-identical to it, so lattices can evaluate the trigonometry once
+    /// per column and row instead of once per point.
     #[inline(always)]
     pub fn geodetic_sin_cos_to_ecef(
         &self,
-        (sin_lat, cos_lat): (f64, f64),
         (sin_lon, cos_lon): (f64, f64),
-        h: f64,
+        (sin_lat, cos_lat): (f64, f64),
+        height_m: f64,
     ) -> [f64; 3] {
         let nu = self.a / (1.0 - self.e2 * sin_lat * sin_lat).sqrt();
         [
-            (nu + h) * cos_lat * cos_lon,
-            (nu + h) * cos_lat * sin_lon,
-            (nu * (1.0 - self.e2) + h) * sin_lat,
+            (nu + height_m) * cos_lat * cos_lon,
+            (nu + height_m) * cos_lat * sin_lon,
+            (nu * (1.0 - self.e2) + height_m) * sin_lat,
         ]
     }
 
@@ -188,6 +194,16 @@ mod tests {
         assert!(close(p[0], 3_194_419.145_060_575, 1e-3));
         assert!(close(p[1], 3_194_419.145_060_575, 1e-3));
         assert!(close(p[2], 4_487_348.408_865_919, 1e-3));
+        // Asymmetric (lon, lat) verifies geodetic_sin_cos_to_ecef matches geodetic_to_ecef order.
+        let (lon_deg, lat_deg, h) = (10.0_f64, 45.0_f64, 250.0);
+        assert_eq!(
+            W.geodetic_sin_cos_to_ecef(
+                lon_deg.to_radians().sin_cos(),
+                lat_deg.to_radians().sin_cos(),
+                h,
+            ),
+            W.geodetic_to_ecef(lon_deg, lat_deg, h),
+        );
     }
 
     #[test]

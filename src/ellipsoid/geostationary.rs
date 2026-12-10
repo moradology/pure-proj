@@ -110,18 +110,21 @@ impl Geostationary {
         free_t2.sqrt().atan() * self.h / self.unit
     }
 
-    /// Forward Geostationary satellite projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Geostationary satellite projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(x, y)` in CRS linear units (scanning angle × orbital height `h`).
     ///
     /// Returns `(f64::NAN, f64::NAN)` for points on the far side of Earth (beyond the satellite
     /// horizon) or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        if !lon.is_finite() || !lat.is_finite() || lat.abs() > std::f64::consts::FRAC_PI_2 + 1e-12 {
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() > std::f64::consts::FRAC_PI_2 + 1e-12
+        {
             return (f64::NAN, f64::NAN);
         }
-        let dlon = wrap_dlon(lon - self.lon0);
-        let phi_c = (self.ba2 * lat.tan()).atan();
+        let dlon = wrap_dlon(lon_rad - self.lon0);
+        let phi_c = (self.ba2 * lat_rad.tan()).atan();
         let (sin_pc, cos_pc) = phi_c.sin_cos();
         let r_c = self.b / (1.0 - self.e2 * cos_pc * cos_pc).sqrt();
         let (sin_dl, cos_dl) = dlon.sin_cos();
