@@ -28,7 +28,7 @@ fn wkt1_geogcs_wgs84_nad83_nad27_extract_and_validate() {
         "#;
     let root = parse_wkt(wgs84_wkt).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(4326));
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_eq!(p.is_geographic, Some(true));
     assert_eq!(p.datum_name.as_deref(), Some("WGS_1984"));
     assert_eq!(p.datum_epsg, Some(6326));
@@ -65,7 +65,7 @@ fn wkt1_geogcs_wgs84_nad83_nad27_extract_and_validate() {
                 AUTHORITY["EPSG","4267"]]
         "#;
     let nad27_root = parse_wkt(nad27_wkt).unwrap();
-    let nad27_p = extract_params_from_wkt_node(&nad27_root);
+    let nad27_p = extract_params_from_wkt_node(&nad27_root).unwrap();
     assert_eq!(nad27_p.datum_epsg, Some(6267));
     assert_eq!(nad27_p.towgs84_xyz, Some((-8.0, 160.0, 176.0)));
     assert_eq!(nad27_p.ellipsoid, Some((6_378_206.4, 294.978_698_213_898)));
@@ -121,7 +121,7 @@ fn wkt1_geogcs_non_degree_unit_and_prime_meridian() {
             "#
     );
     let root = parse_wkt(&paris_grad_wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_close(p.prime_meridian_deg, 2.596_921_3 * 0.9, 1e-9);
 
     // Explicit child ANGLEUNIT on PRIMEM overrides the GEOGCS UNIT (radian = 1.0).
@@ -132,7 +132,7 @@ fn wkt1_geogcs_non_degree_unit_and_prime_meridian() {
                 UNIT["radian",1.0]]
         "#;
     let root2 = parse_wkt(explicit_pm_unit_wkt).unwrap();
-    let p2 = extract_params_from_wkt_node(&root2);
+    let p2 = extract_params_from_wkt_node(&root2).unwrap();
     assert_close(p2.prime_meridian_deg, 2.337_229_17, 1e-6);
 
     // Non-Greenwich PM rejected on EPSG:4326
@@ -648,7 +648,7 @@ fn wkt1_projcs_linear_units_metre_us_ft_intl_ft_and_km() {
                 UNIT["kilometre",1000]]
         "#;
     let root_km = parse_wkt(wkt_km).unwrap();
-    let p_km = extract_params_from_wkt_node(&root_km);
+    let p_km = extract_params_from_wkt_node(&root_km).unwrap();
     assert_close(p_km.linear_unit_m, 1000.0, 1e-9);
     assert_close(p_km.false_easting_m, 500_000.0, 1e-6);
     validate_wkt_against_model(wkt_km, "custom:tm_km", &model_km).unwrap();
@@ -674,7 +674,7 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
         "#;
     let root = parse_wkt(geogcrs).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(4326));
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_eq!(p.is_geographic, Some(true));
     assert_eq!(p.datum_epsg, Some(6326));
     assert_close(p.ellipsoid.map(|e| e.0), 6_378_137.0, 1e-6);
@@ -707,7 +707,7 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
         "#;
     let proot = parse_wkt(projcrs).unwrap();
     assert_eq!(proot.top_level_epsg_code(), Some(32632));
-    let pp = extract_params_from_wkt_node(&proot);
+    let pp = extract_params_from_wkt_node(&proot).unwrap();
     assert_eq!(pp.is_geographic, Some(false));
     assert_eq!(pp.base_geog_epsg, Some(4326));
     assert_eq!(pp.projection_method.as_deref(), Some("Transverse Mercator"));
@@ -747,7 +747,7 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
     let broot = parse_wkt(boundcrs).unwrap();
     assert_eq!(broot.keyword, "BOUNDCRS");
     assert_eq!(
-        extract_params_from_wkt_node(&broot),
+        extract_params_from_wkt_node(&broot).unwrap(),
         DeclaredCrsParams::default()
     );
     validate_wkt_against_epsg(boundcrs, 4267, &CrsModel::from_epsg(4267).unwrap()).unwrap();
@@ -781,7 +781,7 @@ fn wkt2_angleunit_override_on_conversion_parameter() {
             "#
     );
     let root = parse_wkt(&wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_close(p.lon0_deg, 9.0, 1e-9);
     assert_close(p.linear_unit_m, 1.0, 1e-12);
     validate_wkt_against_epsg(&wkt, 32632, &CrsModel::from_epsg(32632).unwrap()).unwrap();
@@ -858,7 +858,7 @@ fn parse_wkt_handles_case_insensitivity_parens_escapes_and_extra_nodes() {
     let root = parse_wkt(wkt).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(32632));
     assert_eq!(root.first_str(), Some("WGS 84 \"UTM\" \"32N\" — Zürich"));
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_eq!(p.is_geographic, Some(false));
     assert_close(p.lon0_deg, 9.0, 1e-12);
     assert_close(p.k0, 0.9996, 1e-12);
@@ -896,7 +896,7 @@ fn non_numeric_and_non_finite_parameter_values_are_ignored() {
     assert!(parse_wkt(&wkt.replace(r#"UNIT["metre"]"#, r#"UNIT["metre",NaN]"#)).is_err());
     assert!(parse_wkt(&wkt.replace(r#"UNIT["degree"]"#, r#"UNIT["degree",NaN]"#)).is_err());
     let root = parse_wkt(wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root);
+    let p = extract_params_from_wkt_node(&root).unwrap();
     assert_eq!(p.ellipsoid, None);
     assert_eq!(p.towgs84_xyz, None);
     assert_eq!(p.prime_meridian_deg, None);
@@ -1367,4 +1367,17 @@ fn quoted_or_nested_unit_factor_is_not_silently_dropped() {
     let nested = base.replace(r#"UNIT["metre",1]"#, r#"UNIT["foot",ID["EPSG",9002]]"#);
     let err = validate_wkt_against_epsg(&nested, 32632, &m32632).unwrap_err();
     assert!(err.contains("conversion factor"), "{err}");
+}
+
+#[test]
+fn extract_params_propagates_malformed_proj4_extension() {
+    let wkt = r#"PROJCS["x",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
+        PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],
+        UNIT["metre",1],EXTENSION["PROJ4","+proj=geos +sweep=q +h=35785831"]]"#;
+    let root = parse_wkt(wkt).unwrap();
+    let err = extract_params_from_wkt_node(&root).unwrap_err();
+    assert!(err.contains("sweep"), "{err}");
+    assert!(
+        validate_wkt_against_model_with_ellipsoid(wkt, "x", &CrsModel::Geographic, None).is_err()
+    );
 }

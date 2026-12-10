@@ -179,7 +179,7 @@ pub fn validate_wkt_against_model_with_ellipsoid(
     ellipsoid: Option<Ellipsoid>,
 ) -> Result<(), String> {
     let root = parse_wkt(wkt)?;
-    let params = extract_params_from_wkt_node(&root);
+    let params = extract_params_from_wkt_node(&root)?;
     validate_crs_params_against_model_with_ellipsoid(label, model, ellipsoid, &params)
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn validate_wkt_node_against_epsg(
     code: u16,
     model: &CrsModel,
 ) -> Result<(), String> {
-    let params = extract_params_from_wkt_node(root);
+    let params = extract_params_from_wkt_node(root)?;
     validate_crs_params_against_epsg(code, model, &params)
 }
 
@@ -1357,7 +1357,7 @@ fn validate_wgs84_compatible_wkt_params(
 /// `Err(reason)` if it is a recognized method (e.g. Mollweide or Geostationary) with invalid or
 /// unsupported datum/ellipsoid/prime-meridian/unit/sweep parameters.
 pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> Result<Option<(CrsModel, u16)>, String> {
-    let params = extract_params_from_wkt_node(root);
+    let params = extract_params_from_wkt_node(root)?;
     if params.is_geographic != Some(false) {
         return Ok(None);
     }
@@ -1756,7 +1756,7 @@ pub(crate) fn parse_wkt(wkt: &str) -> Result<WktNode<'_>, String> {
     parse_wkt_typed(wkt).map_err(String::from)
 }
 
-fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
+fn extract_params_from_wkt_node(root: &WktNode<'_>) -> Result<DeclaredCrsParams, String> {
     let mut out = DeclaredCrsParams::default();
 
     let kw = root.keyword;
@@ -1773,7 +1773,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
     } else if is_geog {
         out.is_geographic = Some(true);
     } else {
-        return out;
+        return Ok(out);
     }
 
     // Geographic node: either the root itself (for GEOGCS/GEOGCRS) or nested GEOGCS/BASEGEOGCRS.
@@ -1839,7 +1839,7 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
     }
 
     if !is_proj {
-        return out;
+        return Ok(out);
     }
 
     // Projected linear unit: direct UNIT/LENGTHUNIT child of PROJCS/PROJCRS, or AXIS/CS LENGTHUNIT.
@@ -1890,19 +1890,19 @@ fn extract_params_from_wkt_node(root: &WktNode<'_>) -> DeclaredCrsParams {
         .projection_method
         .as_deref()
         .and_then(sweep_from_method_name);
-    let ext_sweep = parse_proj4_extension(root).ok().and_then(|h| h.sweep);
+    let ext_sweep = parse_proj4_extension(root)?.sweep;
     let opt_sweep = if out
         .projection_method
         .as_deref()
         .is_some_and(|m| classify_projection_method(m) == Some(ExpectedMethod::Geostationary))
     {
-        parse_esri_geostationary_option(root).ok().flatten()
+        parse_esri_geostationary_option(root)?
     } else {
         None
     };
     out.sweep_axis = method_sweep.or(ext_sweep).or(opt_sweep);
 
-    out
+    Ok(out)
 }
 
 fn apply_wkt_parameter(
