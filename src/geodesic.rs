@@ -1,4 +1,4 @@
-//! Pure-Rust WGS84 ellipsoidal geodesic inverse and direct solvers (#732, #1237).
+//! Pure-Rust WGS84 ellipsoidal geodesic inverse and direct solvers.
 //!
 //! Implements Charles Karney's ellipsoidal geodesic algorithms (2013, *Algorithms for geodesics*,
 //! Journal of Geodesy 87:43–55) on the WGS84 reference ellipsoid, including the antipodal astroid

@@ -66,7 +66,7 @@ impl Method {
     }
 }
 
-/// Compact static representation of an [`EpsgDef`] (18 bytes vs 80 bytes, #1328).
+/// Compact static representation of an [`EpsgDef`] (18 bytes vs 80 bytes).
 ///
 /// `meta` packs `(method as u8) | (unit << 4) | (ellipsoid_idx << 6)`.
 #[derive(Debug, Clone, Copy)]

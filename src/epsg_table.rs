@@ -11,7 +11,7 @@
 
 use crate::epsg_def::{CompactEpsgDef, EpsgDef, Method::*};
 
-/// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`] (#1328).
+/// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`].
 #[rustfmt::skip]
 pub(crate) static ELLIPSOIDS: &[(f64, f64)] = &[
     (6378137.0, 298.257222101),
@@ -20,7 +20,7 @@ pub(crate) static ELLIPSOIDS: &[(f64, f64)] = &[
     (6371228.0, 0.0),
 ];
 
-/// 1988 deduplicated projection parameters referenced by [`EPSG_TABLE`] (#1328).
+/// 1988 deduplicated projection parameters referenced by [`EPSG_TABLE`].
 #[rustfmt::skip]
 pub(crate) static PARAM_POOL: &[f64] = &[
     0.0, -69.0, 0.9996, 500000.0, -63.0, 45.0, 51.0, -36.8797222222222,

@@ -1,4 +1,4 @@
-//! Static lookup for datum-shifted projected and geographic EPSG CRSs (#1619).
+//! Static lookup for datum-shifted projected and geographic EPSG CRSs.
 //!
 //! Backed by static Rust tables generated offline from PROJ's `proj.db` by
 //! `scripts/gen_epsg_table.py` (zero runtime SQLite or C dependencies).

@@ -350,7 +350,7 @@ def generate_core():
         "",
         "use crate::epsg_def::{CompactEpsgDef, EpsgDef, Method::*};",
         "",
-        "/// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`] (#1328).",
+        "/// Deduplicated `(a, rf)` ellipsoids referenced by [`EPSG_TABLE`].",
         "#[rustfmt::skip]",
         "pub(crate) static ELLIPSOIDS: &[(f64, f64)] = &[",
     ]
@@ -359,7 +359,7 @@ def generate_core():
     lines += [
         "];",
         "",
-        f"/// {len(param_list)} deduplicated projection parameters referenced by [`EPSG_TABLE`] (#1328).",
+        f"/// {len(param_list)} deduplicated projection parameters referenced by [`EPSG_TABLE`].",
         "#[rustfmt::skip]",
         "pub(crate) static PARAM_POOL: &[f64] = &[",
     ]
