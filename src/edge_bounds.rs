@@ -101,12 +101,14 @@ impl EdgeBoundsAcc {
         }
     }
 
-    /// Walk all four edges of `[0..width] × [0..height]` with `steps` segments per edge.
+    /// Walk all four edges of `[0..width] × [0..height]` with `steps` segments per edge
+    /// (clamped to at least 1 segment so all four corners are always sampled).
     pub fn walk_edges<F>(&mut self, width: f64, height: f64, steps: usize, mut project: F)
     where
         F: FnMut(f64, f64) -> Option<(f64, f64)>,
     {
-        let denom = steps.max(1) as f64;
+        let steps = steps.max(1);
+        let denom = steps as f64;
         for edge in 0..4 {
             self.walk_polyline(
                 (0..=steps).map(|i| {
