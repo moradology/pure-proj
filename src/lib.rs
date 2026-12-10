@@ -14,8 +14,9 @@
 //!   [`LinearUnit`] (metres unless the CRS says otherwise).
 //! - **Axis order:** always `(x, y)` / `(lon, lat)`, whatever order the authority declares.
 //! - **Failures:** the raw hot-path methods ([`CrsModel::from_lonlat_deg`],
-//!   [`CrsModel::to_lonlat_deg`], [`Transformer::points`]) signal failure with NaN; everything
-//!   else returns a [`Result`] with a [`CrsError`] or [`TransformError`].
+//!   [`CrsModel::to_lonlat_deg`], [`Transformer::points`], [`Transformer::points_soa`]) signal
+//!   failure with NaN; everything else returns a [`Result`] with a [`CrsError`] or
+//!   [`TransformError`].
 //!
 //! # Where to find things
 //!

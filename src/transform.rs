@@ -1,5 +1,7 @@
 //! [`Transformer`]: checked point, bulk, and bounding-box transforms between two [`CrsModel`]s.
 
+mod batch;
+
 use crate::crs::Projection;
 use crate::edge_bounds::walk_edge_bounds;
 use crate::tiles::ORIGIN_SHIFT;
@@ -80,18 +82,40 @@ impl<'a> Transformer<'a> {
     }
 
     /// Transform `xy` in place. Points that fail become `[NaN, NaN]`; returns how many succeeded.
+    ///
+    /// Hoists projection, datum, unit, and identity dispatch outside the loop and performs no heap
+    /// allocations. Every point matches [`Self::point`] on valid inputs, non-finite inputs, and
+    /// domain/pole rejections.
     pub fn points(&self, xy: &mut [[f64; 2]]) -> usize {
-        let mut ok = 0;
-        for p in xy {
-            match self.point(p[0], p[1]) {
-                Ok((x, y)) => {
-                    *p = [x, y];
-                    ok += 1;
-                }
-                Err(_) => *p = [f64::NAN, f64::NAN],
-            }
-        }
-        ok
+        batch::transform_points_aos(self, xy)
+    }
+
+    /// Transform Structure-of-Arrays coordinate slices `xs` and `ys` in place.
+    ///
+    /// Processes `xs.len().min(ys.len())` coordinate pairs `(xs[i], ys[i])` without panicking on
+    /// mismatched lengths (leaving any trailing elements in the longer slice untouched). Points
+    /// that fail become `(NaN, NaN)`; returns how many succeeded.
+    ///
+    /// Hoists projection, datum, unit, and identity dispatch outside the loop and performs no heap
+    /// allocations. Every point matches [`Self::point`] on valid inputs, non-finite inputs, and
+    /// domain/pole rejections.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use pure_proj::CrsModel;
+    ///
+    /// let (wgs, merc) = (CrsModel::WGS84, CrsModel::WEB_MERCATOR);
+    /// let tr = wgs.transformer_to(&merc);
+    /// let mut xs = [0.0, 0.0, 10.0];
+    /// let mut ys = [0.0, 90.0, 10.0];
+    /// assert_eq!(tr.points_soa(&mut xs, &mut ys), 2);
+    /// assert_eq!((xs[0], ys[0]), (0.0, 0.0));
+    /// assert!(xs[1].is_nan() && ys[1].is_nan());
+    /// assert!(xs[2] > 0.0 && ys[2] > 0.0);
+    /// ```
+    pub fn points_soa(&self, xs: &mut [f64], ys: &mut [f64]) -> usize {
+        batch::transform_points_soa(self, xs, ys)
     }
 
     /// Transform an axis-aligned box (corners in either order) by sampling its four edges,

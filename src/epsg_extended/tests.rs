@@ -117,7 +117,7 @@ fn lookup_projected_helmert_shift_and_shift_none() {
     for code in [3349_u16, 3832, 3994, 4087, 5641, 32662, 32663] {
         let (model, _) = lookup_projected(code).expect("unshifted code must exist");
         assert!(
-            !model.helmert().is_some(),
+            model.helmert().is_none(),
             "EPSG:{code} has SHIFT_NONE and should not be wrapped in DatumShifted"
         );
     }
