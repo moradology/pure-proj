@@ -53,7 +53,7 @@ impl<'a> Transformer<'a> {
     /// Transform one point.
     ///
     /// - Non-finite input fails with [`TransformError::NonFiniteInput`].
-    /// - A geographic source requires latitude in `[-90°, +90°]`; this is checked before the
+    /// - A geographic or rotated-pole source requires latitude in `[-90°, +90°]`; this is checked before the
     ///   identity fast path, so `95°` fails even for `EPSG:4326 -> EPSG:4326`.
     /// - A Web Mercator destination uses the unclamped spherical formula on `(-90°, +90°)`
     ///   (no `±85.05°` tile cap); the poles fail with
@@ -66,7 +66,7 @@ impl<'a> Transformer<'a> {
         if !x.is_finite() || !y.is_finite() {
             return Err(TransformError::NonFiniteInput);
         }
-        if self.src.is_geographic() && !(-90.0..=90.0).contains(&y) {
+        if self.src.has_latitude_axis() && !(-90.0..=90.0).contains(&y) {
             return Err(TransformError::LatitudeOutOfRange);
         }
         if self.identity {
@@ -126,7 +126,7 @@ impl<'a> Transformer<'a> {
         } else {
             (raw_y1, raw_y0)
         };
-        if src.is_geographic() && (y1 < -90.0 || y0 > 90.0) {
+        if src.has_latitude_axis() && (y1 < -90.0 || y0 > 90.0) {
             return Err(TransformError::LatitudeOutOfRange);
         }
         if self.identity {

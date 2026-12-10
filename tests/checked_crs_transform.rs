@@ -138,3 +138,24 @@ fn explicit_web_mercator_tile_clamp_retains_world_edge_above_cap() {
     assert!((world[2] - ORIGIN_SHIFT).abs() < 1e-3);
     assert!((world[3] - ORIGIN_SHIFT).abs() < 1e-3);
 }
+
+#[test]
+fn rotated_pole_source_rejects_an_invalid_latitude() {
+    use pure_proj::Projection;
+    use pure_proj::projections::RotatedPole;
+    let rotated = CrsModel::new(Projection::RotatedPole(RotatedPole::new(40.0, 15.0, 0.0)));
+    assert_eq!(
+        rotated.transformer_to(&rotated).point(0., 95.),
+        Err(TransformError::LatitudeOutOfRange)
+    );
+    assert_eq!(
+        rotated.transformer_to(&CrsModel::WGS84).point(0., 95.),
+        Err(TransformError::LatitudeOutOfRange)
+    );
+    assert_eq!(
+        rotated
+            .transformer_to(&CrsModel::WGS84)
+            .bounds(Bounds::new(0., 91., 10., 95.)),
+        Err(TransformError::LatitudeOutOfRange)
+    );
+}

@@ -675,6 +675,12 @@ impl CrsModel {
         self.proj.is_geographic()
     }
 
+    /// Whether the Y axis is a latitude in degrees (geographic or rotated-pole).
+    #[inline]
+    pub(crate) fn has_latitude_axis(&self) -> bool {
+        self.is_geographic() || matches!(self.proj, Projection::RotatedPole(_))
+    }
+
     /// Whether coordinates are WGS84 degrees needing no datum shift.
     #[inline]
     pub fn is_wgs84_degrees(&self) -> bool {
