@@ -204,6 +204,8 @@ struct Grid<const K: usize> {
     planes: [Vec<f64>; K],
     /// Flattened descendants, finest first; each entry has no subgrids of its own.
     subgrids: Arc<[Grid<K>]>,
+    /// Hash of own lattice and nodes only; never changes after construction.
+    base_id: u64,
     id: u64,
 }
 
@@ -220,6 +222,7 @@ impl<const K: usize> Grid<K> {
             lat,
             planes,
             subgrids: Arc::from([]),
+            base_id: h.0,
             id: h.0,
         })
     }
@@ -232,8 +235,8 @@ impl<const K: usize> Grid<K> {
             flat.push(s);
         }
         flat.sort_by(|a, b| a.lat.cell().total_cmp(&b.lat.cell()));
-        let mut h = Fnv(self.id);
-        flat.iter().for_each(|s| h.mix(s.id));
+        let mut h = Fnv(self.base_id);
+        flat.iter().for_each(|s| h.mix(s.base_id));
         self.id = h.0;
         self.subgrids = flat.into();
         self

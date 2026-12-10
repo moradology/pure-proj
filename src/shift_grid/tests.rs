@@ -326,3 +326,18 @@ fn datum_codes_from_epsg_definitions() {
     assert_eq!(d(21781), Some(6149));
     assert_eq!(d(2056), Some(6150)); // CH1903+, not CH1903
 }
+
+#[test]
+fn incremental_with_subgrids_matches_batched() {
+    let g = flat(0.0, 10.0, 1.0, 4, 4, (1e-3, 0.0));
+    let a = flat(1.0, 9.0, 0.5, 4, 4, (2e-3, 0.0));
+    let b = flat(5.0, 9.0, 0.25, 4, 4, (3e-3, 0.0));
+    let inc = g
+        .clone()
+        .with_subgrids([a.clone()])
+        .with_subgrids([b.clone()]);
+    let batch = g.clone().with_subgrids([a, b]);
+    assert_eq!(inc, batch);
+    assert_eq!(inc.id(), batch.id());
+    assert_ne!(inc, g);
+}
