@@ -7,7 +7,7 @@ use crate::Affine2D;
 
 /// RPC00B rational polynomial camera model coefficients (GeoTIFF Tag 50844 / GDAL `RPC` domain / `.RPB`).
 ///
-/// Maps WGS84 geodetic coordinates `(lon_deg, lat_deg, height_m)` (EPSG:4979) to IFD-0
+/// Maps WGS84 geodetic coordinates `(lon_deg, lat_deg, height_m)` (EPSG:4979) to full-resolution
 /// image coordinates `(samp, line)` where `(0.0, 0.0)` is the center of the top-left pixel
 /// `(0, 0)` unless `pixel_is_area` is `true` (GDAL `RPC_PIXEL_IS_AREA=YES`).
 #[derive(Debug, Clone, PartialEq)]
@@ -92,8 +92,8 @@ impl RpcCoeffs {
         self.nominal_tangent_affine().is_some()
     }
 
-    /// Compute a 1st-order tangent [`Affine2D`] mapping IFD-0 pixel-corner `(col, row)` -> `(lon, lat)`
-    /// around `(LONG_OFF, LAT_OFF, HEIGHT_OFF)` for overview GSD estimation.
+    /// Compute a 1st-order tangent [`Affine2D`] mapping full-resolution pixel-corner `(col, row)` -> `(lon, lat)`
+    /// around `(LONG_OFF, LAT_OFF, HEIGHT_OFF)` for ground sample distance estimation.
     pub fn nominal_tangent_affine(&self) -> Option<Affine2D> {
         let dl0 = self.line_den_coeff[0];
         let ds0 = self.samp_den_coeff[0];
@@ -379,8 +379,8 @@ impl RpcModel {
         Some(([c, r], [sc(&dl), sc(&dp), ln(&dl), ln(&dp)]))
     }
 
-    /// Forward RPC00B projection: WGS84 `(lon_deg, lat_deg, height_m) -> (samp, line)` in IFD-0
-    /// RPC pixel coordinates (pixel center `(0, 0)` unless `pixel_is_area` is set).
+    /// Forward RPC00B projection: WGS84 `(lon_deg, lat_deg, height_m) -> (samp, line)` in
+    /// full-resolution RPC pixel coordinates (pixel center `(0, 0)` unless `pixel_is_area` is set).
     #[inline]
     pub fn forward_lonlat_h(&self, lon_deg: f64, lat_deg: f64, height_m: f64) -> (f64, f64) {
         if !lon_deg.is_finite() || !lat_deg.is_finite() || !height_m.is_finite() {
@@ -397,9 +397,9 @@ impl RpcModel {
         (samp, line)
     }
 
-    /// Forward RPC00B projection converted directly to IFD `k` pixel-center `(u, v)` coordinates
-    /// expected by raster pipelines (`(0.0, 0.0)` = center of IFD pixel `(0, 0)`),
-    /// applying exact `0.5 * (1 - 1/scale)` overview half-pixel alignment.
+    /// Forward RPC00B projection converted directly to overview pixel-center `(u, v)` coordinates
+    /// (`(0.0, 0.0)` = center of overview pixel `(0, 0)`), applying exact `0.5 * (1 - 1/scale)`
+    /// overview half-pixel alignment.
     #[inline]
     pub fn forward_to_ifd_uv(
         &self,
@@ -425,8 +425,8 @@ impl RpcModel {
         }
     }
 
-    /// Forward RPC00B projection converted to IFD `k` pixel-corner `(col_f, row_f)` coordinates
-    /// expected by `point_batch` (`u = col_f - 0.5`, `v = row_f - 0.5`).
+    /// Forward RPC00B projection converted to overview pixel-corner `(col_f, row_f)` coordinates
+    /// (`u = col_f - 0.5`, `v = row_f - 0.5`).
     #[inline]
     pub fn forward_to_ifd_corner(
         &self,

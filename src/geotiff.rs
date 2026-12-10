@@ -31,6 +31,7 @@ pub(crate) static WGS84_LIKE_GCS: &[u16] = &[
 /// Sorted list of Helmert-shifted geographic EPSG codes emitted by the offline EPSG table
 /// generator (`epsg_extended_table::EXTENDED_GCS_TABLE`). Kept separate from
 /// [`WGS84_LIKE_GCS`] because these datums are NOT WGS84-equivalent and require a Helmert shift.
+#[cfg(feature = "epsg-extended")]
 pub(crate) const SHIFTED_GCS: &[u16] = &[
     4121, 4123, 4124, 4134, 4141, 4143, 4153, 4158, 4162, 4181, 4188, 4191, 4193, 4194, 4195, 4196,
     4200, 4207, 4216, 4229, 4237, 4242, 4246, 4266, 4274, 4299, 4302, 4307, 4313, 4318, 4319, 4322,
@@ -42,15 +43,26 @@ pub(crate) const SHIFTED_GCS: &[u16] = &[
 /// Returns `true` when `code` is a known geographic (degree-based) EPSG code supported by
 /// pure-proj: WGS84-equivalent datums (`4326`, NAD83, ETRS89, etc.), hand-picked
 /// datum-shifted geographic CRSs (CH1903 `4149`/`4150`, NAD27 `4267`, OSGB36 `4277`,
-/// Amersfoort `4289`), and the generated shifted-geographic table.
+/// Amersfoort `4289`), and (when the `epsg-extended` feature is enabled) the generated
+/// shifted-geographic table.
 #[inline]
 pub fn is_geographic_epsg(code: u32) -> bool {
     let Ok(code) = u16::try_from(code) else {
         return false;
     };
+    let is_shifted = {
+        #[cfg(feature = "epsg-extended")]
+        {
+            SHIFTED_GCS.binary_search(&code).is_ok()
+        }
+        #[cfg(not(feature = "epsg-extended"))]
+        {
+            false
+        }
+    };
     matches!(code, 4326 | 4979 | 4149 | 4150 | 4267 | 4277 | 4289)
         || WGS84_LIKE_GCS.binary_search(&code).is_ok()
-        || SHIFTED_GCS.binary_search(&code).is_ok()
+        || is_shifted
 }
 
 /// Raw GeoTIFF GeoKeys (as read from a GeoKey directory) for closed-form CRS construction.

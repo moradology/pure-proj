@@ -1,10 +1,10 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pyproj==3.7.2"]
+# dependencies = ["pyproj==3.8.0"]
 # ///
 """Generate tests/data/oracle_transform.tsv from libproj (via pyproj).
 
-Pinned reference: pyproj 3.7.2 -> PROJ 9.5.1, EPSG database v11.022.
+Pinned reference: pyproj 3.8.0 -> PROJ 9.8.1, EPSG database v12.029.
 Run:  uv run scripts/gen_oracle_fixtures.py > tests/data/oracle_transform.tsv
 
 Each CRS pair uses proj_create_crs_to_crs + always_xy (proj_normalize_for_visualization),

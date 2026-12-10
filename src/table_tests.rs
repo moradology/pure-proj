@@ -465,11 +465,7 @@ mod extended_epsg_table {
 /// Guards the EPSG coverage numbers advertised in `README.md` and the crate description so
 /// they cannot silently drift from the generated tables.
 mod epsg_counts {
-    use crate::{
-        CrsModel,
-        epsg_table::EPSG_TABLE,
-        geotiff::{SHIFTED_GCS, WGS84_LIKE_GCS},
-    };
+    use crate::{CrsModel, epsg_table::EPSG_TABLE, geotiff::WGS84_LIKE_GCS};
 
     const README: &str = include_str!("../README.md");
 
@@ -511,19 +507,22 @@ mod epsg_counts {
             thousands(WGS84_LIKE_GCS.len())
         );
         assert!(README.contains(&wgs), "README must mention `{wgs}`");
-        let shifted = format!("{} shifted geographic codes", thousands(SHIFTED_GCS.len()));
-        assert!(README.contains(&shifted), "README must mention `{shifted}`");
     }
 
     #[cfg(feature = "epsg-extended")]
     #[test]
     fn readme_extended_table_counts_match_generated_tables() {
-        use crate::epsg_extended_table::{EXTENDED_GCS_TABLE, EXTENDED_PROJ_TABLE};
+        use crate::{
+            epsg_extended_table::{EXTENDED_GCS_TABLE, EXTENDED_PROJ_TABLE},
+            geotiff::SHIFTED_GCS,
+        };
         let ext = format!(
             "{} extended projected codes",
             thousands(EXTENDED_PROJ_TABLE.len())
         );
         assert!(README.contains(&ext), "README must mention `{ext}`");
+        let shifted = format!("{} shifted geographic codes", thousands(SHIFTED_GCS.len()));
+        assert!(README.contains(&shifted), "README must mention `{shifted}`");
         assert_eq!(EXTENDED_GCS_TABLE.len(), SHIFTED_GCS.len());
     }
 

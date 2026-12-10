@@ -1,7 +1,7 @@
 //! Differential oracle: `pure-proj` against libproj.
 //!
 //! `data/oracle_transform.tsv` is generated offline by `scripts/gen_oracle_fixtures.py`
-//! (pyproj 3.7.2 -> PROJ 9.5.1, EPSG database v11.022, always_xy i.e.
+//! (pyproj 3.8.0 -> PROJ 9.8.1, EPSG database v12.029, always_xy i.e.
 //! `proj_normalize_for_visualization`, no network/grids). Normal CI replays the checked-in
 //! fixture; the `oracle` workflow regenerates it and fails on any diff.
 //!

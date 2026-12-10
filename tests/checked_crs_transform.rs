@@ -1,4 +1,4 @@
-//! Acceptance tests for checked CRS transforms vs. explicit Web Mercator tile clamping (#1295).
+//! Acceptance tests for checked CRS transforms vs. explicit Web Mercator tile clamping.
 
 use pure_proj::tiles::{ORIGIN_SHIFT, lonlat_deg_to_mercator};
 use pure_proj::{Bounds, CrsModel, TransformError};

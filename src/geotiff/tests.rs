@@ -35,3 +35,10 @@ fn wgs84_like_gcs_is_strictly_sorted_and_geographic_epsg_lookup_works() {
         );
     }
 }
+
+#[test]
+fn shifted_gcs_respects_epsg_extended_feature() {
+    let expected = cfg!(feature = "epsg-extended");
+    assert_eq!(is_geographic_epsg(4121), expected);
+    assert_eq!(CrsModel::from_epsg(4121).is_ok(), expected);
+}

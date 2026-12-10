@@ -649,7 +649,7 @@ pub fn metres_to_degrees(lat_deg: f64, east_m: f64, north_m: f64) -> (f64, f64) 
     )
 }
 
-/// Vertical reference for DEM heights (`?vertical_datum=`).
+/// Vertical reference for DEM / elevation heights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VerticalDatum {
     /// Heights above the WGS84 ellipsoid (no geoid applied).
@@ -663,10 +663,13 @@ pub enum VerticalDatum {
 }
 
 impl VerticalDatum {
-    /// Accepted `?vertical_datum=` values.
+    /// Canonical lowercase names accepted by [`Self::parse`].
     pub const NAMES: [&'static str; 4] = ["egm2008", "egm96", "geoid18", "ellipsoid"];
 
-    /// Parse a `?vertical_datum=` value (ASCII case-insensitive).
+    /// Parse a vertical datum name (ASCII case-insensitive).
+    ///
+    /// Recognises `"ellipsoid"` / `"wgs84"`, `"egm96"`, `"egm2008"` / `"egm08"`,
+    /// and `"geoid18"` / `"navd88"`.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "ellipsoid" | "wgs84" => Some(Self::Ellipsoid),

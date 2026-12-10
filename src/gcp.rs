@@ -191,7 +191,7 @@ impl GcpPoly {
         pixel
     }
 
-    /// Scale this polynomial from full-resolution pixel coordinates to an overview IFD where
+    /// Scale this polynomial from full-resolution pixel coordinates to an overview level where
     /// `col_full = col_ov * scale_x` and `row_full = row_ov * scale_y`.
     pub fn scaled_for_overview(&self, scale_x: f64, scale_y: f64) -> Self {
         let mut out = self.clone();

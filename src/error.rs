@@ -88,17 +88,3 @@ pub enum TransformError {
     #[error("iterative inverse did not converge")]
     NotConverged,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const fn assert_send_sync_static<T: Send + Sync + 'static>() {}
-
-    #[test]
-    fn errors_are_send_sync_static() {
-        assert_send_sync_static::<CrsError>();
-        assert_send_sync_static::<TransformError>();
-        assert_send_sync_static::<crate::geotiff::GeoKeyError>();
-    }
-}

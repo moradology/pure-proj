@@ -1,6 +1,6 @@
 name: Oracle
 
-# Differential oracle vs libproj (pyproj 3.7.2 -> PROJ 9.5.1, EPSG v11.022).
+# Differential oracle vs libproj (pyproj 3.8.0 -> PROJ 9.8.1, EPSG v12.029).
 # Regenerates the oracle fixture and runs the Rust comparison test against the fresh output.
 # No bitwise diff against the committed fixture: libproj output can differ by 1 ULP across CPUs.
 

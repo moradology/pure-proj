@@ -116,7 +116,11 @@ pub use transform::Transformer;
 pub use unit::LinearUnit;
 pub use vocab::{Bounds, LonSpan};
 
-/// Every EPSG code [`CrsModel::from_epsg`] resolves, in ascending order.
+/// Every official EPSG code [`CrsModel::from_epsg`] resolves, in ascending order.
+///
+/// The legacy non-EPSG Web Mercator alias `900913` is also accepted by
+/// [`CrsModel::from_epsg`] (mapping to `EPSG:3857`) and is intentionally omitted from
+/// this list.
 pub fn epsg_codes() -> impl Iterator<Item = u32> {
     let mut codes: Vec<u16> = [4326, 4979, 3857, 3785, 3395]
         .into_iter()

@@ -572,6 +572,7 @@ impl DeclaredCrs {
     ///
     /// [`CrsError::Invalid`] when `value` is not a JSON object.
     #[cfg(feature = "projjson")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "projjson")))]
     pub fn from_projjson(value: &serde_json::Value) -> Result<Self, CrsError> {
         crate::projjson::declared_from_projjson(value).ok_or_else(|| CrsError::Invalid {
             input: crate::parse::truncate_for_error(&value.to_string()),
