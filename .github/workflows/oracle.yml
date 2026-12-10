@@ -1,8 +1,8 @@
 name: Oracle
 
 # Differential oracle vs libproj (pyproj 3.7.2 -> PROJ 9.5.1, EPSG v11.022).
-# Regenerates tests/data/oracle_transform.tsv, fails if it drifts from the checked-in copy,
-# then runs the comparison test against the fresh output.
+# Regenerates the oracle fixture and runs the Rust comparison test against the fresh output.
+# No bitwise diff against the committed fixture: libproj output can differ by 1 ULP across CPUs.
 
 on:
   push:
@@ -26,8 +26,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Regenerate fixtures from pinned libproj
         run: uv run scripts/gen_oracle_fixtures.py > /tmp/oracle_transform.tsv
-      - name: Fixture matches regenerated oracle output
-        run: diff -u tests/data/oracle_transform.tsv /tmp/oracle_transform.tsv
       - name: Compare pure-proj against fresh output
         run: |
           cp /tmp/oracle_transform.tsv tests/data/oracle_transform.tsv
