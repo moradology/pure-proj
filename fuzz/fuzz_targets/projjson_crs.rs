@@ -1,5 +1,4 @@
-//! Fuzz PROJJSON extraction (`projjson` feature): `extract_epsg_from_projjson` and
-//! `extract_params_from_projjson`.
+//! Fuzz PROJJSON extraction (`projjson` feature): `DeclaredCrs::from_projjson`.
 //!
 //! Input layout: the first byte selects the mode.
 //! - even: the remaining bytes are arbitrary JSON text. Seeds use this mode.
@@ -10,62 +9,66 @@
 //! - never panics on arbitrary JSON;
 //! - every extracted parameter is finite;
 //! - EPSG `id` codes round-trip;
-//! - for an equivalent CRS, validating the PROJJSON-extracted parameters against an EPSG code
-//!   agrees with validating the WKT (`validate_wkt_against_epsg`).
+//! - for an equivalent CRS, validating the PROJJSON declaration against an EPSG code agrees
+//!   with validating the WKT declaration.
 
 #![no_main]
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use pure_proj::projjson::{extract_epsg_from_projjson, extract_params_from_projjson};
-use pure_proj::{
-    CrsModel, DeclaredCrsParams, validate_crs_params_against_epsg, validate_wkt_against_epsg,
-};
+use pure_proj::CrsModel;
+use pure_proj::wkt::{DeclaredCrs, ValidateOptions};
 use serde_json::{Value, json};
 
-fn assert_params_finite(p: &DeclaredCrsParams) {
-    let scalars = [
-        ("prime_meridian_deg", p.prime_meridian_deg),
-        ("lon0_deg", p.lon0_deg),
-        ("lat0_deg", p.lat0_deg),
-        ("k0", p.k0),
-        ("std_parallel_1_deg", p.std_parallel_1_deg),
-        ("std_parallel_2_deg", p.std_parallel_2_deg),
-        ("false_easting_m", p.false_easting_m),
-        ("false_northing_m", p.false_northing_m),
-        ("linear_unit_m", p.linear_unit_m),
-        ("satellite_height_m", p.satellite_height_m),
-    ];
+fn assert_params_finite(d: &DeclaredCrs) {
+    let mut scalars = vec![("prime_meridian_deg", d.datum.prime_meridian_deg)];
+    if let Some(p) = d.projection() {
+        scalars.extend([
+            ("lon0_deg", p.lon0_deg),
+            ("lat0_deg", p.lat0_deg),
+            ("k0", p.k0),
+            ("std_parallel_1_deg", p.std_parallel_1_deg),
+            ("std_parallel_2_deg", p.std_parallel_2_deg),
+            ("false_easting_m", p.false_easting_m),
+            ("false_northing_m", p.false_northing_m),
+            ("linear_unit_m", p.linear_unit_m),
+            ("satellite_height_m", p.satellite_height_m),
+        ]);
+        if let Some(u) = p.linear_unit_m {
+            assert!(u > 0.0, "linear unit {u} must be > 0");
+        }
+    }
     for (name, v) in scalars {
         if let Some(v) = v {
             assert!(v.is_finite(), "{name} = {v} is not finite");
         }
     }
-    if let Some((a, rf)) = p.ellipsoid {
+    if let Some((a, rf)) = d.datum.ellipsoid {
         assert!(a.is_finite() && rf.is_finite(), "ellipsoid ({a}, {rf})");
     }
-    if let Some((x, y, z)) = p.towgs84_xyz {
-        assert!(x.is_finite() && y.is_finite() && z.is_finite());
-    }
-    if let Some(u) = p.linear_unit_m {
-        assert!(u > 0.0, "linear unit {u} must be > 0");
+    if let Some(t) = d.datum.towgs84 {
+        assert!(t.iter().all(|v| v.is_finite()), "towgs84 {t:?}");
     }
 }
 
 fn check_value(v: &Value) {
-    let params = extract_params_from_projjson(v);
-    assert_params_finite(&params);
-    if let Some(code) = extract_epsg_from_projjson(v) {
-        assert!(code > 0);
-        if let Ok(model) = CrsModel::from_epsg(code) {
-            let _ = validate_crs_params_against_epsg(code, &model, &params);
+    match DeclaredCrs::from_projjson(v) {
+        Ok(declared) => {
+            assert_params_finite(&declared);
+            if let Some(code) = declared.epsg {
+                assert!(code > 0);
+                if let Ok(model) = CrsModel::from_epsg(code) {
+                    let opts = ValidateOptions::new().with_epsg(code);
+                    let _ = declared.validate_against_with(&model, &opts);
+                }
+            }
         }
+        Err(_) => assert!(!v.is_object(), "object rejected: {v}"),
     }
     // Recurse into nested objects too: base_crs, etc. must also be safe on their own.
     if let Some(obj) = v.as_object() {
         for child in obj.values().take(8) {
-            let _ = extract_params_from_projjson(child);
-            let _ = extract_epsg_from_projjson(child);
+            let _ = DeclaredCrs::from_projjson(child);
         }
     }
 }
@@ -163,15 +166,24 @@ fn build_tm(spec: &TmSpec) -> (u16, Value, String) {
 
 fn check_consistency(spec: &TmSpec) {
     let (code, projjson, wkt) = build_tm(spec);
+    let code = u32::from(code);
     check_value(&projjson);
-    assert_eq!(extract_epsg_from_projjson(&projjson), Some(code));
+    let declared = DeclaredCrs::from_projjson(&projjson).expect("PROJJSON object");
+    assert_eq!(declared.epsg, Some(code));
 
     let Ok(model) = CrsModel::from_epsg(code) else {
         return;
     };
-    let params = extract_params_from_projjson(&projjson);
-    let via_json = validate_crs_params_against_epsg(code, &model, &params);
-    let via_wkt = validate_wkt_against_epsg(&wkt, code, &model);
+    let opts = ValidateOptions::new().with_epsg(code);
+    let via_json = declared
+        .validate_against_with(&model, &opts)
+        .map_err(|e| e.to_string());
+    let via_wkt = DeclaredCrs::from_wkt(&wkt)
+        .map_err(|e| e.to_string())
+        .and_then(|d| {
+            d.validate_against_with(&model, &opts)
+                .map_err(|e| e.to_string())
+        });
     assert_eq!(
         via_json.is_ok(),
         via_wkt.is_ok(),

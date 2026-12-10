@@ -1,4 +1,5 @@
-use pure_proj::{RpcCoeffs, RpcModel, geodesic_direct, geodesic_inverse};
+use pure_proj::geodesic::{geodesic_direct, geodesic_inverse};
+use pure_proj::sensor::{RpcCoeffs, RpcModel};
 
 fn unit_rpc() -> RpcCoeffs {
     let mut sample = [0.0; 20];
@@ -100,10 +101,10 @@ fn assert_tight_rpc_bounds(mut c: RpcCoeffs, west: f64, east: f64) {
     let model = RpcModel::new(c).unwrap();
     let bounds = model.wgs84_bounds(1024, 1024, 0.0);
     for excess in [
-        west - bounds[0],
-        -1.0 - bounds[1],
-        bounds[2] - east,
-        bounds[3] - 1.0,
+        west - bounds.west(),
+        -1.0 - bounds.south,
+        bounds.east() - east,
+        bounds.north - 1.0,
     ] {
         assert!((0.0..1e-4).contains(&excess), "{bounds:?}");
     }
@@ -125,7 +126,7 @@ fn rpc_bounds_enclose_eastern_edge_extremum_and_last_pixel_center() {
         c.samp_num_coeff[2] = -2.0 * vertex;
         c.samp_num_coeff[8] = 1.0;
         let m = RpcModel::new(c.clone()).unwrap();
-        let east = m.wgs84_bounds(1024, 1024, 0.0)[2];
+        let east = m.wgs84_bounds(1024, 1024, 0.0).east();
         assert!((1.0..1.001).contains(&east), "{east}");
         assert!(m.inverse_pixel_h(1023.5, 544.5, 0.0).0 <= east);
     }

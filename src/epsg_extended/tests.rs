@@ -1,4 +1,5 @@
 use super::*;
+use crate::crs::Projection;
 use crate::ellipsoid::TransverseMercator;
 
 fn first_gap_code(codes: impl Iterator<Item = u16>) -> u16 {
@@ -19,59 +20,62 @@ fn lookup_projected_known_methods_and_variants() {
     // Transverse Mercator (shifted, metres)
     let (model, unit) = lookup_projected(2006).expect("EPSG:2006 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::DatumShifted { .. }));
-    assert!(matches!(model.unshifted(), CrsModel::TransverseMercator(_)));
+    assert!(model.helmert().is_some());
+    assert!(matches!(
+        model.projection(),
+        Projection::TransverseMercator(_)
+    ));
 
     // Lambert Conformal Conic 1SP (shifted, metres)
     let (model, unit) = lookup_projected(2085).expect("EPSG:2085 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::DatumShifted { .. }));
+    assert!(model.helmert().is_some());
     assert!(matches!(
-        model.unshifted(),
-        CrsModel::LambertConformalConic(_)
+        model.projection(),
+        Projection::LambertConformalConic(_)
     ));
 
     // Lambert Conformal Conic 2SP (shifted, metres)
     let (model, unit) = lookup_projected(3165).expect("EPSG:3165 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::DatumShifted { .. }));
+    assert!(model.helmert().is_some());
     assert!(matches!(
-        model.unshifted(),
-        CrsModel::LambertConformalConic(_)
+        model.projection(),
+        Projection::LambertConformalConic(_)
     ));
 
     // Oblique Stereographic (shifted, metres)
     let (model, unit) = lookup_projected(2171).expect("EPSG:2171 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::DatumShifted { .. }));
+    assert!(model.helmert().is_some());
     assert!(matches!(
-        model.unshifted(),
-        CrsModel::ObliqueStereographic(_)
+        model.projection(),
+        Projection::ObliqueStereographic(_)
     ));
 
     // Hotine Oblique Mercator Variant B (shifted, metres)
     let (model, unit) = lookup_projected(2057).expect("EPSG:2057 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::DatumShifted { .. }));
+    assert!(model.helmert().is_some());
     assert!(matches!(
-        model.unshifted(),
-        CrsModel::HotineObliqueMercator(_)
+        model.projection(),
+        Projection::HotineObliqueMercator(_)
     ));
 
     // Mercator 1SP (SHIFT_NONE, metres)
     let (model, unit) = lookup_projected(3349).expect("EPSG:3349 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::Mercator(_)));
+    assert!(matches!(model.projection(), Projection::Mercator(_)));
 
     // Mercator 2SP (SHIFT_NONE, metres)
     let (model, unit) = lookup_projected(3994).expect("EPSG:3994 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::Mercator(_)));
+    assert!(matches!(model.projection(), Projection::Mercator(_)));
 
     // Equirectangular (SHIFT_NONE, metres)
     let (model, unit) = lookup_projected(4087).expect("EPSG:4087 must exist");
     assert_eq!(unit, 0);
-    assert!(matches!(model, CrsModel::Equirectangular(_)));
+    assert!(matches!(model.projection(), Projection::Equirectangular(_)));
     let (x, y) = model.from_lonlat_deg(10.0, 20.0);
     let (lon, lat) = model.to_lonlat_deg(x, y);
     assert!((lon - 10.0).abs() < 1e-9);
@@ -82,16 +86,16 @@ fn lookup_projected_known_methods_and_variants() {
 fn lookup_projected_unit_scaling_metres_vs_feet() {
     let (metres_model, metres_unit) = lookup_projected(2006).expect("EPSG:2006 must exist");
     assert_eq!(metres_unit, 0);
-    assert_eq!(metres_model.linear_unit_metres(), unit_metres(0));
-    assert_eq!(metres_model.linear_unit_metres(), 1.0);
+    assert_eq!(metres_model.linear_unit().metres(), unit_metres(0));
+    assert_eq!(metres_model.linear_unit().metres(), 1.0);
 
     // EPSG:6129 uses international feet (unit == 1 -> 0.3048 m).
     let (feet_model, feet_unit) = lookup_projected(6129).expect("EPSG:6129 must exist");
     assert_eq!(feet_unit, 1);
-    assert_eq!(feet_model.linear_unit_metres(), unit_metres(1));
-    assert!((feet_model.linear_unit_metres() - 0.3048).abs() < 1e-12);
-    match feet_model.unshifted() {
-        CrsModel::TransverseMercator(tm) => {
+    assert_eq!(feet_model.linear_unit().metres(), unit_metres(1));
+    assert!((feet_model.linear_unit().metres() - 0.3048).abs() < 1e-12);
+    match feet_model.projection() {
+        Projection::TransverseMercator(tm) => {
             assert!((tm.unit - 0.3048).abs() < 1e-12);
         }
         other => panic!("expected TransverseMercator for EPSG:6129, got {other:?}"),
@@ -113,7 +117,7 @@ fn lookup_projected_helmert_shift_and_shift_none() {
     for code in [3349_u16, 3832, 3994, 4087, 5641, 32662, 32663] {
         let (model, _) = lookup_projected(code).expect("unshifted code must exist");
         assert!(
-            !matches!(model, CrsModel::DatumShifted { .. }),
+            !model.helmert().is_some(),
             "EPSG:{code} has SHIFT_NONE and should not be wrapped in DatumShifted"
         );
     }
@@ -128,12 +132,7 @@ fn lookup_projected_helmert_shift_and_shift_none() {
     let expected_helmert = expand_helmert(Ellipsoid::new(a, rf), def.shift_idx);
 
     let (model, _) = lookup_projected(2006).expect("EPSG:2006 must exist");
-    match model {
-        CrsModel::DatumShifted { helmert, .. } => {
-            assert_eq!(helmert, expected_helmert);
-        }
-        other => panic!("expected DatumShifted for EPSG:2006, got {other:?}"),
-    }
+    assert_eq!(model.helmert(), Some(&expected_helmert), "{model:?}");
 }
 
 #[test]
@@ -143,52 +142,52 @@ fn lookup_projected_all_table_entries_match_method_unit_and_shift() {
             .unwrap_or_else(|| panic!("lookup_projected failed for EPSG:{}", def.code));
         assert_eq!(unit, def.unit);
         assert_eq!(
-            model.linear_unit_metres(),
+            model.linear_unit().metres(),
             unit_metres(def.unit),
             "unit mismatch for EPSG:{}",
             def.code
         );
         assert_eq!(
-            matches!(model, CrsModel::DatumShifted { .. }),
+            model.helmert().is_some(),
             def.shift_idx != SHIFT_NONE,
             "shift wrapper mismatch for EPSG:{}",
             def.code
         );
 
         let method_matches = matches!(
-            (def.method, model.unshifted()),
-            (ExtMethod::Tm, CrsModel::TransverseMercator(_))
+            (def.method, model.projection()),
+            (ExtMethod::Tm, Projection::TransverseMercator(_))
                 | (
                     ExtMethod::Lcc1sp | ExtMethod::Lcc2sp,
-                    CrsModel::LambertConformalConic(_)
+                    Projection::LambertConformalConic(_)
                 )
-                | (ExtMethod::Albers, CrsModel::Albers(_))
+                | (ExtMethod::Albers, Projection::Albers(_))
                 | (
                     ExtMethod::PolarTs | ExtMethod::PolarK,
-                    CrsModel::PolarStereographic(_)
+                    Projection::PolarStereographic(_)
                 )
-                | (ExtMethod::Laea, CrsModel::Laea(_))
-                | (ExtMethod::Sinusoidal, CrsModel::Sinusoidal(_))
-                | (ExtMethod::Cea, CrsModel::CylindricalEqualArea(_))
-                | (ExtMethod::EqualEarth, CrsModel::EqualEarth(_))
+                | (ExtMethod::Laea, Projection::Laea(_))
+                | (ExtMethod::Sinusoidal, Projection::Sinusoidal(_))
+                | (ExtMethod::Cea, Projection::CylindricalEqualArea(_))
+                | (ExtMethod::EqualEarth, Projection::EqualEarth(_))
                 | (
                     ExtMethod::OmercA | ExtMethod::OmercB,
-                    CrsModel::HotineObliqueMercator(_)
+                    Projection::HotineObliqueMercator(_)
                 )
                 | (
                     ExtMethod::Merc1sp | ExtMethod::Merc2sp,
-                    CrsModel::Mercator(_)
+                    Projection::Mercator(_)
                 )
-                | (ExtMethod::Eqc, CrsModel::Equirectangular(_))
-                | (ExtMethod::ObliqueStere, CrsModel::ObliqueStereographic(_))
-                | (ExtMethod::Somerc, CrsModel::SwissObliqueMercator(_))
+                | (ExtMethod::Eqc, Projection::Equirectangular(_))
+                | (ExtMethod::ObliqueStere, Projection::ObliqueStereographic(_))
+                | (ExtMethod::Somerc, Projection::SwissObliqueMercator(_))
         );
         assert!(
             method_matches,
             "EPSG:{} method {:?} produced unexpected model {:?}",
             def.code,
             def.method,
-            model.unshifted()
+            model.projection()
         );
     }
 }
@@ -211,16 +210,12 @@ fn lookup_geographic_known_codes_and_helmert_shifts() {
             .unwrap_or_else(|| panic!("lookup_geographic failed for EPSG:{}", def.code));
         let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
         let expected_helmert = expand_helmert(Ellipsoid::new(a, rf), def.shift_idx);
-        match model {
-            CrsModel::DatumShifted { inner, helmert } => {
-                assert_eq!(*inner, CrsModel::Geographic);
-                assert_eq!(helmert, expected_helmert);
-            }
-            other => panic!(
-                "expected DatumShifted(Geographic) for EPSG:{}, got {other:?}",
-                def.code
-            ),
-        }
+        assert_eq!(
+            model,
+            CrsModel::WGS84.with_helmert(expected_helmert),
+            "EPSG:{}",
+            def.code
+        );
     }
 
     // EPSG:4121 (GGRS87) has a non-trivial Helmert shift relative to WGS84.
@@ -400,12 +395,16 @@ fn reverse_lookup_geographic_round_trip() {
 
 #[test]
 fn reverse_lookup_unmatched_models_return_none() {
-    assert_eq!(reverse_lookup(&CrsModel::Geographic), None);
-    assert_eq!(reverse_lookup(&CrsModel::Epsg3857), None);
-    assert_eq!(reverse_lookup(&CrsModel::WorldMercator), None);
+    assert_eq!(reverse_lookup(&CrsModel::WGS84), None);
+    assert_eq!(reverse_lookup(&CrsModel::WEB_MERCATOR), None);
+    assert_eq!(reverse_lookup(&CrsModel::WORLD_MERCATOR), None);
 
     // Unshifted WGS84 UTM 32N lives in core EPSG_TABLE, not EXTENDED_PROJ_TABLE.
-    let utm32n = CrsModel::TransverseMercator(TransverseMercator::utm(Ellipsoid::WGS84, 32, false));
+    let utm32n = CrsModel::new(Projection::TransverseMercator(TransverseMercator::utm(
+        Ellipsoid::WGS84,
+        32,
+        false,
+    )));
     assert_eq!(reverse_lookup(&utm32n), None);
 
     // Synthetic datum-shifted geographic model not in EXTENDED_GCS_TABLE.
@@ -415,17 +414,11 @@ fn reverse_lookup_unmatched_models_return_none() {
         [0.11, -0.22, 0.33],
         1.234,
     );
-    let custom_gcs = CrsModel::DatumShifted {
-        inner: Box::new(CrsModel::Geographic),
-        helmert: custom_helmert,
-    };
+    let custom_gcs = CrsModel::WGS84.with_helmert(custom_helmert);
     assert_eq!(reverse_lookup(&custom_gcs), None);
 
     // Synthetic datum-shifted projected model not in EXTENDED_PROJ_TABLE.
-    let custom_proj = CrsModel::DatumShifted {
-        inner: Box::new(utm32n),
-        helmert: custom_helmert,
-    };
+    let custom_proj = utm32n.with_helmert(custom_helmert);
     assert_eq!(reverse_lookup(&custom_proj), None);
 }
 

@@ -8,7 +8,7 @@ fn ground_dxy_3857_scales_by_cos_lat() {
         x: 2048,
         y: 2048,
     };
-    let (bx0, _, bx1, _) = tile_bounds_3857(eq);
+    let [bx0, _, bx1, _] = tile_bounds_3857(eq).to_array();
     let raw_eq = (bx1 - bx0) / 256.0;
     let (gx_eq, gy_eq) = tile_ground_dxy_3857(eq, 256);
     assert!((gx_eq - gy_eq).abs() < 1e-12);
@@ -88,7 +88,7 @@ fn checked_web_mercator_projects_above_tile_cap_and_rejects_poles() {
 
 #[test]
 fn tile_bounds_partition_world_and_children() {
-    let (x0, y0, x1, y1) = tile_bounds_3857(TileCoord { z: 0, x: 0, y: 0 });
+    let [x0, y0, x1, y1] = tile_bounds_3857(TileCoord { z: 0, x: 0, y: 0 }).to_array();
     assert!((x0 + ORIGIN_SHIFT).abs() < 1e-6);
     assert!((y0 + ORIGIN_SHIFT).abs() < 1e-6);
     assert!((x1 - ORIGIN_SHIFT).abs() < 1e-6);
@@ -99,16 +99,16 @@ fn tile_bounds_partition_world_and_children() {
     let ne = tile_bounds_3857(TileCoord { z: 1, x: 1, y: 0 });
     let sw = tile_bounds_3857(TileCoord { z: 1, x: 0, y: 1 });
     let se = tile_bounds_3857(TileCoord { z: 1, x: 1, y: 1 });
-    assert_eq!(nw.2, ne.0);
-    assert_eq!(sw.2, se.0);
-    assert_eq!(nw.1, sw.3);
-    assert_eq!(ne.1, se.3);
-    assert!((nw.2).abs() < 1e-9);
-    assert!((nw.1).abs() < 1e-9);
-    assert_eq!(nw.0, x0);
-    assert_eq!(ne.2, x1);
-    assert_eq!(sw.1, y0);
-    assert_eq!(nw.3, y1);
+    assert_eq!(nw.max_x, ne.min_x);
+    assert_eq!(sw.max_x, se.min_x);
+    assert_eq!(nw.min_y, sw.max_y);
+    assert_eq!(ne.min_y, se.max_y);
+    assert!((nw.max_x).abs() < 1e-9);
+    assert!((nw.min_y).abs() < 1e-9);
+    assert_eq!(nw.min_x, x0);
+    assert_eq!(ne.max_x, x1);
+    assert_eq!(sw.min_y, y0);
+    assert_eq!(nw.max_y, y1);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn mercator_forward_inverse_roundtrip_and_scale_clamping() {
 fn tile_bounds_never_panic_for_any_zoom() {
     for z in [0u8, 1, 31, 32, 33, 62, 63, 64, 65, 128, 254, 255] {
         let t = TileCoord { z, x: 0, y: 0 };
-        let (x0, y0, x1, y1) = tile_bounds_3857(t);
+        let [x0, y0, x1, y1] = tile_bounds_3857(t).to_array();
         assert!(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite());
         assert!(x1 >= x0 && y1 >= y0, "z={z}");
         let _ = tile_ground_dxy_3857(t, 256);
@@ -173,7 +173,6 @@ fn tile_bounds_never_panic_for_any_zoom() {
             y: u32::MAX,
         };
         let _ = tile_bounds_3857(max);
-        let _ = tile_bounds_3857_checked(max);
     }
     for z in 0..=u8::MAX {
         let _ = tile_bounds_3857(TileCoord { z, x: 1, y: 1 });
@@ -189,16 +188,17 @@ fn tile_bounds_exact_at_62_and_63() {
     assert_eq!(tiles_per_axis(62), (1u64 << 62) as f64);
     assert_eq!(tiles_per_axis(63), (1u64 << 63) as f64);
     // At MAX_TILE_ZOOM the easternmost addressable column ends at the antimeridian.
-    let (_, _, x1, _) = tile_bounds_3857(TileCoord {
+    let [_, _, x1, _] = tile_bounds_3857(TileCoord {
         z: MAX_TILE_ZOOM,
         x: u32::MAX,
         y: 0,
-    });
+    })
+    .to_array();
     assert!((x1 - ORIGIN_SHIFT).abs() < 1e-6);
 }
 
 #[test]
-fn tile_coord_validation_and_checked_bounds() {
+fn tile_coord_validation_and_accessors() {
     assert_eq!(
         TileCoord::new(0, 0, 0),
         Some(TileCoord { z: 0, x: 0, y: 0 })
@@ -209,12 +209,11 @@ fn tile_coord_validation_and_checked_bounds() {
     assert!(TileCoord::new(MAX_TILE_ZOOM, u32::MAX, u32::MAX).is_some());
     for z in [MAX_TILE_ZOOM + 1, 62, 63, 64, 255] {
         assert!(TileCoord::new(z, 0, 0).is_none(), "z={z}");
-        assert!(tile_bounds_3857_checked(TileCoord { z, x: 0, y: 0 }).is_none());
     }
-    let t = TileCoord { z: 3, x: 2, y: 5 };
-    assert_eq!(tile_bounds_3857_checked(t), Some(tile_bounds_3857(t)));
+    let t = TileCoord::new(3, 2, 5).unwrap();
+    assert_eq!((t.z(), t.x(), t.y()), (3, 2, 5));
     assert_eq!(
-        tile_bounds_3857(TileCoord { z: 0, x: 0, y: 0 }),
-        (-ORIGIN_SHIFT, -ORIGIN_SHIFT, ORIGIN_SHIFT, ORIGIN_SHIFT)
+        tile_bounds_3857(TileCoord::new(0, 0, 0).unwrap()),
+        Bounds::new(-ORIGIN_SHIFT, -ORIGIN_SHIFT, ORIGIN_SHIFT, ORIGIN_SHIFT)
     );
 }

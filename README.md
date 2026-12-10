@@ -2,21 +2,22 @@
 
 **A pure-Rust CRS and map-projection engine with 4,000+ built-in EPSG codes, WKT/PROJJSON parsing, closed-form projections, WGS84 geodesics, and RPC00B/GCP sensor models — without `libproj` or `proj.db`.** Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
-`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Only dependency is `thiserror` (plus optional `serde_json` for the `projjson` feature). Not yet published to crates.io.
+`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Only dependency is `thiserror` (plus optional `serde_json` for the `projjson` feature and `geo-types` for the `geo-types` feature). Not yet published to crates.io.
 
 ## What it does
 
 - **Built-in EPSG table:** 3,247 projected codes, 842 extended projected codes, 70 shifted geographic codes, and 229 WGS84-like geographic codes. Every projected entry in the core table is tested in CI against PROJ reference coordinates (`tests/data/*.csv`) to **1 mm** for projection math.
-- **Parsing:** EPSG codes, URIs/URNs, WKT1/WKT2, GeoTIFF GeoKeys, and optional PROJJSON (`projjson` feature).
-- **Projections & geodesics:** Transverse Mercator, Lambert Conformal Conic, Albers Equal Area, Polar/Oblique Stereographic, Hotine Oblique Mercator, Krovak, LAEA, Mollweide, Equal Earth, Geostationary, rotated pole, plus Karney `geodesic_inverse` / `geodesic_direct`.
+- **Parsing:** EPSG codes, URIs/URNs, PROJ strings, WKT1/WKT2, GeoTIFF GeoKeys, and optional PROJJSON (`projjson` feature). Declared WKT/PROJJSON parameters are cross-checked against the resolved CRS (`wkt::DeclaredCrs`), with structured `CrsMismatch` errors.
+- **Projections & geodesics:** Transverse Mercator, Lambert Conformal Conic, Albers Equal Area, Polar/Oblique Stereographic, Hotine Oblique Mercator, Krovak, LAEA, Mollweide, Equal Earth, Geostationary, rotated pole, plus Karney `geodesic::geodesic_inverse` / `geodesic::geodesic_direct`.
 - **Sensor models (`sensor`):** RPC00B forward/inverse with optional `ElevationSampler`, and GCP polynomial fitting (`fit_gcps`, `GcpPoly`).
 
 ## Cargo features
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `epsg-extended` | yes | ~135 KB of datum-shifted (Helmert) projected and geographic EPSG tables (`epsg_extended_table`). Without it, about 3,500 core codes still resolve. |
-| `projjson` | no | PROJJSON parameter/identifier extraction (pulls in `serde_json`). |
+| `epsg-extended` | yes | ~135 KB of datum-shifted (Helmert) projected and geographic EPSG tables. Without it, about 3,500 core codes still resolve. |
+| `projjson` | no | `wkt::DeclaredCrs::from_projjson` (pulls in `serde_json`). |
+| `geo-types` | no | `Transformer::{coord, geo_point, rect}` over `geo_types::{Coord, Point, Rect}`. |
 
 The minimum supported Rust version is **1.88**. `wasm32-unknown-unknown` is built in CI with and without default features.
 
@@ -34,34 +35,40 @@ uv pip install --python .venv/bin/python -r scripts/requirements-epsg.txt
 cargo test                                            # re-verifies every entry against PROJ
 ```
 
-If the regenerated counts change, update the numbers above; `tests/epsg_counts.rs` fails when they drift.
+If the regenerated counts change, update the numbers above; the `table_tests::epsg_counts` unit tests fail when they drift.
 
 ## Example
 
 ```rust
 use pure_proj::CrsModel;
+use pure_proj::geodesic::geodesic_inverse;
 
-fn main() -> Result<(), pure_proj::ProjError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let wgs84 = CrsModel::WGS84;
     let utm = CrsModel::from_epsg(32610)?; // WGS84 / UTM zone 10N
-    let (x, y) = CrsModel::Geographic
-        .transform_point(&utm, -122.4194, 37.7749)
-        .expect("valid WGS84 coordinate");
+    let to_utm = wgs84.transformer_to(&utm);
+    let (x, y) = to_utm.point(-122.4194, 37.7749)?;
 
-    let (lon, lat) = utm.to_lonlat_deg(x, y);
+    let (lon, lat) = to_utm.inverse().point(x, y)?;
     assert!((lon + 122.4194).abs() < 1e-9 && (lat - 37.7749).abs() < 1e-9);
 
-    let inv = pure_proj::geodesic_inverse(-122.4194, 37.7749, -74.0060, 40.7128);
+    let inv = geodesic_inverse(-122.4194, 37.7749, -74.0060, 40.7128);
     println!("{:.1} km", inv.distance_m / 1000.0);
     Ok(())
 }
 ```
 
+A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84 (none, a Helmert shift, or a
+shift grid with an explicit `GridFallback`). Transforms go through a `Transformer`, whose
+`point` / `bounds` return a typed `TransformError` on failure and whose bulk `points` marks
+failures with NaN. Resolution and parsing errors are `CrsError`.
+
 ## Fuzzing
 
 `fuzz/` is a standalone [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) crate (not published, not part of the package) with two targets:
 
-- `wkt_crs` drives `CrsModel::from_wkt` / `extract_epsg_from_wkt` with raw text and with structured mutations of authority, unit factor, quoting, nesting depth, and sibling width. Invariants: no panics; inputs over `MAX_WKT_BYTES` are rejected by the byte budget; accepted CRSs have finite, positive unit factors; invalid unit factors are always rejected; EPSG authority codes round-trip through `CrsModel::from_epsg`.
-- `projjson_crs` drives `extract_epsg_from_projjson` / `extract_params_from_projjson` (`projjson` feature). Invariants: no panics on arbitrary JSON; extracted parameters are finite; EPSG ids round-trip; PROJJSON and WKT validation agree for equivalent CRSs.
+- `wkt_crs` drives `CrsModel::from_wkt` / `wkt::extract_epsg` with raw text and with structured mutations of authority, unit factor, quoting, nesting depth, and sibling width. Invariants: no panics; inputs over `wkt::MAX_WKT_BYTES` are rejected with `CrsError::WktLimitExceeded`; accepted CRSs have finite, positive unit factors; invalid unit factors are always rejected; EPSG authority codes round-trip through `CrsModel::from_epsg`.
+- `projjson_crs` drives `wkt::DeclaredCrs::from_projjson` (`projjson` feature). Invariants: no panics on arbitrary JSON; extracted parameters are finite; EPSG ids round-trip; PROJJSON and WKT validation agree for equivalent CRSs.
 
 ```sh
 cargo install cargo-fuzz
@@ -75,7 +82,7 @@ Seeds in `fuzz/seeds/` come from the unit-test WKT fixtures and `fuzz/projjson_f
 ## What this is not
 
 **Not a replacement for `libproj` on survey-grade datum transformations.**
-- Datum shifts use 7-parameter Helmert transforms, not bundled NTv2/NADCON grid shifts. If you need grid-shift accuracy (e.g. NAD27→NAD83 or OSGB36→ETRS89), either load and attach a shift grid via `CrsModel::with_shift_grid` or use `proj` (`libproj`).
+- Datum shifts use 7-parameter Helmert transforms, not bundled NTv2/NADCON grid shifts. If you need grid-shift accuracy (e.g. NAD27→NAD83 or OSGB36→ETRS89), either load and attach a shift grid via `CrsModel::with_shift_grid` (`grids::ShiftGrid`) or use `proj` (`libproj`).
 - Unknown datums, non-Greenwich prime meridians, and unsupported projection families return an error instead of silently drawing coordinates in the wrong place.
 - The 1 mm test guarantee covers projection math on a given datum, not datum shifts.
 

@@ -1,14 +1,20 @@
 //! Acceptance tests for checked CRS transforms vs. explicit Web Mercator tile clamping (#1295).
 
-use pure_proj::mercator::lonlat_deg_to_mercator;
-use pure_proj::{CrsModel, ORIGIN_SHIFT};
+use pure_proj::tiles::{ORIGIN_SHIFT, lonlat_deg_to_mercator};
+use pure_proj::{Bounds, CrsModel, TransformError};
 
 #[test]
 fn identity_transform_rejects_an_invalid_latitude() {
     let geographic = CrsModel::from_epsg(4326).unwrap();
-    assert!(geographic.transform_point(&geographic, 0., 95.).is_none());
+    assert!(
+        geographic
+            .transformer_to(&geographic)
+            .point(0., 95.)
+            .ok()
+            .is_none()
+    );
     assert_eq!(
-        geographic.transform_point(&geographic, 0., 86.),
+        geographic.transformer_to(&geographic).point(0., 86.).ok(),
         Some((0., 86.))
     );
 }
@@ -17,14 +23,24 @@ fn identity_transform_rejects_an_invalid_latitude() {
 fn web_mercator_transform_rejects_an_invalid_latitude() {
     let geographic = CrsModel::from_epsg(4326).unwrap();
     let mercator = CrsModel::from_epsg(3857).unwrap();
-    assert!(geographic.transform_point(&mercator, 0., 95.).is_none());
+    assert!(
+        geographic
+            .transformer_to(&mercator)
+            .point(0., 95.)
+            .ok()
+            .is_none()
+    );
 }
 
 #[test]
 fn project_a_valid_latitude_above_the_web_mercator_tile_cap() {
     let geographic = CrsModel::from_epsg(4326).unwrap();
     let mercator = CrsModel::from_epsg(3857).unwrap();
-    let (_, northing) = geographic.transform_point(&mercator, 0., 86.).unwrap();
+    let (_, northing) = geographic
+        .transformer_to(&mercator)
+        .point(0., 86.)
+        .ok()
+        .unwrap();
     assert!(
         (northing - 21_396_567.252_405_386).abs() < 0.01,
         "northing was {northing}"
@@ -39,22 +55,55 @@ fn web_mercator_transform_rejects_pole_singularities_and_datum_shifted_invalid_l
 
     // Poles are valid in geographic identity transforms, but singular in Web Mercator.
     assert_eq!(
-        geographic.transform_point(&geographic, 0., 90.),
+        geographic.transformer_to(&geographic).point(0., 90.).ok(),
         Some((0., 90.))
     );
     assert_eq!(
-        geographic.transform_point(&geographic, 0., -90.),
+        geographic.transformer_to(&geographic).point(0., -90.).ok(),
         Some((0., -90.))
     );
-    assert!(geographic.transform_point(&mercator, 0., 90.).is_none());
-    assert!(geographic.transform_point(&mercator, 0., -90.).is_none());
-    assert!(geographic.transform_point(&mercator, 0., -95.).is_none());
-    assert!(geographic.transform_point(&geographic, 0., -95.).is_none());
+    assert_eq!(
+        geographic.transformer_to(&mercator).point(0., 90.),
+        Err(TransformError::OutsideDestinationDomain)
+    );
+    assert!(
+        geographic
+            .transformer_to(&mercator)
+            .point(0., -90.)
+            .ok()
+            .is_none()
+    );
+    assert!(
+        geographic
+            .transformer_to(&mercator)
+            .point(0., -95.)
+            .ok()
+            .is_none()
+    );
+    assert!(
+        geographic
+            .transformer_to(&geographic)
+            .point(0., -95.)
+            .ok()
+            .is_none()
+    );
 
     // Datum-shifted geographic CRSes also validate latitude before identity and projection.
-    assert!(nad27.transform_point(&nad27, 0., 95.).is_none());
-    assert!(nad27.transform_point(&mercator, 0., 95.).is_none());
-    assert!(nad27.transform_point(&geographic, 0., -95.).is_none());
+    assert!(nad27.transformer_to(&nad27).point(0., 95.).ok().is_none());
+    assert!(
+        nad27
+            .transformer_to(&mercator)
+            .point(0., 95.)
+            .ok()
+            .is_none()
+    );
+    assert!(
+        nad27
+            .transformer_to(&geographic)
+            .point(0., -95.)
+            .ok()
+            .is_none()
+    );
 }
 
 #[test]
@@ -80,8 +129,10 @@ fn explicit_web_mercator_tile_clamp_retains_world_edge_above_cap() {
     let geographic = CrsModel::from_epsg(4326).unwrap();
     let mercator = CrsModel::from_epsg(3857).unwrap();
     let world = geographic
-        .transform_bbox(&mercator, [-180.0, -90.0, 180.0, 90.0])
-        .unwrap();
+        .transformer_to(&mercator)
+        .bounds(Bounds::new(-180.0, -90.0, 180.0, 90.0))
+        .unwrap()
+        .to_array();
     assert!((world[0] + ORIGIN_SHIFT).abs() < 1e-3);
     assert!((world[1] + ORIGIN_SHIFT).abs() < 1e-3);
     assert!((world[2] - ORIGIN_SHIFT).abs() < 1e-3);

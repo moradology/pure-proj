@@ -54,13 +54,17 @@ fn polar_laea_rejects_antipode_at_every_longitude() {
         let dst = crate::CrsModel::from_epsg(code).unwrap();
         for lon in [0.0, 90.0] {
             assert!(
-                crate::CrsModel::Geographic
-                    .transform_point(&dst, lon, lat)
+                crate::CrsModel::WGS84
+                    .transformer_to(&dst)
+                    .point(lon, lat)
+                    .ok()
                     .is_none()
             );
             assert!(
-                crate::CrsModel::Geographic
-                    .transform_point(&dst, lon, lat * 0.999)
+                crate::CrsModel::WGS84
+                    .transformer_to(&dst)
+                    .point(lon, lat * 0.999)
+                    .ok()
                     .is_some()
             );
         }

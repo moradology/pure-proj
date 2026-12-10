@@ -1,6 +1,90 @@
-use super::{GeoidGrid, ShiftGrid, VerticalDatum, metres_to_degrees};
-use crate::CrsModel;
+use super::{DatumCode, GeoidGrid, GridLattice, ShiftGrid, VerticalDatum, metres_to_degrees};
+use crate::crs::Projection;
+use crate::{CrsError, CrsModel, GridFallback};
 use std::sync::Arc;
+
+/// Source datum of the synthetic test grids.
+const TEST_DATUM: DatumCode = DatumCode::NAD27;
+
+fn lattice(
+    west: f64,
+    north: f64,
+    step_lon: f64,
+    step_lat: f64,
+    width: usize,
+    height: usize,
+    pixel_is_point: bool,
+) -> GridLattice {
+    GridLattice::new(
+        west,
+        north,
+        step_lon,
+        step_lat,
+        width,
+        height,
+        pixel_is_point,
+    )
+    .unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shift_grid(
+    west: f64,
+    north: f64,
+    step_lon: f64,
+    step_lat: f64,
+    width: usize,
+    height: usize,
+    pixel_is_point: bool,
+    dlon: Vec<f64>,
+    dlat: Vec<f64>,
+) -> Result<ShiftGrid, CrsError> {
+    ShiftGrid::new(
+        lattice(
+            west,
+            north,
+            step_lon,
+            step_lat,
+            width,
+            height,
+            pixel_is_point,
+        ),
+        TEST_DATUM,
+        dlon,
+        dlat,
+    )
+}
+
+/// `model` bridged through `grid` (re-tagged to the model's datum), falling back to the
+/// model's own Helmert shift (or none) outside the grid.
+fn with_lax_grid(model: &CrsModel, grid: &ShiftGrid) -> CrsModel {
+    let fallback = model
+        .helmert()
+        .map_or(GridFallback::Identity, |h| GridFallback::Helmert(*h));
+    model
+        .clone()
+        .with_shift_grid(Arc::new(retag(grid, model)), fallback)
+        .unwrap()
+}
+
+/// A copy of `grid` whose source datum is `model`'s.
+fn retag(grid: &ShiftGrid, model: &CrsModel) -> ShiftGrid {
+    let datum = model.datum_code().unwrap_or(TEST_DATUM);
+    let l = *grid.lattice();
+    let n = l.width() * l.height();
+    let (mut dlon, mut dlat) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for r in 0..l.height() {
+        for c in 0..l.width() {
+            let half = if l.pixel_is_point() { 0.0 } else { 0.5 };
+            let lon = l.west_deg() + (c as f64 + half) * l.step_lon_deg();
+            let lat = l.north_deg() - (r as f64 + half) * l.step_lat_deg();
+            let (a, b) = grid.sample(lon, lat).unwrap_or((f64::NAN, f64::NAN));
+            dlon.push(a);
+            dlat.push(b);
+        }
+    }
+    ShiftGrid::new(l, datum, dlon, dlat).unwrap()
+}
 
 /// 4×4 grid whose offsets are linear in (col, row), so bilinear sampling is exact.
 fn grid(west: f64, north: f64, step: f64, pixel_is_point: bool) -> ShiftGrid {
@@ -11,7 +95,7 @@ fn grid(west: f64, north: f64, step: f64, pixel_is_point: bool) -> ShiftGrid {
             dlat.push(3e-5 * c as f64 - 2e-5 * r as f64);
         }
     }
-    ShiftGrid::new(west, north, step, step, 4, 4, pixel_is_point, dlon, dlat).unwrap()
+    shift_grid(west, north, step, step, 4, 4, pixel_is_point, dlon, dlat).unwrap()
 }
 
 fn close(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -36,10 +120,10 @@ fn bilinear_interior_edges_and_nan() {
 
     let mut dlon = vec![0.0; 16];
     dlon[5] = f64::NAN; // (col 1, row 1)
-    let holed = ShiftGrid::new(140.0, -30.0, 1.0, 1.0, 4, 4, true, dlon, vec![0.0; 16]).unwrap();
+    let holed = shift_grid(140.0, -30.0, 1.0, 1.0, 4, 4, true, dlon, vec![0.0; 16]).unwrap();
     assert!(holed.sample(141.5, -31.5).is_none());
     assert_eq!(holed.sample(142.5, -32.5), Some((0.0, 0.0)));
-    assert!(ShiftGrid::new(0.0, 0.0, 1.0, 1.0, 4, 4, true, vec![0.0; 15], vec![0.0; 16]).is_none());
+    assert!(shift_grid(0.0, 0.0, 1.0, 1.0, 4, 4, true, vec![0.0; 15], vec![0.0; 16]).is_err());
 }
 
 #[test]
@@ -81,7 +165,7 @@ fn forward_inverse_round_trip() {
 fn inverse_rejects_non_convergence() {
     // dlon = col (1°/°): the fixed-point map flips 2 → 0 → 2 forever around the root at 1.
     let dlon: Vec<f64> = (0..16).map(|i| f64::from(i % 4)).collect();
-    let g = ShiftGrid::new(0.0, 3.0, 1.0, 1.0, 4, 4, true, dlon, vec![0.0; 16]).unwrap();
+    let g = shift_grid(0.0, 3.0, 1.0, 1.0, 4, 4, true, dlon, vec![0.0; 16]).unwrap();
     assert_eq!(g.forward(1.0, 1.0), Some((2.0, 1.0)));
     assert!(g.inverse(2.0, 1.0).is_none());
 }
@@ -109,7 +193,7 @@ fn inverse_seeds_edge_targets_inside_grid() {
 fn periodic_grid_interpolates_across_seam() {
     // Centres at 0, 90, 180, 270 with no duplicated 360° column.
     let dlon: Vec<f64> = (0..8).map(|i| [1.0, 2.0, 3.0, 4.0][i % 4]).collect();
-    let g = ShiftGrid::new(0.0, 10.0, 90.0, 10.0, 4, 2, true, dlon, vec![0.0; 8]).unwrap();
+    let g = shift_grid(0.0, 10.0, 90.0, 10.0, 4, 2, true, dlon, vec![0.0; 8]).unwrap();
     assert_eq!(g.sample(315.0, 5.0), Some((2.5, 0.0)));
     assert_eq!(g.sample(-45.0, 5.0), Some((2.5, 0.0)));
     assert_eq!(g.sample(-0.0, 5.0), Some((1.0, 0.0)));
@@ -118,21 +202,21 @@ fn periodic_grid_interpolates_across_seam() {
 
 #[test]
 fn crs_model_with_grid() {
-    let g = Arc::new(grid(140.0, -30.0, 1.0, true));
+    let g = grid(140.0, -30.0, 1.0, true);
     for code in [4283, 7844, 4267] {
         let base = CrsModel::from_epsg(code).unwrap();
         assert!(
             base.shift_grid().is_none(),
             "{code}: no grid unless attached"
         );
-        let shifted = base.clone().with_shift_grid(Arc::clone(&g));
-        assert_eq!(shifted.without_shift_grid(), base);
+        let shifted = with_lax_grid(&base, &g);
         assert_eq!(shifted.epsg(), base.epsg());
+        assert_eq!(shifted.clone().without_shift_grid(), base);
         assert!(shifted.is_geographic());
     }
 
     let gda94 = CrsModel::from_epsg(4283).unwrap();
-    let shifted = gda94.clone().with_shift_grid(Arc::clone(&g));
+    let shifted = with_lax_grid(&gda94, &g);
     let (lon, lat) = shifted.to_lonlat_deg(141.5, -31.25);
     assert!(close((lon, lat), g.forward(141.5, -31.25).unwrap()));
     let (x, y) = shifted.from_lonlat_deg(lon, lat);
@@ -145,21 +229,24 @@ fn crs_model_with_grid() {
 
     // NAD27 keeps its Helmert fallback outside the grid.
     let nad27 = CrsModel::from_epsg(4267).unwrap();
-    let nad27_g = nad27.clone().with_shift_grid(Arc::clone(&g));
+    let nad27_g = with_lax_grid(&nad27, &g);
     assert_eq!(
         nad27_g.to_lonlat_deg(-100.0, 40.0),
         nad27.to_lonlat_deg(-100.0, 40.0)
     );
 
     // A grid-shifted UTM still unwraps to its Transverse Mercator and keeps its unit.
-    let utm_g = CrsModel::from_epsg(32633).unwrap().with_shift_grid(g);
-    assert!(matches!(utm_g.unshifted(), CrsModel::TransverseMercator(_)));
-    assert_eq!(utm_g.linear_unit_metres(), 1.0);
+    let utm_g = with_lax_grid(&CrsModel::from_epsg(32633).unwrap(), &g);
+    assert!(matches!(
+        utm_g.projection(),
+        Projection::TransverseMercator(_)
+    ));
+    assert_eq!(utm_g.linear_unit().metres(), 1.0);
 }
 
 /// Constant-offset point grid of `w`×`h` nodes.
 fn flat(west: f64, north: f64, step: f64, w: usize, h: usize, d: (f64, f64)) -> ShiftGrid {
-    ShiftGrid::new(
+    shift_grid(
         west,
         north,
         step,
@@ -179,7 +266,7 @@ fn finest_covering_subgrid_wins_then_parent() {
     let child = flat(2.0, 8.0, 0.25, 9, 9, (2e-4, 2e-4));
     let mut grandchild_vals = vec![3e-4; 25];
     grandchild_vals[12] = f64::NAN; // centre node
-    let grandchild = ShiftGrid::new(
+    let grandchild = shift_grid(
         3.0,
         7.0,
         0.125,
@@ -193,7 +280,8 @@ fn finest_covering_subgrid_wins_then_parent() {
     .unwrap();
     let g = parent
         .clone()
-        .with_subgrids([child.with_subgrids([grandchild])]);
+        .with_subgrids([child.with_subgrids([grandchild]).unwrap()])
+        .unwrap();
     assert_eq!(g.subgrid_count(), 2);
     assert_ne!(g, parent);
     assert_eq!(g.sample(3.05, 6.95), Some((3e-4, 3e-4))); // grandchild
@@ -213,7 +301,7 @@ fn finest_covering_subgrid_wins_then_parent() {
 fn disjoint_sibling_grids_invert_in_their_own_domain() {
     let a = flat(0.0, 10.0, 1.0, 4, 4, (1e-3, 0.0));
     let b = flat(50.0, 10.0, 0.5, 4, 4, (-1e-3, 2e-3));
-    let g = a.with_subgrids([b]);
+    let g = a.with_subgrids([b]).unwrap();
     let (x, y) = g.forward(51.0, 9.0).unwrap();
     assert_eq!((x, y), (51.0 - 1e-3, 9.0 + 2e-3));
     let (bl, bt) = g.inverse(x, y).unwrap();
@@ -232,13 +320,8 @@ fn metre_offsets_follow_grs80_radii() {
     assert!((dlat - (1.0 / m).to_degrees()).abs() < 1e-18);
     // A metre grid shifts the point by the converted offsets (< 0.1 mm error).
     let g = ShiftGrid::from_metres(
-        44.0,
-        46.0,
-        1.0,
-        1.0,
-        3,
-        3,
-        true,
+        lattice(44.0, 46.0, 1.0, 1.0, 3, 3, true),
+        TEST_DATUM,
         vec![10.0; 9],
         vec![-20.0; 9],
     )
@@ -258,13 +341,13 @@ fn geoid_grid_wraps_0_360_and_interpolates() {
     let vals: Vec<f64> = (0..3)
         .flat_map(|r| (0..4).map(move |c| f64::from(c * 9) + f64::from(10 - 10 * r)))
         .collect();
-    let g = GeoidGrid::new(0.0, 10.0, 90.0, 10.0, 4, 3, true, vals).unwrap();
+    let g = GeoidGrid::new(lattice(0.0, 10.0, 90.0, 10.0, 4, 3, true), vals).unwrap();
     assert!((g.undulation(45.0, 5.0).unwrap() - (4.5 + 5.0)).abs() < 1e-12);
     assert_eq!(g.undulation(-90.0, 0.0), g.undulation(270.0, 0.0));
     // Across the seam: halfway between 270 (27) and 360 = 0 (0).
     assert!((g.undulation(-45.0, 0.0).unwrap() - 13.5).abs() < 1e-12);
     assert!(g.undulation(0.0, 30.0).is_none());
-    let fine = GeoidGrid::new(10.0, 5.0, 1.0, 1.0, 2, 2, true, vec![100.0; 4]).unwrap();
+    let fine = GeoidGrid::new(lattice(10.0, 5.0, 1.0, 1.0, 2, 2, true), vec![100.0; 4]).unwrap();
     assert_eq!(g.with_subgrids([fine]).undulation(10.5, 4.5), Some(100.0));
 }
 
@@ -291,7 +374,7 @@ fn inverse_crosses_from_child_into_parent() {
     // inside the child, and the inverse must step back out into the parent.
     let parent = flat(0.0, 10.0, 1.0, 11, 11, (1e-3, 0.0));
     let child = flat(2.0, 8.0, 0.25, 9, 9, (1e-3, 0.0));
-    let g = parent.with_subgrids([child]);
+    let g = parent.with_subgrids([child]).unwrap();
     let (x, y) = g.forward(1.9995, 7.0).unwrap();
     assert!((x - 2.0005).abs() < 1e-12);
     let (bl, bt) = g.inverse(x, y).unwrap();
@@ -305,8 +388,11 @@ fn inverse_crosses_from_child_into_parent() {
 fn strict_grid_model_has_no_fallback() {
     let g = Arc::new(flat(0.0, 10.0, 1.0, 11, 11, (1e-3, 0.0)));
     let nad27 = CrsModel::from_epsg(4267).unwrap();
-    let lax = nad27.clone().with_shift_grid(Arc::clone(&g));
-    let strict = nad27.clone().with_strict_shift_grid(g);
+    let lax = with_lax_grid(&nad27, &g);
+    let strict = nad27
+        .clone()
+        .with_shift_grid(g, GridFallback::Fail)
+        .unwrap();
     assert_eq!(strict.to_lonlat_deg(5.0, 5.0), lax.to_lonlat_deg(5.0, 5.0));
     assert_eq!(
         lax.to_lonlat_deg(-100.0, 40.0),
@@ -319,12 +405,13 @@ fn strict_grid_model_has_no_fallback() {
 
 #[test]
 fn datum_codes_from_epsg_definitions() {
-    use crate::geodetic_datum_epsg as d;
+    let d = |code| DatumCode::of_crs_epsg(code).map(DatumCode::epsg);
     assert_eq!(d(26723), Some(6267)); // NAD27 UTM 23N
     assert_eq!(d(32118), None); // NAD83 New York Long Island: never NAD27
     assert_eq!(d(28355), Some(6283));
     assert_eq!(d(21781), Some(6149));
     assert_eq!(d(2056), Some(6150)); // CH1903+, not CH1903
+    assert_eq!(DatumCode::NAD27.to_string(), "EPSG:6267");
 }
 
 #[test]
@@ -335,9 +422,42 @@ fn incremental_with_subgrids_matches_batched() {
     let inc = g
         .clone()
         .with_subgrids([a.clone()])
-        .with_subgrids([b.clone()]);
-    let batch = g.clone().with_subgrids([a, b]);
+        .unwrap()
+        .with_subgrids([b.clone()])
+        .unwrap();
+    let batch = g.clone().with_subgrids([a, b]).unwrap();
     assert_eq!(inc, batch);
     assert_eq!(inc.id(), batch.id());
     assert_ne!(inc, g);
+}
+
+#[test]
+fn grids_are_bound_to_their_source_datum() {
+    let g = Arc::new(flat(0.0, 10.0, 1.0, 4, 4, (1e-3, 0.0)));
+    assert_eq!(g.source_datum(), DatumCode::NAD27);
+    // A NAD27 grid cannot be attached to a GDA94 CRS.
+    let gda94 = CrsModel::from_epsg(4283).unwrap();
+    assert!(matches!(
+        gda94.with_shift_grid(Arc::clone(&g), GridFallback::Identity),
+        Err(CrsError::DatumMismatch {
+            grid: DatumCode::NAD27,
+            crs: Some(_)
+        })
+    ));
+    // Nor can subgrids on another datum be nested.
+    let other = ShiftGrid::new(
+        lattice(1.0, 9.0, 0.5, 0.5, 4, 4, true),
+        DatumCode::NAD83,
+        vec![0.0; 16],
+        vec![0.0; 16],
+    )
+    .unwrap();
+    assert!(
+        flat(0.0, 10.0, 1.0, 4, 4, (0.0, 0.0))
+            .with_subgrids([other])
+            .is_err()
+    );
+    // An invalid lattice is rejected up front.
+    assert!(GridLattice::new(0.0, 0.0, 0.0, 1.0, 4, 4, true).is_none());
+    assert!(GridLattice::new(0.0, 0.0, 1.0, 1.0, usize::MAX, 2, true).is_none());
 }

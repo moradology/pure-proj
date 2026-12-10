@@ -1,4 +1,4 @@
-//! Fuzz `CrsModel::from_wkt` / `extract_epsg_from_wkt` / `validate_wkt_against_epsg`.
+//! Fuzz `CrsModel::from_wkt` / `wkt::extract_epsg` / `DeclaredCrs::validate_against_with`.
 //!
 //! Input layout: the first byte selects the mode.
 //! - even: the remaining bytes are WKT text (UTF-8, lossily decoded). Seeds use this mode.
@@ -7,20 +7,21 @@
 //!
 //! Invariants:
 //! - never panics or aborts;
-//! - inputs over `MAX_WKT_BYTES` fail fast with `ProjError::WktLimitExceeded { Bytes }`;
+//! - inputs over `MAX_WKT_BYTES` fail fast with `CrsError::WktLimitExceeded { Bytes }`;
 //! - on `Ok`, the model's linear unit factor is finite and `> 0`;
 //! - an explicitly invalid unit factor (`0`, negative, NaN, inf) is always rejected;
 //! - EPSG authority codes round-trip: `from_wkt` returns the top-level EPSG code that
-//!   `extract_epsg_from_wkt` reports, with the same model as `CrsModel::from_epsg`.
+//!   `wkt::extract_epsg` reports, with the same model as `CrsModel::from_epsg`.
 
 #![no_main]
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use pure_proj::{
-    CrsModel, MAX_WKT_BYTES, MAX_WKT_DEPTH, MAX_WKT_NODE_ARGS, ProjError, WktLimit,
-    extract_epsg_from_wkt, validate_wkt_against_epsg,
+use pure_proj::wkt::{
+    DeclaredCrs, MAX_WKT_BYTES, MAX_WKT_DEPTH, MAX_WKT_NODE_ARGS, ValidateOptions, WktLimit,
+    extract_epsg,
 };
+use pure_proj::{CrsError, CrsModel};
 
 #[derive(Arbitrary, Debug, Clone, Copy)]
 enum Template {
@@ -214,13 +215,13 @@ fn build(spec: &Spec) -> (String, bool) {
 
 fn check(wkt: &str, unit_invalid: bool) {
     let res = CrsModel::from_wkt(wkt);
-    let extracted = extract_epsg_from_wkt(wkt);
+    let extracted = extract_epsg(wkt);
 
     if wkt.len() > MAX_WKT_BYTES {
         assert!(
             matches!(
                 res,
-                Err(ProjError::WktLimitExceeded {
+                Err(CrsError::WktLimitExceeded {
                     limit: WktLimit::Bytes
                 })
             ),
@@ -235,27 +236,34 @@ fn check(wkt: &str, unit_invalid: bool) {
         assert_eq!(extracted, None, "invalid unit factor accepted: {wkt}");
     }
 
-    if let Err(ProjError::InvalidCrsString { input, .. }) = &res {
+    if let Err(CrsError::Invalid { input, .. }) = &res {
         assert!(input.chars().count() <= 257, "error echoes oversized input");
     }
 
     if let Ok((model, code)) = &res {
-        let u = model.linear_unit_metres();
+        let u = model.linear_unit().metres();
         assert!(u.is_finite() && u > 0.0, "non-positive unit {u} for {wkt}");
 
         if let Some(c) = extracted {
-            assert_eq!(c, *code, "EPSG code did not round-trip");
+            assert_eq!(Some(c), *code, "EPSG code did not round-trip");
             let direct = CrsModel::from_epsg(c).expect("from_wkt accepted an unknown EPSG code");
             assert_eq!(
                 &direct, model,
                 "model differs from CrsModel::from_epsg({c})"
             );
-            assert!(validate_wkt_against_epsg(wkt, c, model).is_ok());
+            let declared = DeclaredCrs::from_wkt(wkt).expect("from_wkt accepted unparseable WKT");
+            assert_eq!(declared.epsg, Some(c));
+            assert!(
+                declared
+                    .validate_against_with(model, &ValidateOptions::new().with_epsg(c))
+                    .is_ok()
+            );
         }
 
         // Transforms on parsed models must not panic.
-        let _ = model.try_transform_point(&CrsModel::Geographic, 500_000.0, 5_000_000.0);
-        let _ = CrsModel::Geographic.transform_point(model, 9.0, 45.0);
+        let wgs84 = CrsModel::WGS84;
+        let _ = model.transformer_to(&wgs84).point(500_000.0, 5_000_000.0);
+        let _ = wgs84.transformer_to(model).point(9.0, 45.0);
     }
 
     // Converse: if a top-level EPSG code is accepted by both extraction and the table,
@@ -264,8 +272,8 @@ fn check(wkt: &str, unit_invalid: bool) {
         && CrsModel::from_epsg(c).is_ok()
     {
         match &res {
-            Ok((_, code)) => assert_eq!(*code, c),
-            Err(e) => panic!("extract_epsg_from_wkt -> {c} but from_wkt failed: {e}"),
+            Ok((_, code)) => assert_eq!(*code, Some(c)),
+            Err(e) => panic!("extract_epsg -> {c} but from_wkt failed: {e}"),
         }
     }
 }

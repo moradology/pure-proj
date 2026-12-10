@@ -8,12 +8,12 @@ fn canonical_mercator_promotion_vs_build_base() {
             k0: 1.0,
         },
         ellipsoid: Ellipsoid::sphere(Ellipsoid::WGS84.a),
-        metres_per_unit: 1.0,
+        unit: LinearUnit::METRE,
         false_easting: 0.0,
         false_northing: 0.0,
     };
-    assert!(matches!(sphere_spec.build_base(), CrsModel::Mercator(_)));
-    assert!(matches!(sphere_spec.build(None), CrsModel::Epsg3857));
+    assert!(matches!(sphere_spec.build_base(), Projection::Mercator(_)));
+    assert_eq!(sphere_spec.build(None), CrsModel::WEB_MERCATOR);
 
     let ellip_spec = ProjectionSpec {
         method: ProjectionMethod::Mercator2sp {
@@ -21,24 +21,24 @@ fn canonical_mercator_promotion_vs_build_base() {
             lon0_deg: 0.0,
         },
         ellipsoid: Ellipsoid::WGS84,
-        metres_per_unit: 1.0,
+        unit: LinearUnit::METRE,
         false_easting: 0.0,
         false_northing: 0.0,
     };
-    assert!(matches!(ellip_spec.build_base(), CrsModel::Mercator(_)));
-    assert!(matches!(ellip_spec.build(None), CrsModel::WorldMercator));
+    assert!(matches!(ellip_spec.build_base(), Projection::Mercator(_)));
+    assert_eq!(ellip_spec.build(None), CrsModel::WORLD_MERCATOR);
 
     // Non-metre unit or datum shift must NOT promote to Epsg3857/WorldMercator.
     let km_spec = ProjectionSpec {
-        metres_per_unit: 1000.0,
+        unit: LinearUnit::new(1000.0).unwrap(),
         ..ellip_spec
     };
-    assert!(matches!(km_spec.build(None), CrsModel::Mercator(m) if (m.unit - 1000.0).abs() < 1e-9));
+    assert!(
+        matches!(km_spec.build(None).projection(), Projection::Mercator(m) if (m.unit - 1000.0).abs() < 1e-9)
+    );
     let shifted = ellip_spec.build(Some(HelmertTransform::NAD27_TO_WGS84));
-    assert!(matches!(
-        shifted,
-        CrsModel::DatumShifted { inner, .. } if matches!(*inner, CrsModel::Mercator(_))
-    ));
+    assert!(matches!(shifted.projection(), Projection::Mercator(_)));
+    assert_eq!(shifted.helmert(), Some(&HelmertTransform::NAD27_TO_WGS84));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn nonzero_offsets_preserved_in_km_and_geos_radians() {
             k0: 0.9996,
         },
         ellipsoid: Ellipsoid::WGS84,
-        metres_per_unit: 1000.0,
+        unit: LinearUnit::new(1000.0).unwrap(),
         false_easting: 500.0,
         false_northing: 0.0,
     }
@@ -67,7 +67,7 @@ fn nonzero_offsets_preserved_in_km_and_geos_radians() {
             sweep: SweepAxis::X,
         },
         ellipsoid: Ellipsoid::WGS84,
-        metres_per_unit: h,
+        unit: LinearUnit::new(h).unwrap(),
         false_easting: 0.01,
         false_northing: -0.02,
     }

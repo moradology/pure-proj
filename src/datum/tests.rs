@@ -41,7 +41,7 @@ fn cf_datum_gate_handles_sphere_endpoint_and_zero_towgs84() {
     assert!(
         resolve_cf_datum(Ellipsoid::sphere(6_371_229.0), base)
             .unwrap()
-            .is_none()
+            .is_wgs84()
     );
     assert!(resolve_cf_datum(Ellipsoid::sphere(6_400_000.0), base).is_err());
 
@@ -52,8 +52,8 @@ fn cf_datum_gate_handles_sphere_endpoint_and_zero_towgs84() {
             ..base
         },
     )
-    .unwrap()
     .unwrap();
+    let sphere = sphere.helmert().unwrap();
     let (lon, lat) = sphere.datum_to_wgs84_deg(0.0, 45.0);
     assert_eq!(lon, 0.0);
     assert!((lat - 45.192_315_024).abs() < 1e-9);
@@ -70,7 +70,7 @@ fn cf_datum_gate_handles_sphere_endpoint_and_zero_towgs84() {
         },
     )
     .unwrap();
-    assert!(shift.is_some());
+    assert!(shift.helmert().is_some());
 
     // Zero towgs84 on WGS84 elides the shift.
     let elided = resolve_cf_datum(
@@ -82,5 +82,5 @@ fn cf_datum_gate_handles_sphere_endpoint_and_zero_towgs84() {
         },
     )
     .unwrap();
-    assert!(elided.is_none());
+    assert!(elided.is_wgs84());
 }

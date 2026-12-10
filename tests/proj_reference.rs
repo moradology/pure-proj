@@ -5,8 +5,18 @@
 //! that only the projection math is compared, not a datum shift. The GeoKeys
 //! for the user-defined cases use the keys GDAL writes for that projection.
 
-use pure_proj::GeoKeys;
-use pure_proj::{CrsModel, Ellipsoid, Geostationary, RotatedPole, SweepAxis};
+use pure_proj::geotiff::GeoKeys;
+use pure_proj::projections::{Geostationary, RotatedPole, SweepAxis};
+use pure_proj::{CrsModel, Ellipsoid, LinearUnit, Projection};
+
+/// `GeoKeys` with the given fields set (the struct is `#[non_exhaustive]`).
+macro_rules! geo_keys {
+    ($($field:ident: $value:expr),* $(,)?) => {{
+        let mut keys = GeoKeys::default();
+        $(keys.$field = $value;)*
+        keys
+    }};
+}
 
 include!("data/proj_reference_data.rs");
 
@@ -17,7 +27,7 @@ const TOLERANCE_M: f64 = 1e-3;
 fn forward_and_inverse_match_proj() {
     let mut checked = 0;
     for case in cases() {
-        let crs = match CrsModel::from_geo_keys(&case.keys) {
+        let crs = match case.keys.to_crs_model() {
             Ok(crs) => crs,
             // Datum-shifted cases need the extended EPSG tables.
             Err(_) if !cfg!(feature = "epsg-extended") => continue,

@@ -72,7 +72,7 @@ fn realistic_cubic_rpc() -> RpcModel {
 fn rpc00b_forward_inverse_roundtrip_subpixel() {
     let model = realistic_cubic_rpc();
     for &h in &[-50.0, 250.0, 900.0] {
-        let bounds = crate::Bounds::from_array(model.wgs84_bounds(4096, 4096, h));
+        let bounds = model.wgs84_bounds(4096, 4096, h).to_unwrapped_bounds();
         for &row in &[0.0, 512.0, 2048.0, 3584.0, 4095.0] {
             for &col in &[0.0, 512.0, 2048.0, 3584.0, 4095.0] {
                 let (lon, lat) = model.inverse_pixel_h(col, row, h);
@@ -104,8 +104,8 @@ fn rpc00b_overview_half_pixel_alignment_and_bounds() {
 
     // Bounds
     let b = model.wgs84_bounds(4096, 4096, 250.0);
-    assert!(b[0] < -122.25 && b[2] > -122.25);
-    assert!(b[1] < 37.75 && b[3] > 37.75);
+    assert!(b.west() < -122.25 && b.east() > -122.25);
+    assert!(b.south < 37.75 && b.north > 37.75);
 }
 
 #[test]
@@ -119,4 +119,113 @@ fn rpc00b_zero_denominator_returns_nan() {
     let model = RpcModel::new(coeffs).unwrap();
     let (s, l) = model.forward_lonlat_h(-121.25, 37.75, 250.0);
     assert!(s.is_nan() && l.is_nan());
+}
+
+fn sample_linear_rpc(pixel_is_area: bool) -> RpcCoeffs {
+    // Linear camera:
+    // samp = 500 + 500 * ((lon - (-120.0)) / 0.5) => dlon/dsamp = 0.001
+    // line = 400 + 400 * (-(lat - 37.0) / 0.4)   => dlat/dline = -0.001
+    let mut line_num = [0.0; 20];
+    let mut line_den = [0.0; 20];
+    let mut samp_num = [0.0; 20];
+    let mut samp_den = [0.0; 20];
+    line_den[0] = 1.0;
+    samp_den[0] = 1.0;
+    samp_num[1] = 1.0; // linear in lon
+    line_num[2] = -1.0; // linear in -lat
+    RpcCoeffs {
+        err_bias: 1.0,
+        err_rand: 0.5,
+        line_off: 400.0,
+        samp_off: 500.0,
+        lat_off: 37.0,
+        long_off: -120.0,
+        height_off: 100.0,
+        line_scale: 400.0,
+        samp_scale: 500.0,
+        lat_scale: 0.4,
+        long_scale: 0.5,
+        height_scale: 500.0,
+        line_num_coeff: line_num,
+        line_den_coeff: line_den,
+        samp_num_coeff: samp_num,
+        samp_den_coeff: samp_den,
+        pixel_is_area,
+    }
+}
+
+#[test]
+fn rpc_coeffs_validity_tangent_affine_and_gsd() {
+    let rpc_area = sample_linear_rpc(true);
+    assert!(rpc_area.is_valid());
+    let aff_area = rpc_area.nominal_tangent_affine().unwrap();
+    assert!((aff_area.a - 0.001).abs() < 1e-12);
+    assert!((aff_area.e - (-0.001)).abs() < 1e-12);
+    let (lon, lat) = aff_area.forward(500.0, 400.0);
+    assert!((lon - (-120.0)).abs() < 1e-12);
+    assert!((lat - 37.0).abs() < 1e-12);
+
+    let (rx, ry) = rpc_area.nominal_deg_per_px().unwrap();
+    assert!((rx - 0.001).abs() < 1e-12);
+    assert!((ry - 0.001).abs() < 1e-12);
+
+    // pixel_is_area = false shifts col0/row0 by +0.5
+    let rpc_center = sample_linear_rpc(false);
+    assert!(rpc_center.is_valid());
+    let aff_center = rpc_center.nominal_tangent_affine().unwrap();
+    let (lon_c, lat_c) = aff_center.forward(500.5, 400.5);
+    assert!((lon_c - (-120.0)).abs() < 1e-12);
+    assert!((lat_c - 37.0).abs() < 1e-12);
+}
+
+#[test]
+fn rpc_coeffs_rejects_invalid_scales_non_finite_and_singular() {
+    let mut r = sample_linear_rpc(true);
+    r.line_scale = 0.0;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.samp_scale = 0.0;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.lat_scale = 0.0;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.long_scale = 0.0;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.height_scale = 0.0;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.err_bias = f64::NAN;
+    assert!(!r.is_valid());
+
+    let mut r = sample_linear_rpc(true);
+    r.samp_num_coeff[19] = f64::INFINITY;
+    assert!(!r.is_valid());
+
+    // Zero denominator
+    let mut r = sample_linear_rpc(true);
+    r.line_den_coeff = [0.0; 20];
+    assert!(!r.is_valid());
+    assert!(r.nominal_tangent_affine().is_none());
+    assert!(r.nominal_deg_per_px().is_none());
+
+    // Non-zero denominator array, but den[0] == 0 -> nominal_tangent_affine returns None
+    let mut r = sample_linear_rpc(true);
+    r.samp_den_coeff[0] = 0.0;
+    r.samp_den_coeff[1] = 1.0;
+    assert!(!r.is_valid());
+    assert!(r.nominal_tangent_affine().is_none());
+
+    // Singular Jacobian (line depends on lon same as samp, zero lat derivative)
+    let mut r = sample_linear_rpc(true);
+    r.line_num_coeff[2] = 0.0;
+    r.line_num_coeff[1] = 1.0;
+    assert!(!r.is_valid());
+    assert!(r.nominal_tangent_affine().is_none());
 }

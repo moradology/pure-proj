@@ -90,12 +90,12 @@ fn affine2d_same_basis_pixel_offset_and_matches_grid() {
     let (dcol, drow) = base.pixel_offset_of(&shifted).unwrap();
     assert!((dcol - 2.5).abs() < 1e-12);
     assert!((drow - 4.0).abs() < 1e-12);
-    assert!(!base.matches_grid(&shifted, DEFAULT_SUBPIXEL_TOLERANCE));
+    assert!(!base.matches_grid(&shifted, Affine2D::DEFAULT_SUBPIXEL_TOLERANCE));
 
     // Subpixel jitter within tolerance matches
     let jittered =
         Affine2D::from_gdal([500_000.0 + 5e-6, 10.0, 0.0, 4_500_000.0 - 5e-6, 0.0, -10.0]);
-    assert!(base.matches_grid(&jittered, DEFAULT_SUBPIXEL_TOLERANCE));
+    assert!(base.matches_grid(&jittered, Affine2D::DEFAULT_SUBPIXEL_TOLERANCE));
     assert!(!base.matches_grid(&jittered, 1e-7));
 
     // Rotated / sheared grid preserves precision at large CRS coordinates

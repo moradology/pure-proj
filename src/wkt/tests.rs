@@ -26,16 +26,16 @@ fn wkt1_geogcs_wgs84_nad83_nad27_extract_and_validate() {
                 UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],
                 AUTHORITY["EPSG","4326"]]
         "#;
-    let root = parse_wkt(wgs84_wkt).unwrap();
+    let root = parse_wkt_typed(wgs84_wkt).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(4326));
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_eq!(p.is_geographic, Some(true));
-    assert_eq!(p.datum_name.as_deref(), Some("WGS_1984"));
-    assert_eq!(p.datum_epsg, Some(6326));
-    assert_eq!(p.ellipsoid_name.as_deref(), Some("WGS 84"));
-    assert_eq!(p.ellipsoid, Some((6_378_137.0, 298.257_223_563)));
-    assert_close(p.prime_meridian_deg, 0.0, 1e-12);
-    assert_eq!(p.towgs84_xyz, None);
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_eq!(p.is_geographic(), Some(true));
+    assert_eq!(p.datum.name.as_deref(), Some("WGS_1984"));
+    assert_eq!(p.datum.epsg, Some(6326));
+    assert_eq!(p.datum.ellipsoid_name.as_deref(), Some("WGS 84"));
+    assert_eq!(p.datum.ellipsoid, Some((6_378_137.0, 298.257_223_563)));
+    assert_close(p.datum.prime_meridian_deg, 0.0, 1e-12);
+    assert_eq!(p.datum.towgs84.map(|t| (t[0], t[1], t[2])), None);
 
     let m4326 = CrsModel::from_epsg(4326).unwrap();
     validate_wkt_against_epsg(wgs84_wkt, 4326, &m4326).unwrap();
@@ -64,11 +64,17 @@ fn wkt1_geogcs_wgs84_nad83_nad27_extract_and_validate() {
                 UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],
                 AUTHORITY["EPSG","4267"]]
         "#;
-    let nad27_root = parse_wkt(nad27_wkt).unwrap();
-    let nad27_p = extract_params_from_wkt_node(&nad27_root).unwrap();
-    assert_eq!(nad27_p.datum_epsg, Some(6267));
-    assert_eq!(nad27_p.towgs84_xyz, Some((-8.0, 160.0, 176.0)));
-    assert_eq!(nad27_p.ellipsoid, Some((6_378_206.4, 294.978_698_213_898)));
+    let nad27_root = parse_wkt_typed(nad27_wkt).unwrap();
+    let nad27_p = DeclaredCrs::from_wkt_node(&nad27_root).unwrap();
+    assert_eq!(nad27_p.datum.epsg, Some(6267));
+    assert_eq!(
+        nad27_p.datum.towgs84.map(|t| (t[0], t[1], t[2])),
+        Some((-8.0, 160.0, 176.0))
+    );
+    assert_eq!(
+        nad27_p.datum.ellipsoid,
+        Some((6_378_206.4, 294.978_698_213_898))
+    );
 
     let m4267 = CrsModel::from_epsg(4267).unwrap();
     validate_wkt_against_epsg(nad27_wkt, 4267, &m4267).unwrap();
@@ -120,9 +126,9 @@ fn wkt1_geogcs_non_degree_unit_and_prime_meridian() {
                 UNIT["grad",{grad_rad}]]
             "#
     );
-    let root = parse_wkt(&paris_grad_wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_close(p.prime_meridian_deg, 2.596_921_3 * 0.9, 1e-9);
+    let root = parse_wkt_typed(&paris_grad_wkt).unwrap();
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_close(p.datum.prime_meridian_deg, 2.596_921_3 * 0.9, 1e-9);
 
     // Explicit child ANGLEUNIT on PRIMEM overrides the GEOGCS UNIT (radian = 1.0).
     let explicit_pm_unit_wkt = r#"
@@ -131,9 +137,9 @@ fn wkt1_geogcs_non_degree_unit_and_prime_meridian() {
                 PRIMEM["Paris",2.33722917,ANGLEUNIT["degree",0.0174532925199433]],
                 UNIT["radian",1.0]]
         "#;
-    let root2 = parse_wkt(explicit_pm_unit_wkt).unwrap();
-    let p2 = extract_params_from_wkt_node(&root2).unwrap();
-    assert_close(p2.prime_meridian_deg, 2.337_229_17, 1e-6);
+    let root2 = parse_wkt_typed(explicit_pm_unit_wkt).unwrap();
+    let p2 = DeclaredCrs::from_wkt_node(&root2).unwrap();
+    assert_close(p2.datum.prime_meridian_deg, 2.337_229_17, 1e-6);
 
     // Non-Greenwich PM rejected on EPSG:4326
     let m4326 = CrsModel::from_epsg(4326).unwrap();
@@ -524,7 +530,12 @@ fn wkt1_projcs_albers_polar_oblique_laea_eqc_cea_equal_earth_hom_somerc() {
     validate_wkt_against_epsg(somerc, 2056, &m2056).unwrap();
 
     // Sinusoidal & Geostationary via validate_wkt_against_model
-    let sinu_model = CrsModel::Sinusoidal(Sinusoidal::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0));
+    let sinu_model = CrsModel::new(Projection::Sinusoidal(Sinusoidal::new(
+        Ellipsoid::WGS84,
+        0.0,
+        0.0,
+        0.0,
+    )));
     let sinu_wkt = r#"
             PROJCS["World Sinusoidal",
                 GEOGCS["WGS 84",
@@ -537,16 +548,16 @@ fn wkt1_projcs_albers_polar_oblique_laea_eqc_cea_equal_earth_hom_somerc() {
                 PARAMETER["false_northing",0],
                 UNIT["metre",1]]
         "#;
-    validate_wkt_against_model(sinu_wkt, "CF:sinusoidal", &sinu_model).unwrap();
+    validate_wkt_against_model(sinu_wkt, &sinu_model).unwrap();
 
-    let geos_model = CrsModel::Geostationary(Geostationary::new(
+    let geos_model = CrsModel::new(Projection::Geostationary(Geostationary::new(
         Ellipsoid::WGS84,
         -75.0,
         35_786_023.0,
         SweepAxis::X,
         0.0,
         0.0,
-    ));
+    )));
     let geos_wkt = r#"
             PROJCS["GOES-East Geostationary",
                 GEOGCS["WGS 84",
@@ -556,7 +567,7 @@ fn wkt1_projcs_albers_polar_oblique_laea_eqc_cea_equal_earth_hom_somerc() {
                 PROJECTION["Geostationary_Satellite"],
                 UNIT["metre",1]]
         "#;
-    validate_wkt_against_model(geos_wkt, "CF:geostationary", &geos_model).unwrap();
+    validate_wkt_against_model(geos_wkt, &geos_model).unwrap();
 }
 
 #[test]
@@ -633,7 +644,7 @@ fn wkt1_projcs_linear_units_metre_us_ft_intl_ft_and_km() {
     // Kilometres (1000.0 m) on a custom TM model
     let mut tm_km = TransverseMercator::new(Ellipsoid::WGS84, 9.0, 0.0, 0.9996, 500.0, 0.0);
     tm_km.unit = 1000.0;
-    let model_km = CrsModel::TransverseMercator(tm_km);
+    let model_km = CrsModel::new(Projection::TransverseMercator(tm_km));
     let wkt_km = r#"
             PROJCS["UTM 32N km",
                 GEOGCS["WGS 84",
@@ -647,11 +658,11 @@ fn wkt1_projcs_linear_units_metre_us_ft_intl_ft_and_km() {
                 PARAMETER["false_northing",0],
                 UNIT["kilometre",1000]]
         "#;
-    let root_km = parse_wkt(wkt_km).unwrap();
-    let p_km = extract_params_from_wkt_node(&root_km).unwrap();
-    assert_close(p_km.linear_unit_m, 1000.0, 1e-9);
-    assert_close(p_km.false_easting_m, 500_000.0, 1e-6);
-    validate_wkt_against_model(wkt_km, "custom:tm_km", &model_km).unwrap();
+    let root_km = parse_wkt_typed(wkt_km).unwrap();
+    let p_km = DeclaredCrs::from_wkt_node(&root_km).unwrap();
+    assert_close(p_km.projection().unwrap().linear_unit_m, 1000.0, 1e-9);
+    assert_close(p_km.projection().unwrap().false_easting_m, 500_000.0, 1e-6);
+    validate_wkt_against_model(wkt_km, &model_km).unwrap();
 }
 
 // -----------------------------------------------------------------------
@@ -672,13 +683,13 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
                 AXIS["geodetic longitude (Lon)",east,ORDER[2],ANGLEUNIT["degree",0.0174532925199433]],
                 ID["EPSG",4326]]
         "#;
-    let root = parse_wkt(geogcrs).unwrap();
+    let root = parse_wkt_typed(geogcrs).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(4326));
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_eq!(p.is_geographic, Some(true));
-    assert_eq!(p.datum_epsg, Some(6326));
-    assert_close(p.ellipsoid.map(|e| e.0), 6_378_137.0, 1e-6);
-    assert_close(p.ellipsoid.map(|e| e.1), 298.257_223_563, 1e-9);
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_eq!(p.is_geographic(), Some(true));
+    assert_eq!(p.datum.epsg, Some(6326));
+    assert_close(p.datum.ellipsoid.map(|e| e.0), 6_378_137.0, 1e-6);
+    assert_close(p.datum.ellipsoid.map(|e| e.1), 298.257_223_563, 1e-9);
     validate_wkt_against_epsg(geogcrs, 4326, &CrsModel::from_epsg(4326).unwrap()).unwrap();
 
     // WKT2 PROJCRS with BASEGEOGCRS, CONVERSION + METHOD + PARAMETER (with explicit units),
@@ -705,18 +716,21 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
                     BBOX[0,6,84,12]],
                 ID["EPSG",32632]]
         "#;
-    let proot = parse_wkt(projcrs).unwrap();
+    let proot = parse_wkt_typed(projcrs).unwrap();
     assert_eq!(proot.top_level_epsg_code(), Some(32632));
-    let pp = extract_params_from_wkt_node(&proot).unwrap();
-    assert_eq!(pp.is_geographic, Some(false));
-    assert_eq!(pp.base_geog_epsg, Some(4326));
-    assert_eq!(pp.projection_method.as_deref(), Some("Transverse Mercator"));
-    assert_close(pp.lon0_deg, 9.0, 1e-9);
-    assert_close(pp.lat0_deg, 0.0, 1e-9);
-    assert_close(pp.k0, 0.9996, 1e-12);
-    assert_close(pp.false_easting_m, 500_000.0, 1e-6);
-    assert_close(pp.false_northing_m, 0.0, 1e-6);
-    assert_close(pp.linear_unit_m, 1.0, 1e-12);
+    let pp = DeclaredCrs::from_wkt_node(&proot).unwrap();
+    assert_eq!(pp.is_geographic(), Some(false));
+    assert_eq!(pp.projection().unwrap().base_geog_epsg, Some(4326));
+    assert_eq!(
+        pp.projection().unwrap().method.as_deref(),
+        Some("Transverse Mercator")
+    );
+    assert_close(pp.projection().unwrap().lon0_deg, 9.0, 1e-9);
+    assert_close(pp.projection().unwrap().lat0_deg, 0.0, 1e-9);
+    assert_close(pp.projection().unwrap().k0, 0.9996, 1e-12);
+    assert_close(pp.projection().unwrap().false_easting_m, 500_000.0, 1e-6);
+    assert_close(pp.projection().unwrap().false_northing_m, 0.0, 1e-6);
+    assert_close(pp.projection().unwrap().linear_unit_m, 1.0, 1e-12);
     validate_wkt_against_epsg(projcrs, 32632, &CrsModel::from_epsg(32632).unwrap()).unwrap();
 
     // WKT2 BOUNDCRS parses cleanly and does not trigger false validation errors
@@ -744,11 +758,11 @@ fn wkt2_geogcrs_projcrs_and_boundcrs() {
                     PARAMETER["Y-axis translation",160,LENGTHUNIT["metre",1]],
                     PARAMETER["Z-axis translation",176,LENGTHUNIT["metre",1]]]]
         "#;
-    let broot = parse_wkt(boundcrs).unwrap();
+    let broot = parse_wkt_typed(boundcrs).unwrap();
     assert_eq!(broot.keyword, "BOUNDCRS");
     assert_eq!(
-        extract_params_from_wkt_node(&broot).unwrap(),
-        DeclaredCrsParams::default()
+        DeclaredCrs::from_wkt_node(&broot).unwrap(),
+        DeclaredCrs::default()
     );
     validate_wkt_against_epsg(boundcrs, 4267, &CrsModel::from_epsg(4267).unwrap()).unwrap();
 }
@@ -760,7 +774,7 @@ fn wkt2_utm_scale_in_parts_per_million() {
             PARAMETER["Scale factor at natural origin",999600,SCALEUNIT["parts per million",1E-6]]],
             CS[Cartesian,2],LENGTHUNIT["metre",1],ID["EPSG",32631]]"#;
     let (utm, code) = CrsModel::from_wkt(wkt).unwrap();
-    assert_eq!(code, 32631);
+    assert_eq!(code, Some(32631));
     let (x, y) = utm.from_lonlat_deg(3.0, 45.0);
     assert!((x - 500_000.0).abs() < 0.001 && (y - 4_982_950.400).abs() < 0.001);
     assert!(CrsModel::from_wkt(&wkt.replace("1E-6", "1E-5")).is_err());
@@ -780,10 +794,10 @@ fn wkt2_angleunit_override_on_conversion_parameter() {
                 CS[Cartesian,2,LENGTHUNIT["metre",1]]]
             "#
     );
-    let root = parse_wkt(&wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_close(p.lon0_deg, 9.0, 1e-9);
-    assert_close(p.linear_unit_m, 1.0, 1e-12);
+    let root = parse_wkt_typed(&wkt).unwrap();
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_close(p.projection().unwrap().lon0_deg, 9.0, 1e-9);
+    assert_close(p.projection().unwrap().linear_unit_m, 1.0, 1e-12);
     validate_wkt_against_epsg(&wkt, 32632, &CrsModel::from_epsg(32632).unwrap()).unwrap();
 }
 
@@ -816,7 +830,7 @@ fn parse_wkt_rejects_empty_whitespace_unbalanced_and_malformed_inputs() {
         r#"GEOGCS[foo"bar"]"#,
     ] {
         assert!(
-            parse_wkt(bad).is_err(),
+            parse_wkt_typed(bad).is_err(),
             "expected parse_wkt to reject malformed input: {bad:?}"
         );
     }
@@ -830,7 +844,7 @@ fn parse_wkt_rejects_empty_whitespace_unbalanced_and_malformed_inputs() {
     for _ in 0..=MAX_WKT_DEPTH + 2 {
         deep.push(']');
     }
-    assert!(parse_wkt(&deep).is_err());
+    assert!(parse_wkt_typed(&deep).is_err());
 }
 
 #[test]
@@ -855,19 +869,19 @@ fn parse_wkt_handles_case_insensitivity_parens_escapes_and_extra_nodes() {
                 extension ( "custom_tag", 42, nested_extra ( "ignored" ) ),
                 id ( "epsg", 32632 ) )
         "#;
-    let root = parse_wkt(wkt).unwrap();
+    let root = parse_wkt_typed(wkt).unwrap();
     assert_eq!(root.top_level_epsg_code(), Some(32632));
     assert_eq!(root.first_str(), Some("WGS 84 \"UTM\" \"32N\" — Zürich"));
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_eq!(p.is_geographic, Some(false));
-    assert_close(p.lon0_deg, 9.0, 1e-12);
-    assert_close(p.k0, 0.9996, 1e-12);
-    assert_close(p.false_easting_m, 500_000.0, 1e-9);
-    assert_close(p.linear_unit_m, 1.0, 1e-12);
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_eq!(p.is_geographic(), Some(false));
+    assert_close(p.projection().unwrap().lon0_deg, 9.0, 1e-12);
+    assert_close(p.projection().unwrap().k0, 0.9996, 1e-12);
+    assert_close(p.projection().unwrap().false_easting_m, 500_000.0, 1e-9);
+    assert_close(p.projection().unwrap().linear_unit_m, 1.0, 1e-12);
     validate_wkt_against_epsg(wkt, 32632, &CrsModel::from_epsg(32632).unwrap()).unwrap();
 
     // Empty argument list is syntactically valid for a recognized root keyword
-    let empty_args = parse_wkt("GEOGCS[]").unwrap();
+    let empty_args = parse_wkt_typed("GEOGCS[]").unwrap();
     assert_eq!(empty_args.first_str(), None);
     assert_eq!(empty_args.top_level_epsg_code(), None);
 }
@@ -893,20 +907,20 @@ fn non_numeric_and_non_finite_parameter_values_are_ignored() {
                 UNIT["metre"]]
         "#;
     // Non-finite *unit* factors are rejected at parse time (#1).
-    assert!(parse_wkt(&wkt.replace(r#"UNIT["metre"]"#, r#"UNIT["metre",NaN]"#)).is_err());
-    assert!(parse_wkt(&wkt.replace(r#"UNIT["degree"]"#, r#"UNIT["degree",NaN]"#)).is_err());
-    let root = parse_wkt(wkt).unwrap();
-    let p = extract_params_from_wkt_node(&root).unwrap();
-    assert_eq!(p.ellipsoid, None);
-    assert_eq!(p.towgs84_xyz, None);
-    assert_eq!(p.prime_meridian_deg, None);
-    assert_eq!(p.lon0_deg, None);
-    assert_eq!(p.lat0_deg, None);
-    assert_eq!(p.k0, None);
-    assert_eq!(p.std_parallel_1_deg, None);
-    assert_eq!(p.false_easting_m, None);
-    assert_eq!(p.false_northing_m, None);
-    assert_eq!(p.linear_unit_m, None);
+    assert!(parse_wkt_typed(&wkt.replace(r#"UNIT["metre"]"#, r#"UNIT["metre",NaN]"#)).is_err());
+    assert!(parse_wkt_typed(&wkt.replace(r#"UNIT["degree"]"#, r#"UNIT["degree",NaN]"#)).is_err());
+    let root = parse_wkt_typed(wkt).unwrap();
+    let p = DeclaredCrs::from_wkt_node(&root).unwrap();
+    assert_eq!(p.datum.ellipsoid, None);
+    assert_eq!(p.datum.towgs84.map(|t| (t[0], t[1], t[2])), None);
+    assert_eq!(p.datum.prime_meridian_deg, None);
+    assert_eq!(p.projection().unwrap().lon0_deg, None);
+    assert_eq!(p.projection().unwrap().lat0_deg, None);
+    assert_eq!(p.projection().unwrap().k0, None);
+    assert_eq!(p.projection().unwrap().std_parallel_1_deg, None);
+    assert_eq!(p.projection().unwrap().false_easting_m, None);
+    assert_eq!(p.projection().unwrap().false_northing_m, None);
+    assert_eq!(p.projection().unwrap().linear_unit_m, None);
 }
 
 #[test]
@@ -945,12 +959,20 @@ fn unknown_projection_method_and_kind_and_datum_mismatches_are_rejected() {
 
     // Contradicting datum EPSG on a shifted CRS (OSGB36 datum 6277 on NAD27 4267)
     let m4267 = CrsModel::from_epsg(4267).unwrap();
-    let params = DeclaredCrsParams {
-        is_geographic: Some(true),
-        datum_epsg: Some(6277),
-        ..DeclaredCrsParams::default()
+    let mut declared = DeclaredCrs {
+        kind: DeclaredKind::Geographic,
+        ..DeclaredCrs::default()
     };
-    let err = validate_crs_params_against_epsg(4267, &m4267, &params).unwrap_err();
+    declared.datum.epsg = Some(6277);
+    let err = declared
+        .validate_against_with(&m4267, &ValidateOptions::new().with_epsg(4267))
+        .unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        MismatchKind::DatumEpsg { code: 6277, .. }
+    ));
+    assert_eq!(err.target_epsg(), Some(4267));
+    let err = err.to_string();
     assert!(err.contains("6277") && err.contains("NAD27"), "{err}");
 }
 
@@ -960,7 +982,7 @@ fn top_level_epsg_code_filters_inner_components_and_picks_last_valid_epsg() {
     // by top_level_epsg_code, while epsg_code returns them.
     for inner in [6326_u16, 7030, 8901, 9001, 9002, 9003, 9102, 9122] {
         let wkt = format!(r#"GEOGCS["X",AUTHORITY["EPSG","{inner}"]]"#);
-        let node = parse_wkt(&wkt).unwrap();
+        let node = parse_wkt_typed(&wkt).unwrap();
         assert_eq!(node.epsg_code(), Some(inner));
         assert_eq!(node.top_level_epsg_code(), None);
     }
@@ -975,7 +997,7 @@ fn top_level_epsg_code_filters_inner_components_and_picks_last_valid_epsg() {
                 AUTHORITY["OGC","CRS84"],
                 AUTHORITY["EPSG","3857"]]
         "#;
-    let node = parse_wkt(wkt).unwrap();
+    let node = parse_wkt_typed(wkt).unwrap();
     assert_eq!(node.top_level_epsg_code(), Some(3857));
 }
 
@@ -996,32 +1018,32 @@ fn helper_functions_normalize_angular_diff_and_classifications() {
     // Datum name classification precedence (specific vintages before generic)
     assert_eq!(
         classify_datum_name("European_Datum_1950_1977"),
-        Some(DeclaredDatum::OtherNonWgs84 {
+        Some(DatumClass::OtherNonWgs84 {
             label: "ED50(1977)".into(),
             epsg: Some(6154),
         })
     );
     assert_eq!(
         classify_datum_name("European Datum 1950"),
-        Some(DeclaredDatum::OtherNonWgs84 {
+        Some(DatumClass::OtherNonWgs84 {
             label: "ED50".into(),
             epsg: Some(6230),
         })
     );
     assert_eq!(
         classify_datum_name("Pulkovo 1942(58)"),
-        Some(DeclaredDatum::OtherNonWgs84 {
+        Some(DatumClass::OtherNonWgs84 {
             label: "Pulkovo 1942(58)".into(),
             epsg: Some(6179),
         })
     );
     assert_eq!(
         classify_datum_name("North_American_Datum_1927"),
-        Some(DeclaredDatum::Known(ExpectedDatum::Nad27))
+        Some(DatumClass::Known(ExpectedDatum::Nad27))
     );
     assert_eq!(
         classify_datum_name("WGS_1984"),
-        Some(DeclaredDatum::Known(ExpectedDatum::Wgs84Like))
+        Some(DatumClass::Known(ExpectedDatum::Wgs84Like))
     );
     assert_eq!(classify_datum_name("Unrecognized Custom Datum"), None);
 
@@ -1109,8 +1131,7 @@ fn validate_wkt_against_model_with_explicit_sphere_ellipsoid() {
     // Matching explicit sphere ellipsoid succeeds
     validate_wkt_against_model_with_ellipsoid(
         gfs_sphere_wkt,
-        "EPSG:4326",
-        &CrsModel::Geographic,
+        &CrsModel::WGS84,
         Some(Ellipsoid::sphere(6_371_229.0)),
     )
     .expect("matching explicit sphere ellipsoid should succeed");
@@ -1118,8 +1139,7 @@ fn validate_wkt_against_model_with_explicit_sphere_ellipsoid() {
     // Explicit WGS84 rejects sphere WKT
     let err = validate_wkt_against_model_with_ellipsoid(
         gfs_sphere_wkt,
-        "EPSG:4326",
-        &CrsModel::Geographic,
+        &CrsModel::WGS84,
         Some(Ellipsoid::WGS84),
     )
     .unwrap_err();
@@ -1128,33 +1148,21 @@ fn validate_wkt_against_model_with_explicit_sphere_ellipsoid() {
     // Explicit sphere rejects Clarke 1866 WKT
     let err = validate_wkt_against_model_with_ellipsoid(
         clarke_wkt,
-        "EPSG:4326",
-        &CrsModel::Geographic,
+        &CrsModel::WGS84,
         Some(Ellipsoid::sphere(6_371_229.0)),
     )
     .unwrap_err();
     assert!(err.contains("ellipsoid"), "{err}");
 
     // Omitted ellipsoid on Geographic accepts Earth sphere, rejects Clarke 1866
-    validate_wkt_against_model_with_ellipsoid(
-        gfs_sphere_wkt,
-        "EPSG:4326",
-        &CrsModel::Geographic,
-        None,
-    )
-    .expect("Earth sphere should be accepted when ellipsoid is omitted on Geographic");
-    let err = validate_wkt_against_model_with_ellipsoid(
-        clarke_wkt,
-        "EPSG:4326",
-        &CrsModel::Geographic,
-        None,
-    )
-    .unwrap_err();
+    validate_wkt_against_model_with_ellipsoid(gfs_sphere_wkt, &CrsModel::WGS84, None)
+        .expect("Earth sphere should be accepted when ellipsoid is omitted on Geographic");
+    let err =
+        validate_wkt_against_model_with_ellipsoid(clarke_wkt, &CrsModel::WGS84, None).unwrap_err();
     assert!(err.contains("ellipsoid"), "{err}");
 
     // Explicit EPSG:4326 validation STILL rejects sphere WKT
-    let epsg_err =
-        validate_wkt_against_epsg(gfs_sphere_wkt, 4326, &CrsModel::Geographic).unwrap_err();
+    let epsg_err = validate_wkt_against_epsg(gfs_sphere_wkt, 4326, &CrsModel::WGS84).unwrap_err();
     assert!(epsg_err.contains("ellipsoid"), "{epsg_err}");
 }
 
@@ -1179,10 +1187,10 @@ fn from_wkt_rejects_nonpositive_and_nonfinite_linear_unit_on_epsg_path() {
             CrsModel::from_wkt(&wkt).is_err(),
             "UNIT factor {bad} must be rejected"
         );
-        assert!(crate::extract_epsg_from_wkt(&wkt).is_none(), "{bad}");
+        assert!(crate::wkt::extract_epsg(&wkt).is_none(), "{bad}");
         let model = CrsModel::from_epsg(32632).unwrap();
         assert!(validate_wkt_against_epsg(&wkt, 32632, &model).is_err());
-        assert!(validate_wkt_against_model(&wkt, "x", &model).is_err());
+        assert!(validate_wkt_against_model(&wkt, &model).is_err());
     }
 }
 
@@ -1223,20 +1231,26 @@ fn from_wkt_rejects_bad_wkt2_lengthunit() {
 #[test]
 fn validate_crs_params_rejects_nonpositive_or_nonfinite_linear_unit() {
     let model = CrsModel::from_epsg(32632).unwrap();
-    for bad in [0.0, -0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let params = DeclaredCrsParams {
-            linear_unit_m: Some(bad),
-            ..Default::default()
-        };
-        let err = validate_crs_params_against_epsg(32632, &model, &params).unwrap_err();
-        assert!(err.contains("invalid linear unit"), "{bad}: {err}");
-        assert!(validate_crs_params_against_model("x", &model, &params).is_err());
-    }
-    let ok = DeclaredCrsParams {
-        linear_unit_m: Some(1.0),
-        ..Default::default()
+    let projected = |unit: f64| DeclaredCrs {
+        kind: DeclaredKind::Projected(DeclaredProjection {
+            linear_unit_m: Some(unit),
+            ..DeclaredProjection::default()
+        }),
+        ..DeclaredCrs::default()
     };
-    validate_crs_params_against_epsg(32632, &model, &ok).unwrap();
+    let opts = ValidateOptions::new().with_epsg(32632);
+    for bad in [0.0, -0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = projected(bad)
+            .validate_against_with(&model, &opts)
+            .unwrap_err();
+        assert!(matches!(err.kind(), MismatchKind::InvalidLinearUnit { .. }));
+        assert!(
+            err.to_string().contains("invalid linear unit"),
+            "{bad}: {err}"
+        );
+        assert!(projected(bad).validate_against(&model).is_err());
+    }
+    projected(1.0).validate_against_with(&model, &opts).unwrap();
 }
 
 fn limit_of(wkt: &str) -> Option<WktLimit> {
@@ -1256,11 +1270,11 @@ fn parse_wkt_rejects_multi_megabyte_input_fast() {
     assert_eq!(limit_of(&big), Some(WktLimit::Bytes));
     assert!(matches!(
         CrsModel::from_wkt(&big),
-        Err(crate::ProjError::WktLimitExceeded {
+        Err(crate::CrsError::WktLimitExceeded {
             limit: WktLimit::Bytes
         })
     ));
-    assert!(crate::extract_epsg_from_wkt(&big).is_none());
+    assert!(crate::wkt::extract_epsg(&big).is_none());
     assert!(t.elapsed() < std::time::Duration::from_millis(500));
 
     // Exactly at the limit is not rejected for size (it is syntactically fine but unknown root).
@@ -1281,7 +1295,7 @@ fn parse_wkt_rejects_too_many_siblings_in_one_node() {
     assert_eq!(limit_of(&wide), Some(WktLimit::NodeArgs));
     assert!(matches!(
         CrsModel::from_wkt(&wide),
-        Err(crate::ProjError::WktLimitExceeded {
+        Err(crate::CrsError::WktLimitExceeded {
             limit: WktLimit::NodeArgs
         })
     ));
@@ -1329,7 +1343,12 @@ fn parse_wkt_depth_limit_is_typed() {
     }
     assert_eq!(limit_of(&deep), Some(WktLimit::Depth));
     let err = CrsModel::from_wkt(&deep).unwrap_err();
-    assert_eq!(err.kind(), crate::ErrorKind::InvalidInput);
+    assert_eq!(
+        err,
+        CrsError::WktLimitExceeded {
+            limit: WktLimit::Depth
+        }
+    );
 }
 
 #[test]
@@ -1338,7 +1357,7 @@ fn from_wkt_error_does_not_echo_huge_input() {
     s.push_str(&"b".repeat(100_000));
     s.push_str("\",UNIT[\"m\",0]]");
     match CrsModel::from_wkt(&s) {
-        Err(crate::ProjError::InvalidCrsString { input, .. }) => {
+        Err(crate::CrsError::Invalid { input, .. }) => {
             assert!(input.chars().count() <= 257, "{}", input.len());
         }
         other => panic!("expected InvalidCrsString, got {other:?}"),
@@ -1374,10 +1393,8 @@ fn extract_params_propagates_malformed_proj4_extension() {
     let wkt = r#"PROJCS["x",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
         PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],
         UNIT["metre",1],EXTENSION["PROJ4","+proj=geos +sweep=q +h=35785831"]]"#;
-    let root = parse_wkt(wkt).unwrap();
-    let err = extract_params_from_wkt_node(&root).unwrap_err();
+    let root = parse_wkt_typed(wkt).unwrap();
+    let err = DeclaredCrs::from_wkt_node(&root).unwrap_err().to_string();
     assert!(err.contains("sweep"), "{err}");
-    assert!(
-        validate_wkt_against_model_with_ellipsoid(wkt, "x", &CrsModel::Geographic, None).is_err()
-    );
+    assert!(validate_wkt_against_model_with_ellipsoid(wkt, &CrsModel::WGS84, None).is_err());
 }

@@ -10,7 +10,7 @@ pub fn cases() -> Vec<Case> {
     vec![
         Case {
             name: "EPSG:32633 UTM 33N, to 9 degrees past the central meridian",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32633), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32633)),
             points: &[
                 (6.0, 0.0, -505646.89951572963, 0.0),
                 (6.0, 0.5, -505608.2211789256, 55958.61767347406),
@@ -79,7 +79,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:32755 UTM 55S",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32755), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32755)),
             points: &[
                 (144.0, -80.0, 441867.7848672015, 1116915.0440516975),
                 (144.0, -42.0, 251535.07928761918, 5345869.1086766925),
@@ -101,7 +101,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:32601 UTM 1N across the antimeridian",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32601), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32601)),
             points: &[
                 (179.0, 10.0, 61280.711983614136, 1108075.001429198),
                 (179.0, 52.0, 225451.74033262674, 5768595.563692021),
@@ -125,7 +125,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:32660 UTM 60N across the antimeridian",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32660), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32660)),
             points: &[
                 (174.0, 10.0, 171071.26394131337, 1106908.8542431423),
                 (174.0, 52.0, 294071.08105293714, 5765288.254856761),
@@ -149,7 +149,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:26915 NAD83 UTM 15N",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(26915), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(26915)),
             points: &[
                 (-96.0, 25.0, 197181.312214188, 2768300.21869074),
                 (-96.0, 45.0, 263553.9738968469, 4987329.504579253),
@@ -164,7 +164,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:5070 CONUS Albers",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(5070), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(5070)),
             points: &[
                 (-160.0, 19.0, -6461505.297019167, 1830626.9209407049),
                 (-160.0, 24.5, -6090594.815215401, 2295495.0835005636),
@@ -195,7 +195,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:3310 California Albers",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(3310), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(3310)),
             points: &[
                 (-124.4, 32.5, -414058.9604197074, -602786.1092298292),
                 (-124.4, 37.0, -390889.8341919069, -103910.31370870396),
@@ -210,7 +210,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:2154 Lambert-93",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(2154), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(2154)),
             points: &[
                 (-5.0, 41.3, 29070.958321856684, 6056009.153712534),
                 (-5.0, 46.5, 87531.02266539622, 6631052.393734639),
@@ -225,7 +225,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:3413 NSIDC north polar",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(3413), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(3413)),
             points: &[
                 (-180.0, 40.0, -4083239.5341373, 4083239.5341372993),
                 (-180.0, 60.0, -2349829.1623399756, 2349829.162339975),
@@ -266,7 +266,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:3031 Antarctic polar",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(3031), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(3031)),
             points: &[
                 (-180.0, -40.0, -7.093036543183417e-10, -5791903.876384494),
                 (-180.0, -60.0, -4.081911918066543e-10, -3333134.027630276),
@@ -297,7 +297,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom TM with a latitude of origin",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(1), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), nat_origin_lat: Some(49.0), nat_origin_long: Some(-2.0), scale_at_nat_origin: Some(0.9996), false_easting: Some(400000.0), false_northing: Some(-100000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(1), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), nat_origin_lat: Some(49.0), nat_origin_long: Some(-2.0), scale_at_nat_origin: Some(0.9996), false_easting: Some(400000.0), false_northing: Some(-100000.0)),
             points: &[
                 (-8.0, 49.9, -30759.195215567306, 17338.001647189347),
                 (-8.0, 53.0, -2458.764207517146, 361670.79902572284),
@@ -312,7 +312,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom LCC 2SP written with false-origin keys",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(8), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(49.0), std_parallel_2: Some(77.0), false_origin_lat: Some(49.0), false_origin_long: Some(-95.0), false_origin_easting: Some(0.0), false_origin_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(8), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(49.0), std_parallel_2: Some(77.0), false_origin_lat: Some(49.0), false_origin_long: Some(-95.0), false_origin_easting: Some(0.0), false_origin_northing: Some(0.0)),
             points: &[
                 (-141.0, 42.0, -3602942.0887555336, 572661.7257450959),
                 (-141.0, 55.0, -2642764.6239632717, 1660377.6050084552),
@@ -327,7 +327,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom LCC 1SP with a scale factor",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(9), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), nat_origin_lat: Some(46.8), nat_origin_long: Some(2.3), scale_at_nat_origin: Some(0.9998), false_easting: Some(600000.0), false_northing: Some(200000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(9), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), nat_origin_lat: Some(46.8), nat_origin_long: Some(2.3), scale_at_nat_origin: Some(0.9998), false_easting: Some(600000.0), false_northing: Some(200000.0)),
             points: &[
                 (-4.0, 42.0, 76926.17304183671, -312904.51994815073),
                 (-4.0, 46.8, 119673.06100820872, 219260.4446530745),
@@ -342,7 +342,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom LCC 2SP in US survey feet",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(8), proj_linear_units: Some(9003), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(38.4), std_parallel_2: Some(37.1), false_origin_lat: Some(36.5), false_origin_long: Some(-120.5), false_origin_easting: Some(6561666.667), false_origin_northing: Some(1640416.667), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(8), proj_linear_units: Some(9003), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(38.4), std_parallel_2: Some(37.1), false_origin_lat: Some(36.5), false_origin_long: Some(-120.5), false_origin_easting: Some(6561666.667), false_origin_northing: Some(1640416.667)),
             points: &[
                 (-123.0, 36.5, 5826794.043535437, 1650232.7977186476),
                 (-123.0, 37.5, 5836519.614262451, 2014214.3228143654),
@@ -357,7 +357,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Albers in the southern hemisphere",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(11), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(-18.0), std_parallel_2: Some(-36.0), nat_origin_lat: Some(0.0), nat_origin_long: Some(132.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(11), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(-18.0), std_parallel_2: Some(-36.0), nat_origin_lat: Some(0.0), nat_origin_long: Some(132.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (113.0, -43.6, -1583685.9487906303, -4882099.783193175),
                 (113.0, -25.0, -1889152.9234005946, -2843309.0686550005),
@@ -372,7 +372,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Albers whose central meridian is near the antimeridian",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(11), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(55.0), std_parallel_2: Some(65.0), nat_origin_lat: Some(50.0), nat_origin_long: Some(-154.0), false_easting: Some(400000.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(11), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), std_parallel_1: Some(55.0), std_parallel_2: Some(65.0), nat_origin_lat: Some(50.0), nat_origin_long: Some(-154.0), false_easting: Some(400000.0), false_northing: Some(0.0)),
             points: &[
                 (172.0, 51.0, -1899375.2124204743, 712169.9543193771),
                 (172.0, 64.0, -1189472.3322914399, 1975480.1655626134),
@@ -393,7 +393,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom polar stereographic with a rotated central meridian",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(60.0), straight_vert_pole_long: Some(30.0), scale_at_nat_origin: Some(1.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(60.0), straight_vert_pole_long: Some(30.0), scale_at_nat_origin: Some(1.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-150.0, 50.0, -5.314826966775857e-10, 4339885.565761693),
                 (-150.0, 80.0, -1.279423604772685e-10, 1044728.6561835374),
@@ -411,7 +411,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom south polar stereographic",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(-71.0), straight_vert_pole_long: Some(140.0), scale_at_nat_origin: Some(1.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(-71.0), straight_vert_pole_long: Some(140.0), scale_at_nat_origin: Some(1.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-150.0, -50.0, 4251674.695295118, 1547483.034870247),
                 (-150.0, -77.8, 1250156.2137228963, 455019.6499780706),
@@ -429,7 +429,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom polar stereographic with the scale factor at the pole (UPS north)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(90.0), straight_vert_pole_long: Some(0.0), scale_at_nat_origin: Some(0.994), false_easting: Some(2000000.0), false_northing: Some(2000000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(15), geographic_type: Some(4326), nat_origin_lat: Some(90.0), straight_vert_pole_long: Some(0.0), scale_at_nat_origin: Some(0.994), false_easting: Some(2000000.0), false_northing: Some(2000000.0)),
             points: &[
                 (-150.0, 60.0, 297059.6413143454, 4949579.223503122),
                 (-150.0, 84.0, 1666636.148158011, 2577403.128797189),
@@ -447,7 +447,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:3035 ETRS89 LAEA Europe",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(3035), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(3035)),
             points: &[
                 (-31.0, 27.6, 385329.3028733623, 1577299.6664221028),
                 (-31.0, 40.0, 994973.7936456697, 2814973.0247760196),
@@ -473,7 +473,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:6931 EASE-Grid 2.0 North",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(6931), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(6931)),
             points: &[
                 (-180.0, 0.5, -1.0985990735648824e-09, 8970742.211793391),
                 (-180.0, 30.0, -7.815320548319136e-10, 6381693.524827295),
@@ -499,7 +499,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:6932 EASE-Grid 2.0 South",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(6932), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(6932)),
             points: &[
                 (-180.0, -0.5, -1.0985990735648824e-09, -8970742.211793391),
                 (-180.0, -30.0, -7.815320548319136e-10, -6381693.524827295),
@@ -525,7 +525,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom oblique LAEA on WGS84",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), geographic_type: Some(4326), center_lat: Some(52.0), center_long: Some(10.0), false_easting: Some(4321000.0), false_northing: Some(3210000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), geographic_type: Some(4326), center_lat: Some(52.0), center_long: Some(10.0), false_easting: Some(4321000.0), false_northing: Some(3210000.0)),
             points: &[
                 (-60.0, -20.0, -3934457.8876390513, -1115335.7419390697),
                 (-60.0, 27.6, -1713056.986257703, 3545260.726784731),
@@ -551,7 +551,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom equatorial LAEA on WGS84",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), geographic_type: Some(4326), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), geographic_type: Some(4326), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-30.0, -70.0, -2147450.3842237187, -7650456.49697194),
                 (-30.0, -35.0, -4586707.622031106, -4164445.6073051537),
@@ -577,7 +577,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom oblique LAEA on a sphere (US National Atlas)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), semi_major_axis: Some(6370997.0), semi_minor_axis: Some(6370997.0), center_lat: Some(45.0), center_long: Some(-100.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(10), semi_major_axis: Some(6370997.0), semi_minor_axis: Some(6370997.0), center_lat: Some(45.0), center_long: Some(-100.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-170.0, 18.0, -6690412.336987706, -86091.35346747228),
                 (-170.0, 45.0, -4631308.202995806, 2293060.2575105266),
@@ -595,7 +595,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "MODIS sinusoidal (sphere)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(24), semi_major_axis: Some(6371007.181), semi_minor_axis: Some(6371007.181), center_long: Some(0.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(24), semi_major_axis: Some(6371007.181), semi_minor_axis: Some(6371007.181), center_long: Some(0.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-179.9, -89.0, -349117.7612399629, -9896359.625922056),
                 (-179.9, -60.0, -10001994.92529988, -6671703.118599138),
@@ -637,7 +637,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom sinusoidal on WGS84, off-centre",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(24), geographic_type: Some(4326), center_long: Some(-60.0), false_easting: Some(5000000.0), false_northing: Some(10000000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(24), geographic_type: Some(4326), center_long: Some(-60.0), false_easting: Some(5000000.0), false_northing: Some(10000000.0)),
             points: &[
                 (-179.0, -56.0, -2424739.8076810734, 3791436.987542861),
                 (-179.0, -15.0, -7798508.157291556, 8341010.410599455),
@@ -668,7 +668,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:26931 NAD83 Alaska Zone 1 (omerc Variant A)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(26931), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(26931)),
             points: &[
                 (-138.0, 55.0, 541384.7218111912, 361054.84780412074),
                 (-138.0, 57.0, 555489.2492437558, 583485.0135387192),
@@ -686,7 +686,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:6394 NAD83(2011) Alaska Zone 1 (omerc Variant A)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(6394), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(6394)),
             points: &[
                 (-138.0, 55.0, 541384.7218111912, 361054.84780412074),
                 (-138.0, 57.0, 555489.2492437558, 583485.0135387192),
@@ -701,7 +701,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:3375 GDM2000 Peninsula RSO (omerc alpha != gamma)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(3375), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(3375)),
             points: &[
                 (100.2, 1.4, 244049.23290508182, 155458.89632213465),
                 (100.2, 4.0, 245184.28998021886, 443176.0445891951),
@@ -716,7 +716,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Hotine Oblique Mercator Variant A (CT_ObliqueMercator=3, alpha != gamma)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(3), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), center_lat: Some(4.0), center_long: Some(102.25), azimuth_angle: Some(323.02579646666663), rectified_grid_angle: Some(323.1301023611111), scale_at_center: Some(0.99984), false_easting: Some(804671.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(3), semi_major_axis: Some(6378137.0), inv_flattening: Some(298.257222101), center_lat: Some(4.0), center_long: Some(102.25), azimuth_angle: Some(323.02579646666663), rectified_grid_angle: Some(323.1301023611111), scale_at_center: Some(0.99984), false_easting: Some(804671.0), false_northing: Some(0.0)),
             points: &[
                 (100.2, 1.4, 244049.23290508182, 155458.89632213465),
                 (100.2, 4.0, 245184.28998021886, 443176.0445891951),
@@ -731,7 +731,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Hotine Oblique Mercator Variant B (center origin, 9815)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(9815), geographic_type: Some(4326), center_lat: Some(27.5188288055556), center_long: Some(52.6035391666667), azimuth_angle: Some(0.571661194444444), rectified_grid_angle: Some(0.571661194444444), scale_at_center: Some(0.999895934), false_easting: Some(658377.437), false_northing: Some(3044969.194), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(9815), geographic_type: Some(4326), center_lat: Some(27.5188288055556), center_long: Some(52.6035391666667), azimuth_angle: Some(0.571661194444444), rectified_grid_angle: Some(0.571661194444444), scale_at_center: Some(0.999895934), false_easting: Some(658377.437), false_northing: Some(3044969.194)),
             points: &[
                 (51.0, 26.0, 497838.80723464774, 2877686.164893226),
                 (51.0, 27.5, 499932.84858399513, 3043906.7588145942),
@@ -746,7 +746,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:5514 S-JTSK / Krovak East North (Prague & Bratislava, S-JTSK Helmert)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(5514), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(5514)),
             points: &[
                 (14.42, 50.08, -743017.9315698299, -1043830.8597857881),
                 (16.61, 49.19, -598079.3231247758, -1161336.5187476084),
@@ -757,7 +757,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:5513 S-JTSK / Krovak South-West",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(5513), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(5513)),
             points: &[
                 (14.42, 50.08, 1043830.8597857881, 743017.9315698299),
                 (17.11, 48.15, 1280187.860241149, 573496.4571232639),
@@ -765,7 +765,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:4087 WGS 84 / World Equidistant Cylindrical",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(4087), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(4087)),
             points: &[
                 (-122.4, -45.0, -13625505.673096687, -4984944.377977743),
                 (-10.0, -25.0, -1113194.9079327357, -2766054.169146023),
@@ -777,7 +777,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:32662 WGS 84 / Plate Carree",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32662), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32662)),
             points: &[
                 (-122.4, -45.0, -13625505.673096687, -4984944.377977743),
                 (-10.0, -25.0, -1113194.9079327357, -2766054.169146023),
@@ -787,7 +787,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "EPSG:32663 WGS 84 / World Equidistant Cylindrical",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32663), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32663)),
             points: &[
                 (-122.4, -45.0, -13625505.673096687, -4984944.377977743),
                 (-10.0, -25.0, -1113194.9079327357, -2766054.169146023),
@@ -797,7 +797,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Equirectangular on WGS84 (lat_ts=40, lon_0=20)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), geographic_type: Some(4326), std_parallel_1: Some(40.0), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), geographic_type: Some(4326), std_parallel_1: Some(40.0), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-10.0, -25.0, -2561815.7087585526, -2766054.169146023),
                 (20.0, 0.0, 0.0, 0.0),
@@ -808,7 +808,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Equirectangular on WGS84 with lat_0 and false origins",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), geographic_type: Some(4326), std_parallel_1: Some(40.0), center_lat: Some(10.0), center_long: Some(20.0), false_easting: Some(500000.0), false_northing: Some(100000.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), geographic_type: Some(4326), std_parallel_1: Some(40.0), center_lat: Some(10.0), center_long: Some(20.0), false_easting: Some(500000.0), false_northing: Some(100000.0)),
             points: &[
                 (-10.0, -25.0, -2061815.7087585526, -3771909.0023803953),
                 (25.0, 35.0, 926969.2847930922, 2868738.068460567),
@@ -817,7 +817,7 @@ pub fn cases() -> Vec<Case> {
         },
         Case {
             name: "custom Equirectangular on a sphere (lat_ts=40, lon_0=20)",
-            keys: GeoKeys { model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), semi_major_axis: Some(6371000.0), semi_minor_axis: Some(6371000.0), std_parallel_1: Some(40.0), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0), ..Default::default() },
+            keys: geo_keys!(model_type: Some(1), projected_cs_type: Some(32767), proj_coord_trans: Some(17), semi_major_axis: Some(6371000.0), semi_minor_axis: Some(6371000.0), std_parallel_1: Some(40.0), center_lat: Some(0.0), center_long: Some(20.0), false_easting: Some(0.0), false_northing: Some(0.0)),
             points: &[
                 (-10.0, -25.0, -2555407.669772598, -2779873.1661139685),
                 (25.0, 35.0, 425901.2782954331, 3891822.4325595554),
@@ -839,7 +839,7 @@ pub fn model_cases() -> Vec<ModelCase> {
     vec![
         ModelCase {
             name: "GOES-16 Geostationary sweep=x (metres)",
-            model: CrsModel::Geostationary(Geostationary::new(Ellipsoid::GRS80, 35_786_023.0, -75.0, SweepAxis::X, 0.0, 0.0)),
+            model: CrsModel::new(Projection::Geostationary(Geostationary::new(Ellipsoid::GRS80, 35_786_023.0, -75.0, SweepAxis::X, 0.0, 0.0))),
             scale_m: 1.0,
             points: &[
                 (-75.0, 0.0, 0.0, 0.0),
@@ -851,7 +851,7 @@ pub fn model_cases() -> Vec<ModelCase> {
         },
         ModelCase {
             name: "GOES-16 Geostationary sweep=x (rad)",
-            model: { let mut g = Geostationary::new(Ellipsoid::GRS80, 35_786_023.0, -75.0, SweepAxis::X, 0.0, 0.0); g.unit = 35_786_023.0; CrsModel::Geostationary(g) },
+            model: CrsModel::new(Projection::Geostationary(Geostationary::new(Ellipsoid::GRS80, 35_786_023.0, -75.0, SweepAxis::X, 0.0, 0.0))).with_linear_unit(LinearUnit::new(35_786_023.0).unwrap()),
             scale_m: 35786023.0,
             points: &[
                 (-75.0, 0.0, 0.0, 0.0),
@@ -861,7 +861,7 @@ pub fn model_cases() -> Vec<ModelCase> {
         },
         ModelCase {
             name: "Meteosat SEVIRI Geostationary sweep=y",
-            model: CrsModel::Geostationary(Geostationary::new(Ellipsoid::new(6_378_169.0, 6_378_169.0 / (6_378_169.0 - 6_356_583.8)), 35_785_831.0, 0.0, SweepAxis::Y, 0.0, 0.0)),
+            model: CrsModel::new(Projection::Geostationary(Geostationary::new(Ellipsoid::new(6_378_169.0, 6_378_169.0 / (6_378_169.0 - 6_356_583.8)), 35_785_831.0, 0.0, SweepAxis::Y, 0.0, 0.0))),
             scale_m: 1.0,
             points: &[
                 (0.0, 0.0, 0.0, 0.0),
@@ -872,7 +872,7 @@ pub fn model_cases() -> Vec<ModelCase> {
         },
         ModelCase {
             name: "Himawari-8 AHI Geostationary sweep=y",
-            model: CrsModel::Geostationary(Geostationary::new(Ellipsoid::WGS84, 35_785_863.0, 140.7, SweepAxis::Y, 0.0, 0.0)),
+            model: CrsModel::new(Projection::Geostationary(Geostationary::new(Ellipsoid::WGS84, 35_785_863.0, 140.7, SweepAxis::Y, 0.0, 0.0))),
             scale_m: 1.0,
             points: &[
                 (140.7, 0.0, 0.0, 0.0),
@@ -883,7 +883,7 @@ pub fn model_cases() -> Vec<ModelCase> {
         },
         ModelCase {
             name: "CORDEX EUR-11 Rotated Pole",
-            model: CrsModel::RotatedPole(RotatedPole::new(39.25, -162.0, 0.0)),
+            model: CrsModel::new(Projection::RotatedPole(RotatedPole::new(39.25, -162.0, 0.0))),
             scale_m: 111320.0,
             points: &[
                 (10.0, 50.0, -5.132644799516191, -0.4724280878272959),
@@ -894,7 +894,7 @@ pub fn model_cases() -> Vec<ModelCase> {
         },
         ModelCase {
             name: "Rotated Pole with north_pole_grid_longitude=18",
-            model: CrsModel::RotatedPole(RotatedPole::new(39.25, -162.0, 18.0)),
+            model: CrsModel::new(Projection::RotatedPole(RotatedPole::new(39.25, -162.0, 18.0))),
             scale_m: 111320.0,
             points: &[
                 (10.0, 50.0, 12.867355200483809, -0.4724280878272959),

@@ -1,4 +1,4 @@
-use super::normalize_geographic_lon;
+use crate::geodesic::normalize_geographic_lon;
 
 #[test]
 fn normalize_geographic_lon_is_symmetric_across_two_turns() {
