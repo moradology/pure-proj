@@ -120,15 +120,19 @@ impl HelmertTransform {
             return (lon, lat);
         }
         let mut lat = (z / (p * (1.0 - ellip.e2))).atan();
+        let mut last = f64::INFINITY;
         for _ in 0..5 {
             let sin_lat = lat.sin();
             let nu = ellip.a / (1.0 - ellip.e2 * sin_lat * sin_lat).sqrt();
             let next = ((z + ellip.e2 * nu * sin_lat) / p).atan();
-            if (next - lat).abs() < 1e-13 {
-                lat = next;
+            last = (next - lat).abs();
+            lat = next;
+            if last < 1e-13 {
                 break;
             }
-            lat = next;
+        }
+        if last.is_nan() || last >= 1e-9 {
+            return (f64::NAN, f64::NAN);
         }
         (lon, lat)
     }

@@ -404,9 +404,8 @@ impl RpcModel {
                 alpha *= 0.5;
             }
             if !accepted {
-                alpha = 0.25;
-                l += alpha * step_l;
-                p += alpha * step_p;
+                // No backtracked step reduced the residual: the iteration is stuck.
+                return (f64::NAN, f64::NAN);
             }
             let dl_deg = (alpha * step_l * self.coeffs.long_scale).abs();
             let dp_deg = (alpha * step_p * self.coeffs.lat_scale).abs();

@@ -1171,3 +1171,26 @@ fn datum_shifted_0_360_bounds_are_never_inverted() {
     let b = nad27.wgs84_bounds_affine(&p2c, 20, 20);
     assert!(b[0] <= b[2] && b[0] < -150.0 && b[2] < -140.0, "{b:?}");
 }
+
+#[test]
+fn iterative_inverses_converge_or_return_nan() {
+    // Valid inputs must still round-trip (convergence checks must not reject good iterates).
+    for code in [3395u16, 6933, 4277, 4267] {
+        let crs = CrsModel::from_epsg(code).unwrap();
+        for (lon, lat) in [(0.0, 0.0), (-122.4, 37.8), (151.2, -33.9), (10.0, 85.0)] {
+            if let Some((x, y)) = CrsModel::Geographic.transform_point(&crs, lon, lat) {
+                let (blon, blat) = crs.to_lonlat_deg(x, y);
+                assert!(
+                    (blon - lon).abs() < 1e-6 && (blat - lat).abs() < 1e-6,
+                    "{code}"
+                );
+            }
+        }
+    }
+    // Non-finite input never yields a finite "converged" answer.
+    for code in [3395u16, 6933, 4267] {
+        let crs = CrsModel::from_epsg(code).unwrap();
+        let (lon, lat) = crs.to_lonlat_deg(f64::NAN, f64::NAN);
+        assert!(lon.is_nan() && lat.is_nan(), "{code}");
+    }
+}

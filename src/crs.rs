@@ -2413,15 +2413,20 @@ fn world_mercator_inverse(x: f64, y: f64) -> (f64, f64) {
     let lon_deg = (x / A).to_degrees();
     let ts = (-y / A).exp();
     let mut phi = std::f64::consts::FRAC_PI_2 - 2.0 * ts.atan();
+    let mut last = f64::INFINITY;
     for _ in 0..8 {
         let con = E * phi.sin();
         let next = std::f64::consts::FRAC_PI_2
             - 2.0 * (ts * ((1.0 - con) / (1.0 + con)).powf(0.5 * E)).atan();
-        if (next - phi).abs() < 1e-13 {
-            phi = next;
+        last = (next - phi).abs();
+        phi = next;
+        if last < 1e-13 {
             break;
         }
-        phi = next;
+    }
+    // NaN (non-finite input) also fails this test.
+    if last.is_nan() || last >= 1e-9 {
+        return (f64::NAN, f64::NAN);
     }
     (lon_deg, phi.to_degrees())
 }

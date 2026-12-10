@@ -189,13 +189,18 @@ impl EqualEarth {
         }
         let y_clamped = y.clamp(-y_max, y_max);
         let mut theta = (y_clamped / Self::A1).clamp(-THETA_MAX, THETA_MAX);
+        let mut last = f64::INFINITY;
         for _ in 0..10 {
             let (p, dp) = Self::poly(theta);
             let dt = (p - y_clamped) / dp;
             theta -= dt;
-            if dt.abs() < 1e-13 {
+            last = dt.abs();
+            if last < 1e-13 {
                 break;
             }
+        }
+        if last.is_nan() || last >= 1e-9 {
+            return (f64::NAN, f64::NAN);
         }
         theta = theta.clamp(-THETA_MAX, THETA_MAX);
         let (_, df) = Self::poly(theta);
@@ -270,6 +275,7 @@ impl Mollweide {
             let half_delta_sin = (0.5 * delta).sin();
             let rhs = 2.0 * std::f64::consts::PI * half_delta_sin * half_delta_sin;
             let mut eps = (0.75 * rhs).cbrt();
+            let mut last = f64::INFINITY;
             for _ in 0..20 {
                 let u = 2.0 * eps;
                 let f = if u < 1e-2 {
@@ -281,13 +287,18 @@ impl Mollweide {
                 let s_eps = eps.sin();
                 let df = 4.0 * s_eps * s_eps;
                 if df == 0.0 {
+                    last = 0.0;
                     break;
                 }
                 let deps = (f - rhs) / df;
                 eps -= deps;
-                if deps.abs() <= 1e-15 * eps.max(1e-15) {
+                last = deps.abs();
+                if last <= 1e-15 * eps.max(1e-15) {
                     break;
                 }
+            }
+            if last.is_nan() || last >= 1e-9 {
+                return (f64::NAN, f64::NAN);
             }
             eps = eps.clamp(0.0, std::f64::consts::FRAC_PI_2);
             let (sin_e, cos_e) = eps.sin_cos();
@@ -296,18 +307,24 @@ impl Mollweide {
             // Solve 2*theta + sin(2*theta) = pi * sin(lat) via Newton-Raphson.
             let k = std::f64::consts::PI * lat.sin();
             let mut theta = lat;
+            let mut last = f64::INFINITY;
             for _ in 0..20 {
                 let two_theta = 2.0 * theta;
                 let (s2, c2) = two_theta.sin_cos();
                 let denom = 1.0 + c2;
                 if denom.abs() < 1e-15 {
+                    last = 0.0;
                     break;
                 }
                 let dtheta = (two_theta + s2 - k) / (2.0 * denom);
                 theta -= dtheta;
-                if dtheta.abs() < 1e-14 {
+                last = dtheta.abs();
+                if last < 1e-14 {
                     break;
                 }
+            }
+            if last.is_nan() || last >= 1e-9 {
+                return (f64::NAN, f64::NAN);
             }
             theta = theta.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
             theta.sin_cos()
