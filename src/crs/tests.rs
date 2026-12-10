@@ -1132,3 +1132,14 @@ fn try_transform_bbox_reports_failure_reasons() {
         })
     ));
 }
+
+#[test]
+fn with_linear_unit_rejects_invalid_units() {
+    let utm = CrsModel::from_epsg(32610).unwrap();
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(utm.clone().with_linear_unit(bad), utm);
+        assert!(utm.clone().try_with_linear_unit(bad).is_none());
+    }
+    let km = utm.clone().try_with_linear_unit(1000.0).unwrap();
+    assert_eq!(km, utm.with_linear_unit(1000.0));
+}

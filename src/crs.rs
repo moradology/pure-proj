@@ -727,8 +727,21 @@ impl CrsModel {
 
     /// Return a copy of this CRS rescaled to `new_unit` metres per projected coordinate unit,
     /// converting `false_easting` and `false_northing` proportionally. Geographic and rotated-pole
-    /// CRSes are returned unchanged.
+    /// CRSes are returned unchanged. A non-finite or non-positive `new_unit` leaves the CRS
+    /// unchanged; use [`Self::try_with_linear_unit`] to detect that case.
     pub fn with_linear_unit(self, new_unit: f64) -> Self {
+        if !(new_unit.is_finite() && new_unit > 0.0) {
+            return self;
+        }
+        self.with_linear_unit_unchecked(new_unit)
+    }
+
+    /// Like [`Self::with_linear_unit`], but returns `None` if `new_unit` is not finite and positive.
+    pub fn try_with_linear_unit(self, new_unit: f64) -> Option<Self> {
+        (new_unit.is_finite() && new_unit > 0.0).then(|| self.with_linear_unit_unchecked(new_unit))
+    }
+
+    fn with_linear_unit_unchecked(self, new_unit: f64) -> Self {
         let scale = |fe: &mut f64, fn_: &mut f64, old_unit: &mut f64| {
             let ratio = *old_unit / new_unit;
             *fe *= ratio;
@@ -754,11 +767,11 @@ impl CrsModel {
                         Self::$V(p)
                     })+
                     Self::DatumShifted { inner, helmert } => Self::DatumShifted {
-                        inner: Box::new(inner.with_linear_unit(new_unit)),
+                        inner: Box::new(inner.with_linear_unit_unchecked(new_unit)),
                         helmert,
                     },
                     Self::GridShifted { inner, grid, helmert, strict } => Self::GridShifted {
-                        inner: Box::new(inner.with_linear_unit(new_unit)),
+                        inner: Box::new(inner.with_linear_unit_unchecked(new_unit)),
                         grid,
                         helmert,
                         strict,
