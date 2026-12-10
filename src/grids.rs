@@ -414,6 +414,18 @@ impl<const K: usize> Grid<K> {
 /// Offsets are stored east- and north-positive in degrees, whatever the file's units and sign
 /// convention were. The grid is bound to its source datum, so it can only be attached to a CRS
 /// on that datum (see [`crate::CrsModel::with_shift_grid`]).
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::grids::{DatumCode, GridLattice, ShiftGrid};
+///
+/// let lattice = GridLattice::new(-10.0, 50.0, 1.0, 1.0, 3, 3, true)?;
+/// let grid = ShiftGrid::new(lattice, DatumCode::NAD27, vec![0.001; 9], vec![-0.002; 9])?;
+/// let (lon, lat) = grid.forward(-9.5, 49.5).unwrap();
+/// assert!((lon - (-9.499)).abs() < 1e-12 && (lat - 49.498).abs() < 1e-12);
+/// # Ok::<(), pure_proj::CrsError>(())
+/// ```
 #[derive(Clone)]
 pub struct ShiftGrid {
     grid: Grid<2>,

@@ -642,7 +642,7 @@ fn wkt1_projcs_linear_units_metre_us_ft_intl_ft_and_km() {
     validate_wkt_against_epsg(&wkt_intl_ft, 2992, &m2992).unwrap();
 
     // Kilometres (1000.0 m) on a custom TM model
-    let mut tm_km = TransverseMercator::new(Ellipsoid::WGS84, 9.0, 0.0, 0.9996, 500.0, 0.0);
+    let mut tm_km = TransverseMercator::new(Ellipsoid::WGS84, 0.0, 9.0, 0.9996, 500.0, 0.0);
     tm_km.unit = 1000.0;
     let model_km = CrsModel::new(Projection::TransverseMercator(tm_km));
     let wkt_km = r#"

@@ -317,6 +317,29 @@ const MAX_STEP: f64 = 0.5;
 const INVERSE_PIXEL_TOL: f64 = 0.01;
 
 /// Pure-Rust RPC00B sensor model wrapping [`RpcCoeffs`].
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::sensor::{RpcCoeffs, RpcModel};
+///
+/// let mut samp_num = [0.0; 20];
+/// let mut line_num = [0.0; 20];
+/// let mut den = [0.0; 20];
+/// samp_num[1] = 1.0; // samp = lon
+/// line_num[2] = 1.0; // line = lat
+/// den[0] = 1.0;
+/// let model = RpcModel::new(RpcCoeffs {
+///     err_bias: 0.0, err_rand: 0.0,
+///     line_off: 0.0, samp_off: 0.0, lat_off: 0.0, long_off: 0.0, height_off: 0.0,
+///     line_scale: 1.0, samp_scale: 1.0, lat_scale: 1.0, long_scale: 1.0, height_scale: 1.0,
+///     line_num_coeff: line_num, line_den_coeff: den,
+///     samp_num_coeff: samp_num, samp_den_coeff: den,
+///     pixel_is_area: false,
+/// })?;
+/// assert_eq!(model.forward_lonlat_h(0.25, -0.5, 0.0), (0.25, -0.5));
+/// # Ok::<(), pure_proj::CrsError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct RpcModel {
     coeffs: RpcCoeffs,

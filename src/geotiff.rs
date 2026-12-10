@@ -187,6 +187,19 @@ impl GeoKeys {
     /// datum is WGS84 or one that agrees with it to about two metres (NAD83,
     /// ETRS89, GDA94 and similar). A file on NAD27 or OSGB36 would otherwise be
     /// drawn tens to hundreds of metres out of place with no warning.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pure_proj::geotiff::GeoKeys;
+    ///
+    /// let mut keys = GeoKeys::default();
+    /// keys.model_type = Some(1);
+    /// keys.projected_cs_type = Some(32610);
+    /// let crs = keys.to_crs_model()?;
+    /// assert_eq!(crs.epsg(), Some(32610));
+    /// # Ok::<(), pure_proj::geotiff::GeoKeyError>(())
+    /// ```
     pub fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError> {
         let gk = self;
         let unsupported = |reason: &str| GeoKeyError {

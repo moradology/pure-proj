@@ -202,8 +202,8 @@ fn osgb36_bng_and_helmert_roundtrip() {
     // OSGB36: 52°39'27.2531"N, 1°43'04.5177"E => BNG E = 651409.903 m, N = 313177.270 m
     let bng_tm = TransverseMercator::new(
         Ellipsoid::AIRY_1830,
-        -2.0,
         49.0,
+        -2.0,
         0.999_601_271_7,
         400_000.0,
         -100_000.0,

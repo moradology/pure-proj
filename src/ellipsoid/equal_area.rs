@@ -72,16 +72,16 @@ impl AlbersEqualArea {
         }
     }
 
-    /// Forward Albers Equal-Area Conic projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Albers Equal-Area Conic projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` for non-finite inputs or points outside the cone's real
     /// domain.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        let q = authalic_q(self.e, self.e2, lat.sin());
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        let q = authalic_q(self.e, self.e2, lat_rad.sin());
         let rho = self.a * (self.c - self.n * q).max(0.0).sqrt() / self.n;
-        let theta = self.n * wrap_dlon(lon - self.lon0);
+        let theta = self.n * wrap_dlon(lon_rad - self.lon0);
         let (st, ct) = theta.sin_cos();
         (
             self.false_easting + rho * st / self.unit,
@@ -198,18 +198,18 @@ impl LambertAzimuthalEqualArea {
         }
     }
 
-    /// Forward Lambert Azimuthal Equal-Area projection: geodetic `(lon, lat)` in **radians** ->
-    /// `(easting, northing)` in CRS linear units.
+    /// Forward Lambert Azimuthal Equal-Area projection: geodetic `(lon_rad, lat_rad)` in
+    /// **radians** -> `(easting, northing)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` at the antipodal point or for non-finite inputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        let dlon = wrap_dlon(lon - self.lon0);
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        let dlon = wrap_dlon(lon_rad - self.lon0);
         let (sin_l, cos_l) = dlon.sin_cos();
-        let q = authalic_q(self.e, self.e2, lat.sin());
+        let q = authalic_q(self.e, self.e2, lat_rad.sin());
         let (x, y) = match self.pole {
-            1 if lat == -std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
-            -1 if lat == std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
+            1 if lat_rad == -std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
+            -1 if lat_rad == std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
             1 => {
                 let rho = self.a * (self.qp - q).max(0.0).sqrt();
                 (rho * sin_l, -rho * cos_l)
@@ -335,27 +335,27 @@ impl CylindricalEqualArea {
         }
     }
 
-    /// Forward Cylindrical Equal-Area easting from longitude `lon` in **radians** -> CRS linear units.
+    /// Forward Cylindrical Equal-Area easting from longitude `lon_rad` in **radians** -> CRS linear units.
     #[inline(always)]
-    pub fn forward_x(&self, lon: f64) -> f64 {
-        let dlon = wrap_dlon(lon - self.lon0);
+    pub fn forward_x(&self, lon_rad: f64) -> f64 {
+        let dlon = wrap_dlon(lon_rad - self.lon0);
         self.false_easting + (self.a * self.k0 * dlon) / self.unit
     }
 
-    /// Forward Cylindrical Equal-Area northing from latitude `lat` in **radians** -> CRS linear units.
+    /// Forward Cylindrical Equal-Area northing from latitude `lat_rad` in **radians** -> CRS linear units.
     #[inline(always)]
-    pub fn forward_y(&self, lat: f64) -> f64 {
-        let q = authalic_q(self.e, self.e2, lat.sin());
+    pub fn forward_y(&self, lat_rad: f64) -> f64 {
+        let q = authalic_q(self.e, self.e2, lat_rad.sin());
         self.false_northing + (self.a * q / (2.0 * self.k0)) / self.unit
     }
 
-    /// Forward Cylindrical Equal-Area projection: geodetic `(lon, lat)` in **radians** ->
+    /// Forward Cylindrical Equal-Area projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        (self.forward_x(lon), self.forward_y(lat))
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 
     /// Inverse Cylindrical Equal-Area projection: `(easting, northing)` in CRS linear units ->

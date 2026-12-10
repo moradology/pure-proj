@@ -17,6 +17,12 @@
 //!   [`CrsModel::to_lonlat_deg`], [`Transformer::points`], [`Transformer::points_soa`]) signal
 //!   failure with NaN; everything else returns a [`Result`] with a [`CrsError`] or
 //!   [`TransformError`].
+//! - **Web Mercator latitude clamping:** [`CrsModel::from_lonlat_deg`] clamps `EPSG:3857`
+//!   latitudes to `±85.05112878°` ([`tiles::WEB_MERCATOR_MAX_LAT`]) for tile-matrix use,
+//!   whereas [`Transformer::point`], [`Transformer::points`], and [`Transformer::points_soa`] do
+//!   **not** clamp and project the open interval `(-90°, +90°)` (returning
+//!   [`TransformError::OutsideDestinationDomain`] at `±90°`). Calling both on `lat = 87.0°` in
+//!   `EPSG:3857` returns different `y` coordinates.
 //!
 //! # Where to find things
 //!

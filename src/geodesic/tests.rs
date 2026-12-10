@@ -483,3 +483,22 @@ fn clamp_nonneg_never_returns_negative_zero() {
     let d = geodesic_inverse(0.0, 0.0, 180.0, 0.0).distance_m;
     assert!((d - 20_003_931.458_625).abs() < 1e-3, "{d}");
 }
+
+#[test]
+fn geodesic_inverse_returns_nan_for_non_finite_or_out_of_range_latitudes() {
+    for (lon1, lat1, lon2, lat2) in [
+        (f64::NAN, 0.0, 1.0, 0.0),
+        (0.0, f64::INFINITY, 1.0, 0.0),
+        (0.0, 0.0, 1.0, f64::NEG_INFINITY),
+        (0.0, 95.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0, -90.1),
+    ] {
+        let inv = geodesic_inverse(lon1, lat1, lon2, lat2);
+        assert!(
+            inv.distance_m.is_nan(),
+            "expected NaN for ({lon1},{lat1})->({lon2},{lat2})"
+        );
+        assert!(inv.azi1_deg.is_nan());
+        assert!(inv.azi2_deg.is_nan());
+    }
+}

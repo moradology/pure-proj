@@ -126,6 +126,16 @@ impl EdgeBoundsAcc {
 
 /// Walk all four edges of a `[0..width] × [0..height]` raster with `steps` segments per edge,
 /// projecting each sample via `project` and flagging `x` jumps exceeding `jump_threshold`.
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::edge_bounds::walk_edge_bounds;
+///
+/// let acc = walk_edge_bounds(10.0, 20.0, 4, f64::INFINITY, |x, y| Some((x + 1.0, y * 2.0)));
+/// assert!(acc.is_valid());
+/// assert_eq!(acc.bounds(), [1.0, 0.0, 11.0, 40.0]);
+/// ```
 pub fn walk_edge_bounds<F>(
     width: f64,
     height: f64,

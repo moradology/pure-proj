@@ -81,30 +81,30 @@ impl Equirectangular {
         self.rect_a * eval_sin2_series(lat, &self.to_mu)
     }
 
-    /// Forward Equirectangular easting from longitude `lon` in **radians** -> CRS linear units.
+    /// Forward Equirectangular easting from longitude `lon_rad` in **radians** -> CRS linear units.
     #[inline(always)]
-    pub fn forward_x(&self, lon: f64) -> f64 {
-        (self.r_parallel * wrap_dlon(lon - self.lon0)) / self.unit + self.false_easting
+    pub fn forward_x(&self, lon_rad: f64) -> f64 {
+        (self.r_parallel * wrap_dlon(lon_rad - self.lon0)) / self.unit + self.false_easting
     }
 
-    /// Forward Equirectangular northing from latitude `lat` in **radians** -> CRS linear units.
+    /// Forward Equirectangular northing from latitude `lat_rad` in **radians** -> CRS linear units.
     #[inline(always)]
-    pub fn forward_y(&self, lat: f64) -> f64 {
+    pub fn forward_y(&self, lat_rad: f64) -> f64 {
         let dy = if self.e2 == 0.0 {
-            self.a * (lat - self.lat0)
+            self.a * (lat_rad - self.lat0)
         } else {
-            self.meridional_arc(lat) - self.m0
+            self.meridional_arc(lat_rad) - self.m0
         };
         dy / self.unit + self.false_northing
     }
 
-    /// Forward Equirectangular (Plate Carrée) projection: geodetic `(lon, lat)` in **radians** ->
-    /// `(x, y)` in CRS linear units.
+    /// Forward Equirectangular (Plate Carrée) projection: geodetic `(lon_rad, lat_rad)` in
+    /// **radians** -> `(x, y)` in CRS linear units.
     ///
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
-    pub fn forward(&self, lon: f64, lat: f64) -> (f64, f64) {
-        (self.forward_x(lon), self.forward_y(lat))
+    pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 
     /// Inverse Equirectangular projection: `(x, y)` in CRS linear units -> geodetic `(lon, lat)`

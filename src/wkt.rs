@@ -568,6 +568,24 @@ impl DeclaredCrs {
 
     /// Extract declared parameters from a PROJJSON object, converting units.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pure_proj::{CrsModel, wkt::DeclaredCrs};
+    ///
+    /// let json = serde_json::json!({
+    ///     "type": "GeographicCRS",
+    ///     "name": "WGS 84",
+    ///     "datum": {
+    ///         "name": "World Geodetic System 1984",
+    ///         "ellipsoid": { "name": "WGS 84", "semi_major_axis": 6378137, "inverse_flattening": 298.257223563 }
+    ///     }
+    /// });
+    /// let declared = DeclaredCrs::from_projjson(&json)?;
+    /// declared.validate_against(&CrsModel::WGS84)?;
+    /// # Ok::<(), pure_proj::CrsError>(())
+    /// ```
+    ///
     /// # Errors
     ///
     /// [`CrsError::Invalid`] when `value` is not a JSON object.

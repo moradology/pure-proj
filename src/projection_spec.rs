@@ -199,6 +199,27 @@ pub enum ProjectionMethod {
 /// `false_easting` and `false_northing` are expressed in the **output CRS linear units**
 /// ([`Self::unit`]). For angular methods (`Geographic`, `RotatedPole`), `unit`,
 /// `false_easting`, and `false_northing` are ignored.
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::{Ellipsoid, LinearUnit};
+/// use pure_proj::projections::{ProjectionMethod, ProjectionSpec};
+///
+/// let spec = ProjectionSpec {
+///     method: ProjectionMethod::TransverseMercator {
+///         lat0_deg: 0.0,
+///         lon0_deg: 9.0,
+///         k0: 0.9996,
+///     },
+///     ellipsoid: Ellipsoid::WGS84,
+///     unit: LinearUnit::METRE,
+///     false_easting: 500_000.0,
+///     false_northing: 0.0,
+/// };
+/// let crs = spec.build(None);
+/// assert_eq!(crs.epsg(), Some(32632));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectionSpec {
     /// Projection method and method-specific parameters.
@@ -240,7 +261,7 @@ impl ProjectionSpec {
                 lon0_deg,
                 k0,
             } => {
-                let mut m = TransverseMercator::new(ellip, lon0_deg, lat0_deg, k0, fe, fn_);
+                let mut m = TransverseMercator::new(ellip, lat0_deg, lon0_deg, k0, fe, fn_);
                 m.unit = unit;
                 Projection::TransverseMercator(m)
             }

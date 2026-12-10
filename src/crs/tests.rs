@@ -845,8 +845,8 @@ fn crs_model_epsg_recovers_canonical_codes() {
     // Custom projection not matching any EPSG entry -> None
     let custom = CrsModel::new(Projection::TransverseMercator(TransverseMercator::new(
         Ellipsoid::WGS84,
-        12.345,
         1.234,
+        12.345,
         0.9997,
         123_456.0,
         654_321.0,
@@ -913,8 +913,8 @@ fn crs_model_from_epsg_and_epsg_roundtrip() {
     // Custom projection has no EPSG code
     let custom = CrsModel::new(Projection::TransverseMercator(TransverseMercator::new(
         Ellipsoid::WGS84,
-        12.345,
         1.234,
+        12.345,
         0.9997,
         123_456.0,
         654_321.0,

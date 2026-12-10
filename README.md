@@ -17,7 +17,7 @@
 |---|---|---|
 | `epsg-extended` | yes | ~135 KB of datum-shifted (Helmert) projected and geographic EPSG tables. Without it, about 3,500 core codes still resolve. |
 | `projjson` | no | `wkt::DeclaredCrs::from_projjson` (pulls in `serde_json`). |
-| `geo-types` | no | `Transformer::{coord, geo_point, rect}` over `geo_types::{Coord, Point, Rect}`. |
+| `geo-types` | no | `Transformer::{coord, coords, geo_point, rect}` and `Bounds` ↔ `geo_types::Rect` conversions. |
 
 The minimum supported Rust version is **1.88**. `wasm32-unknown-unknown` is built in CI with and without default features.
 

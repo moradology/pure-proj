@@ -217,6 +217,20 @@ fn crs_model_from_str_display_geokeys_and_traits() {
         crate::tiles::TileCoord::new(5, 10, 12).unwrap().to_string(),
         "5/10/12"
     );
+
+    // ground_resolution_m returns Some(res) on valid points and None on failure
+    let gsd = CrsModel::WGS84
+        .ground_resolution_m((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
+        .unwrap();
+    assert!((gsd - 110_574.388).abs() < 1.0, "{gsd}");
+    assert_eq!(
+        CrsModel::WGS84.ground_resolution_m((f64::NAN, 0.0), (1.0, 0.0), (0.0, 1.0)),
+        None
+    );
+    assert_eq!(
+        CrsModel::WGS84.ground_resolution_m((0.0, 95.0), (1.0, 95.0), (0.0, 96.0)),
+        None
+    );
 }
 
 fn assert_batch_parity(

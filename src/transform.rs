@@ -19,6 +19,19 @@ use crate::{Bounds, CrsError, CrsModel, TransformError};
 /// Coordinates are in each CRS's native units: degrees for geographic and rotated-pole CRSs,
 /// the CRS linear unit for projected ones, always in `(x, y)` / `(lon, lat)` order. Whether the
 /// two CRSs are identical is decided once, at construction.
+///
+/// # Examples
+///
+/// ```
+/// use pure_proj::Transformer;
+///
+/// let to_utm = Transformer::from_epsg(4326, 32632)?;
+/// let (x, y) = to_utm.point(9.0, 45.0)?;
+/// assert!((x - 500_000.0).abs() < 1e-6);
+/// let (lon, lat) = to_utm.inverse().point(x, y)?;
+/// assert!((lon - 9.0).abs() < 1e-9 && (lat - 45.0).abs() < 1e-9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Transformer<S = CrsModel, D = CrsModel> {
     src: S,
@@ -380,6 +393,18 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// returns how many succeeded.
     ///
     /// Uses the same hoisted, zero-allocation batch engine as [`Self::points`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pure_proj::Transformer;
+    ///
+    /// let t = Transformer::from_epsg(4326, 32632)?;
+    /// let mut pts = [geo_types::coord! { x: 9.0, y: 45.0 }];
+    /// assert_eq!(t.coords(&mut pts), 1);
+    /// assert!((pts[0].x - 500_000.0).abs() < 1e-6);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[inline]
     pub fn coords(&self, coords: &mut [geo_types::Coord<f64>]) -> usize {
         batch::transform_coords(&self.as_borrowed(), coords)
