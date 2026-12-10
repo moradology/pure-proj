@@ -1944,9 +1944,21 @@ impl CrsModel {
             8
         };
 
+        // Datum-shifted `0..360` grids: keep shifted samples in the raster's own longitude
+        // domain so a footprint straddling 180° stays contiguous instead of splitting at the seam.
+        // Shifted samples can land a hair outside the nominal domain edge, so re-centre on the
+        // raster's mid-longitude rather than wrapping at a hard edge.
+        let lon_center = (self.is_geographic()
+            && self.lon_domain(pixel_to_crs, width).wrap_lo.is_some())
+        .then(|| 0.5 * (pixel_to_crs.forward(0.0, 0.0).0 + pixel_to_crs.forward(w, 0.0).0));
         let sample_pt = |col: f64, row: f64| -> Option<(f64, f64)> {
             let (sx, sy) = pixel_to_crs.forward(col, row);
-            Some(self.to_lonlat_deg(sx, sy))
+            let (lon, lat) = self.to_lonlat_deg(sx, sy);
+            let lon = match lon_center {
+                Some(c) if lon.is_finite() => c + (lon - c + 180.0).rem_euclid(360.0) - 180.0,
+                _ => lon,
+            };
+            Some((lon, lat))
         };
 
         let mut acc = walk_edge_bounds(w, h, steps, 180.0, sample_pt);
@@ -2025,9 +2037,9 @@ impl CrsModel {
                 return [-180.0, acc.min_y, 180.0, acc.max_y];
             } else if acc.min_x >= 180.0 {
                 return [acc.min_x - 360.0, acc.min_y, acc.max_x - 360.0, acc.max_y];
-            } else if acc.max_x > 180.0 {
-                return [acc.min_x, acc.min_y, acc.max_x - 360.0, acc.max_y];
             }
+            // Regions straddling 180° keep native (non-inverted) degrees, matching the
+            // unshifted WGS84 path above.
         }
 
         acc.bounds()

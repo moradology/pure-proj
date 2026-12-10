@@ -1143,3 +1143,31 @@ fn with_linear_unit_rejects_invalid_units() {
     let km = utm.clone().try_with_linear_unit(1000.0).unwrap();
     assert_eq!(km, utm.with_linear_unit(1000.0));
 }
+
+#[test]
+fn datum_shifted_0_360_bounds_are_never_inverted() {
+    let nad27 = CrsModel::from_epsg(4267).unwrap();
+    // 0..360-style raster straddling 180° (170..190), 1° pixels.
+    let p2c = crate::Affine2D {
+        a: 1.0,
+        b: 0.0,
+        c: 170.0,
+        d: 0.0,
+        e: -1.0,
+        f: 50.0,
+    };
+    let b = nad27.wgs84_bounds_affine(&p2c, 20, 20);
+    assert!(b[0] <= b[2], "inverted bbox {b:?}");
+    assert!(b[0] > 169.0 && b[2] > 189.0, "{b:?}");
+    // Wholly east of 180°: canonicalised into [-180, 180].
+    let p2c = crate::Affine2D {
+        a: 1.0,
+        b: 0.0,
+        c: 200.0,
+        d: 0.0,
+        e: -1.0,
+        f: 50.0,
+    };
+    let b = nad27.wgs84_bounds_affine(&p2c, 20, 20);
+    assert!(b[0] <= b[2] && b[0] < -150.0 && b[2] < -140.0, "{b:?}");
+}
