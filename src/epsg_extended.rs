@@ -6,7 +6,7 @@
 //! The ~135 KB extended tables (`crate::epsg_extended_table`) are compiled only with the
 //! default-on `epsg-extended` Cargo feature. Without it every lookup returns `None` / `false`.
 
-use crate::crs::{CrsModel, build_projected_model_in_crs_units};
+use crate::crs::{CrsModel, Projection, build_projected_model_in_crs_units};
 use crate::ellipsoid::{Ellipsoid, HelmertTransform};
 use crate::epsg::unit_metres;
 #[cfg(feature = "epsg-extended")]
@@ -102,12 +102,7 @@ fn expand_helmert(ellip: Ellipsoid, shift_idx: u16) -> HelmertTransform {
     )
 }
 
-/// Look up an extended projected EPSG code, returning `(CrsModel, unit_id)`.
-pub(crate) fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
-    let idx = EXTENDED_PROJ_TABLE
-        .binary_search_by_key(&code, |d| d.code)
-        .ok()?;
-    let def = EXTENDED_PROJ_TABLE[idx];
+fn build_projected(def: ExtendedProjDef) -> CrsModel {
     let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
     let ellip = Ellipsoid::new(a, rf);
     let unit = unit_metres(def.unit);
@@ -117,12 +112,26 @@ pub(crate) fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
         def.method, ellip, unit, &p,
     ));
 
-    let model = if def.shift_idx == SHIFT_NONE {
+    if def.shift_idx == SHIFT_NONE {
         inner
     } else {
         inner.with_helmert(expand_helmert(ellip, def.shift_idx))
-    };
-    Some((model, def.unit))
+    }
+}
+
+/// Look up an extended projected EPSG code, returning `(CrsModel, unit_id)`.
+pub(crate) fn lookup_projected(code: u16) -> Option<(CrsModel, u8)> {
+    let idx = EXTENDED_PROJ_TABLE
+        .binary_search_by_key(&code, |d| d.code)
+        .ok()?;
+    let def = EXTENDED_PROJ_TABLE[idx];
+    Some((build_projected(def), def.unit))
+}
+
+fn build_geographic(def: ExtendedGcsDef) -> CrsModel {
+    let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
+    let ellip = Ellipsoid::new(a, rf);
+    CrsModel::WGS84.with_helmert(expand_helmert(ellip, def.shift_idx))
 }
 
 /// Look up an extended datum-shifted geographic 2D EPSG code.
@@ -130,10 +139,7 @@ pub(crate) fn lookup_geographic(code: u16) -> Option<CrsModel> {
     let idx = EXTENDED_GCS_TABLE
         .binary_search_by_key(&code, |d| d.code)
         .ok()?;
-    let def = EXTENDED_GCS_TABLE[idx];
-    let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
-    let ellip = Ellipsoid::new(a, rf);
-    Some(CrsModel::WGS84.with_helmert(expand_helmert(ellip, def.shift_idx)))
+    Some(build_geographic(EXTENDED_GCS_TABLE[idx]))
 }
 
 /// Every extended projected and geographic EPSG code.
@@ -179,21 +185,76 @@ pub(crate) fn lookup_proj_params(code: u16) -> Option<(ExtMethod, f64, f64, [f64
 }
 
 /// Reverse lookup from a [`CrsModel`] to its lowest matching extended EPSG code, if any.
+#[cfg(all(test, feature = "epsg-extended"))]
 pub(crate) fn reverse_lookup(model: &CrsModel) -> Option<u16> {
-    if model.is_geographic() {
-        for def in EXTENDED_GCS_TABLE {
-            if lookup_geographic(def.code).as_ref() == Some(model) {
+    reverse_lookup_parts(model.projection(), model.helmert())
+}
+
+/// Reverse lookup from `(projection, helmert)` to its lowest matching extended EPSG code, if any.
+pub(crate) fn reverse_lookup_parts(
+    proj: &Projection,
+    helmert: Option<&HelmertTransform>,
+) -> Option<u16> {
+    if matches!(proj, Projection::Geographic) {
+        let target = helmert?;
+        for &def in EXTENDED_GCS_TABLE {
+            let (a, rf) = EXTENDED_ELLIPSOIDS[def.ell_idx as usize];
+            if &expand_helmert(Ellipsoid::new(a, rf), def.shift_idx) == target {
                 return Some(def.code);
             }
         }
         return None;
     }
-    for def in EXTENDED_PROJ_TABLE {
-        if lookup_projected(def.code).is_some_and(|(m, _)| &m == model) {
+    let has_shift = helmert.is_some();
+    let model_unit = proj.linear_unit().metres();
+    for &def in EXTENDED_PROJ_TABLE {
+        if has_shift != (def.shift_idx != SHIFT_NONE) {
+            continue;
+        }
+        if !proj_matches_method(proj, def.method) {
+            continue;
+        }
+        if (unit_metres(def.unit) - model_unit).abs() > 1e-12 {
+            continue;
+        }
+        let cand = build_projected(def);
+        if cand.projection() == proj && cand.helmert() == helmert {
             return Some(def.code);
         }
     }
     None
+}
+
+#[inline]
+fn proj_matches_method(proj: &Projection, method: ExtMethod) -> bool {
+    matches!(
+        (proj, method),
+        (Projection::TransverseMercator(_), ExtMethod::Tm)
+            | (
+                Projection::LambertConformalConic(_),
+                ExtMethod::Lcc2sp | ExtMethod::Lcc1sp
+            )
+            | (Projection::Albers(_), ExtMethod::Albers)
+            | (
+                Projection::PolarStereographic(_),
+                ExtMethod::PolarTs | ExtMethod::PolarK
+            )
+            | (Projection::Laea(_), ExtMethod::Laea)
+            | (Projection::Sinusoidal(_), ExtMethod::Sinusoidal)
+            | (Projection::CylindricalEqualArea(_), ExtMethod::Cea)
+            | (Projection::EqualEarth(_), ExtMethod::EqualEarth)
+            | (
+                Projection::HotineObliqueMercator(_),
+                ExtMethod::OmercA | ExtMethod::OmercB
+            )
+            | (
+                Projection::Mercator(_),
+                ExtMethod::Merc1sp | ExtMethod::Merc2sp
+            )
+            | (Projection::Equirectangular(_), ExtMethod::Eqc)
+            | (Projection::ObliqueStereographic(_), ExtMethod::ObliqueStere)
+            | (Projection::SwissObliqueMercator(_), ExtMethod::Somerc)
+    )
 }
 
 #[cfg(all(test, feature = "epsg-extended"))]

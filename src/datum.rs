@@ -110,8 +110,23 @@ pub(crate) fn normalize_label(s: &str) -> String {
 }
 
 fn normalize_cf_name(s: &str) -> String {
-    let replaced = s.trim().to_ascii_lowercase().replace(['_', '-', '/'], " ");
-    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = true;
+    for ch in s.chars() {
+        if ch.is_whitespace() || matches!(ch, '_' | '-' | '/') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

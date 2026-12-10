@@ -438,6 +438,7 @@ impl Projection {
     }
 
     /// Checked [`Self::inverse_deg`] that distinguishes non-convergence from domain failures.
+    #[inline]
     pub(crate) fn try_inverse_deg(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
         let failure = |e: InverseFailure| match e {
             InverseFailure::NotConverged => TransformError::NotConverged,
@@ -467,8 +468,9 @@ impl Projection {
         }
         let (x, y) = match self {
             Self::WebMercator => return lonlat_deg_to_mercator_checked(lon_deg, lat_deg),
-            Self::WorldMercator => Mercator::new_1sp(Ellipsoid::WGS84, 0.0, 1.0, 0.0, 0.0)
-                .forward(lon_deg.to_radians(), lat_deg.to_radians()),
+            Self::WorldMercator => {
+                Mercator::WORLD_MERCATOR.forward(lon_deg.to_radians(), lat_deg.to_radians())
+            }
             other => other.forward_deg(lon_deg, lat_deg),
         };
         (x.is_finite() && y.is_finite()).then_some((x, y))
@@ -546,6 +548,7 @@ impl DatumBridge {
             .unwrap_or((f64::NAN, f64::NAN))
     }
 
+    #[inline]
     pub(crate) fn try_to_wgs84(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
         match self {
             Self::Wgs84 => Ok((lon, lat)),
@@ -563,6 +566,7 @@ impl DatumBridge {
         }
     }
 
+    #[inline]
     pub(crate) fn try_wgs84_to_local(
         &self,
         lon: f64,
@@ -713,15 +717,13 @@ impl CrsModel {
     /// Fast-paths `4326`, `3857`, `3395`, and the 120 WGS84 UTM zones, then checks the special
     /// datum-shifted codes and the built-in projected tables. `None` for custom projections.
     pub fn epsg(&self) -> Option<u32> {
-        if let DatumBridge::Grid { .. } = self.datum {
-            return self.clone().without_shift_grid().epsg();
-        }
-        let code = match (&self.proj, &self.datum) {
-            (Projection::Geographic, DatumBridge::Wgs84) => Some(4326),
-            (Projection::WebMercator, DatumBridge::Wgs84) => Some(3857),
-            (Projection::WorldMercator, DatumBridge::Wgs84) => Some(3395),
-            (Projection::TransverseMercator(tm), DatumBridge::Wgs84) => {
-                utm_wgs84_epsg(tm).or_else(|| lookup_epsg_table(self))
+        let helmert = self.datum.helmert();
+        let code = match (&self.proj, helmert) {
+            (Projection::Geographic, None) => Some(4326),
+            (Projection::WebMercator, None) => Some(3857),
+            (Projection::WorldMercator, None) => Some(3395),
+            (Projection::TransverseMercator(tm), None) => {
+                utm_wgs84_epsg(tm).or_else(|| lookup_epsg_table(&self.proj))
             }
             (
                 Projection::LambertConformalConic(_)
@@ -732,16 +734,15 @@ impl CrsModel {
                 | Projection::CylindricalEqualArea(_)
                 | Projection::EqualEarth(_)
                 | Projection::HotineObliqueMercator(_),
-                DatumBridge::Wgs84,
-            ) => lookup_epsg_table(self),
-            (Projection::Equirectangular(_) | Projection::Mercator(_), DatumBridge::Wgs84)
-            | (_, DatumBridge::Helmert(_)) => {
-                lookup_special_epsg(self).or_else(|| crate::epsg_extended::reverse_lookup(self))
+                None,
+            ) => lookup_epsg_table(&self.proj),
+            (Projection::Equirectangular(_) | Projection::Mercator(_), None) | (_, Some(_)) => {
+                lookup_special_epsg(&self.proj, helmert)
+                    .or_else(|| crate::epsg_extended::reverse_lookup_parts(&self.proj, helmert))
             }
-            (
-                Projection::ObliqueStereographic(_) | Projection::SwissObliqueMercator(_),
-                DatumBridge::Wgs84,
-            ) => crate::epsg_extended::reverse_lookup(self),
+            (Projection::ObliqueStereographic(_) | Projection::SwissObliqueMercator(_), None) => {
+                crate::epsg_extended::reverse_lookup_parts(&self.proj, None)
+            }
             _ => None,
         };
         code.map(u32::from)
@@ -927,6 +928,7 @@ impl CrsModel {
 
     /// Raw inverse map from this CRS's `(x, y)` to WGS84 `(lon_deg, lat_deg)`, with longitude
     /// normalised into `[-180, 180]`. Failures come back as NaN.
+    #[inline]
     pub fn to_lonlat_deg(&self, x: f64, y: f64) -> (f64, f64) {
         let (lon, lat) = self.proj.inverse_deg(x, y);
         let (lon, lat) = match &self.datum {
@@ -949,6 +951,7 @@ impl CrsModel {
     }
 
     /// Checked inverse to WGS84 degrees.
+    #[inline]
     pub(crate) fn to_lonlat_deg_checked(
         &self,
         x: f64,
@@ -964,6 +967,7 @@ impl CrsModel {
     }
 
     /// Checked forward from WGS84 degrees.
+    #[inline]
     pub(crate) fn lonlat_deg_to_crs_checked(
         &self,
         lon_deg: f64,
@@ -1760,13 +1764,13 @@ fn utm_wgs84_epsg(tm: &TransverseMercator) -> Option<u16> {
     }
 }
 
-/// Reverse-lookup a projected `CrsModel` in the built-in EPSG table.
-fn lookup_epsg_table(model: &CrsModel) -> Option<u16> {
+/// Reverse-lookup a WGS84-datum projected [`Projection`] in the built-in EPSG table.
+fn lookup_epsg_table(proj: &Projection) -> Option<u16> {
     use crate::epsg_table::{EPSG_TABLE, expand_entry};
-    let model_unit = model.linear_unit().metres();
+    let model_unit = proj.linear_unit().metres();
     for &entry in EPSG_TABLE {
         let method_matches = matches!(
-            (model.projection(), entry.method()),
+            (proj, entry.method()),
             (Projection::TransverseMercator(_), Method::Tm)
                 | (
                     Projection::LambertConformalConic(_),
@@ -1792,7 +1796,8 @@ fn lookup_epsg_table(model: &CrsModel) -> Option<u16> {
         if (unit_metres(entry.unit()) - model_unit).abs() > 1e-12 {
             continue;
         }
-        if expand_entry(entry).to_model() == *model {
+        let cand = expand_entry(entry).to_model();
+        if cand.projection() == proj && cand.helmert().is_none() {
             return Some(entry.code);
         }
     }
@@ -1811,22 +1816,22 @@ pub(crate) const SPECIAL_EPSG_CODES: &[u16] = &[
 ];
 
 /// Reverse-lookup well-known special projected and datum-shifted EPSG codes.
-fn lookup_special_epsg(model: &CrsModel) -> Option<u16> {
+fn lookup_special_epsg(proj: &Projection, helmert: Option<&HelmertTransform>) -> Option<u16> {
+    let matches = |cand: &CrsModel| cand.projection() == proj && cand.helmert() == helmert;
+    if matches!(proj, Projection::Geographic) {
+        return SPECIAL_GEOGRAPHIC
+            .iter()
+            .copied()
+            .filter(|&c| c != 4149)
+            .find(|&code| well_known_special_geographic_epsg(code).is_some_and(|m| matches(&m)));
+    }
     for &code in SPECIAL_PROJECTED {
-        if well_known_special_projected_epsg(code).as_ref() == Some(model) {
+        if well_known_special_projected_epsg(code).is_some_and(|m| matches(&m)) {
             return Some(code);
         }
     }
-    for code in 26701..=26723 {
-        if well_known_special_projected_epsg(code).as_ref() == Some(model) {
-            return Some(code);
-        }
-    }
-    SPECIAL_GEOGRAPHIC
-        .iter()
-        .copied()
-        .filter(|&c| c != 4149)
-        .find(|&code| well_known_special_geographic_epsg(code).as_ref() == Some(model))
+    (26701..=26723)
+        .find(|&code| well_known_special_projected_epsg(code).is_some_and(|m| matches(&m)))
 }
 
 #[cfg(test)]

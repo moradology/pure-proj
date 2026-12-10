@@ -46,6 +46,66 @@ fn points_marks_failures_with_nan_and_counts_successes() {
 }
 
 #[test]
+fn points_fast_paths_match_point_bit_for_bit() {
+    let wgs = CrsModel::WGS84;
+    let merc = CrsModel::WEB_MERCATOR;
+    let utm = CrsModel::from_epsg(32632).unwrap();
+    let lcc = CrsModel::from_epsg(2154).unwrap();
+    let pairs = [
+        (&wgs, &wgs),
+        (&merc, &merc),
+        (&wgs, &merc),
+        (&merc, &wgs),
+        (&wgs, &utm),
+        (&utm, &wgs),
+        (&merc, &utm),
+        (&utm, &merc),
+        (&wgs, &lcc),
+    ];
+    let samples = [
+        [0.0, 0.0],
+        [9.0, 45.0],
+        [185.0, 10.0],
+        [0.0, 90.0],
+        [0.0, 95.0],
+        [500_000.0, 4_982_950.4],
+        [1_000_000.0, 5_600_000.0],
+        [f64::NAN, 0.0],
+        [f64::INFINITY, 0.0],
+    ];
+    for (src, dst) in pairs {
+        let t = src.transformer_to(dst);
+        let mut batch = samples;
+        let ok = t.points(&mut batch);
+        let mut expected_ok = 0;
+        for (input, got) in samples.iter().zip(batch.iter()) {
+            match t.point(input[0], input[1]) {
+                Ok((ex, ey)) => {
+                    expected_ok += 1;
+                    assert_eq!(
+                        got[0].to_bits(),
+                        ex.to_bits(),
+                        "{src:?} -> {dst:?} {input:?}"
+                    );
+                    assert_eq!(
+                        got[1].to_bits(),
+                        ey.to_bits(),
+                        "{src:?} -> {dst:?} {input:?}"
+                    );
+                }
+                Err(_) => {
+                    assert!(
+                        got[0].is_nan() && got[1].is_nan(),
+                        "{src:?} -> {dst:?} {input:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(ok, expected_ok);
+    }
+}
+
+#[test]
 fn bounds_normalises_corner_order_and_rejects_bad_boxes() {
     let wgs = CrsModel::WGS84;
     let t = wgs.transformer_to(&wgs);

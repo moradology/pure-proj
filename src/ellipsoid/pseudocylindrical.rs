@@ -67,6 +67,7 @@ impl Sinusoidal {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the sinusoidal lobe (`|Δlon| > π`, `|lat| > π/2`)
     /// or for non-finite inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let x = (easting - self.false_easting) * self.unit;
         let y = (northing - self.false_northing) * self.unit;
@@ -180,12 +181,14 @@ impl EqualEarth {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the Equal Earth lobe, for non-finite inputs, or
     /// when the latitude iteration fails to converge.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         self.try_inverse(easting, northing)
             .unwrap_or((f64::NAN, f64::NAN))
     }
 
     /// [`Self::inverse`] distinguishing a domain failure from non-convergence.
+    #[inline]
     pub(crate) fn try_inverse(
         &self,
         easting: f64,
@@ -358,6 +361,7 @@ impl Mollweide {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the Mollweide ellipse (`|y| > √2 R` or
     /// `|Δlon| > π`) or for non-finite inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         if !easting.is_finite() || !northing.is_finite() {
             return (f64::NAN, f64::NAN);

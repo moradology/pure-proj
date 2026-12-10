@@ -251,17 +251,20 @@ impl LonSpan {
     }
 
     /// Eastward angular width in degrees.
+    #[inline]
     pub fn width(self) -> f64 {
         self.width
     }
 
     /// Longitude halfway along the arc, in degrees. The full globe is centered on Greenwich.
+    #[inline]
     pub fn midpoint(self) -> f64 {
         let mid = self.west + self.width / 2.0;
         if mid > 180.0 { mid - 360.0 } else { mid }
     }
 
     /// Whether the arcs overlap, including contact across the ±180° seam.
+    #[inline]
     pub fn intersects(self, other: Self) -> bool {
         Self::distance(self.west, other.west) <= self.width
             || Self::distance(other.west, self.west) <= other.width

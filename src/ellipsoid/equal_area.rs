@@ -94,6 +94,7 @@ impl AlbersEqualArea {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the projection's valid domain or for non-finite
     /// inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
@@ -243,6 +244,7 @@ impl LambertAzimuthalEqualArea {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the projected disk (`rho > 2 * rq`) or for
     /// non-finite inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let x = (easting - self.false_easting) * self.unit / self.a;
         let y = (northing - self.false_northing) * self.unit / self.a;
@@ -361,6 +363,7 @@ impl CylindricalEqualArea {
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside `|Δlon| <= π` or `|sin β| <= 1`, or for non-finite
     /// inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let x = (easting - self.false_easting) * self.unit;
         let y = (northing - self.false_northing) * self.unit;
