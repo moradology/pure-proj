@@ -54,14 +54,42 @@ fn mercator_psi_from_rad(lat_rad: f64) -> f64 {
     ((1.0 + s.abs()) / c).ln().copysign(s)
 }
 
+/// Returns `true` when `(dx * dx + dy * dy).sqrt()` cannot overflow or underflow to zero for
+/// non-zero `(dx, dy)` (exact zero `(0.0, 0.0)` is also allowed).
+#[inline(always)]
+fn safe_hypot_domain(dx: f64, dy: f64) -> bool {
+    let ax = dx.abs();
+    let ay = dy.abs();
+    (ax < 1e100) & (ay < 1e100) & ((ax > 1e-100) | (ay > 1e-100) | ((dx == 0.0) & (dy == 0.0)))
+}
+
+#[inline(always)]
+fn wrap_rad(lon: f64) -> f64 {
+    if lon.abs() > PI {
+        ((lon + PI).rem_euclid(TAU)) - PI
+    } else {
+        lon
+    }
+}
+
+#[inline(always)]
+fn wrap_deg_fast(lon_deg: f64) -> f64 {
+    if lon_deg.abs() > 180.0 {
+        normalize_lon(lon_deg)
+    } else {
+        lon_deg
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Precomputed loop-invariant parameter blocks
+// Precomputed loop-invariant parameter blocks + shared inline kernels
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct TmForwardPre {
     lon0: f64,
     e: f64,
+    small_e: bool,
     alpha: [f64; 4],
     scale: f64,
     fe: f64,
@@ -74,11 +102,42 @@ impl TmForwardPre {
         Self {
             lon0: tm.lon0,
             e: tm.e,
+            small_e: tm.e <= 0.09,
             alpha: tm.alpha,
             scale: (tm.k0 * tm.rect_a) / tm.unit,
             fe: tm.false_easting,
             fn_adj: tm.false_northing - tm.m0 / tm.unit,
         }
+    }
+
+    #[inline(always)]
+    fn project_from_t_dlon(&self, t: f64, dlon: f64) -> (f64, f64) {
+        let (sin_dlon, cos_dlon) = dlon.sin_cos();
+        let xi_p = t.atan2(cos_dlon);
+        let h = (t * t + cos_dlon * cos_dlon).sqrt();
+        let eta_p = ((sin_dlon.abs() + (sin_dlon * sin_dlon + h * h).sqrt()) / h)
+            .ln()
+            .copysign(sin_dlon);
+        let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
+        (
+            self.fe + self.scale * (eta_p + d_eta),
+            self.fn_adj + self.scale * (xi_p + d_xi),
+        )
+    }
+
+    #[inline(always)]
+    fn project_rad(&self, dlon: f64, lat_rad: f64) -> (f64, f64) {
+        let (sin_lat, cos_lat) = lat_rad.sin_cos();
+        let (sinh_u, cosh_u) = if self.small_e {
+            let u = self.e * atanh_small(self.e * sin_lat);
+            sinh_cosh_small(u)
+        } else {
+            let u = self.e * (self.e * sin_lat).atanh();
+            let su = u.sinh();
+            (su, (1.0 + su * su).sqrt())
+        };
+        let t = (sin_lat * cosh_u - sinh_u) / cos_lat;
+        self.project_from_t_dlon(t, dlon)
     }
 }
 
@@ -106,6 +165,26 @@ impl TmInversePre {
             fe: tm.false_easting,
             fn_: tm.false_northing,
         }
+    }
+
+    #[inline(always)]
+    fn unproject_eta_xi(&self, eta: f64, xi: f64) -> (f64, f64) {
+        let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &self.beta);
+        let xi_p = xi - d_xi;
+        let eta_p = eta - d_eta;
+        let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
+        let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
+        let sin_chi = sin_xi_p / cosh_eta_p;
+        let chi = sin_chi.asin();
+        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
+        let lat = eval_sin2_series_from_sc(
+            chi,
+            2.0 * sin_chi * cos_chi,
+            1.0 - 2.0 * sin_chi * sin_chi,
+            &self.delta,
+        );
+        let lon = self.lon0 + sinh_eta_p.atan2(cos_xi_p);
+        (lon, lat)
     }
 }
 
@@ -142,12 +221,18 @@ impl AlbersForwardPre {
     }
 
     #[inline(always)]
-    fn authalic_q(&self, sin_lat: f64) -> f64 {
-        if self.is_sphere {
-            return 2.0 * sin_lat;
-        }
-        let es = self.e * sin_lat;
-        self.one_m_e2 * (sin_lat / (1.0 - es * es) - self.inv_2e * ((1.0 - es) / (1.0 + es)).ln())
+    fn project_from_sin_lat_lon(&self, sin_lat: f64, lon_rad: f64) -> (f64, f64) {
+        let q = if self.is_sphere {
+            2.0 * sin_lat
+        } else {
+            let es = self.e * sin_lat;
+            self.one_m_e2
+                * (sin_lat / (1.0 - es * es) - self.inv_2e * ((1.0 - es) / (1.0 + es)).ln())
+        };
+        let rho_u = self.a_over_n_unit * (self.c - self.n * q).max(0.0).sqrt();
+        let theta = self.n * wrap_dlon(lon_rad - self.lon0);
+        let (st, ct) = theta.sin_cos();
+        (self.fe + rho_u * st, self.fn_plus_rho0 - rho_u * ct)
     }
 }
 
@@ -165,6 +250,7 @@ struct AlbersInversePre {
     fn_: f64,
     unit: f64,
     qp: f64,
+    qp_lim: f64,
     inv_qp: f64,
     beta_coeffs: [f64; 4],
 }
@@ -186,8 +272,31 @@ impl AlbersInversePre {
             fn_: al.false_northing,
             unit: al.unit,
             qp,
+            qp_lim: qp + 1e-12,
             inv_qp: 1.0 / qp,
             beta_coeffs: authalic_beta_from_e2(al.e2),
+        }
+    }
+
+    #[inline(always)]
+    fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let rho = (dx * dx + dy * dy).sqrt();
+        let theta = (self.sign * dx).atan2(self.sign * dy);
+        let dlon = theta * self.inv_n;
+        let rn = rho * self.n_over_a;
+        let q = (self.c - rn * rn) * self.inv_n;
+        if dlon.abs() <= PI + 1e-9 && q.abs() <= self.qp_lim {
+            let lat = lat_from_authalic_q_with_coeffs(
+                self.e,
+                self.e2,
+                q,
+                self.qp,
+                self.inv_qp,
+                &self.beta_coeffs,
+            );
+            Some((self.lon0 + dlon, lat))
+        } else {
+            None
         }
     }
 }
@@ -195,6 +304,7 @@ impl AlbersInversePre {
 #[derive(Clone, Copy)]
 struct LccForwardPre {
     e: f64,
+    small_e: bool,
     lon0: f64,
     n: f64,
     neg_n: f64,
@@ -208,6 +318,7 @@ impl LccForwardPre {
     fn from(lcc: &LambertConformalConic) -> Self {
         Self {
             e: lcc.e,
+            small_e: lcc.e <= 0.09,
             lon0: lcc.lon0,
             n: lcc.n,
             neg_n: -lcc.n,
@@ -215,6 +326,14 @@ impl LccForwardPre {
             fe: lcc.false_easting,
             fn_plus_rho0: lcc.false_northing + lcc.rho0 / lcc.unit,
         }
+    }
+
+    #[inline(always)]
+    fn project_from_psi_lon(&self, psi: f64, lon_rad: f64) -> (f64, f64) {
+        let rho_u = self.af_over_unit * (self.neg_n * psi).exp();
+        let theta = self.n * wrap_dlon(lon_rad - self.lon0);
+        let (st, ct) = theta.sin_cos();
+        (self.fe + rho_u * st, self.fn_plus_rho0 - rho_u * ct)
     }
 }
 
@@ -246,6 +365,23 @@ impl LccInversePre {
             fn_: lcc.false_northing,
             unit: lcc.unit,
             delta: conformal_delta_from_e(lcc.e),
+        }
+    }
+
+    #[inline(always)]
+    fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let rho = self.sign * (dx * dx + dy * dy).sqrt();
+        if rho == 0.0 {
+            return Some((self.lon0, self.sign * FRAC_PI_2));
+        }
+        let theta = (self.sign * dx).atan2(self.sign * dy);
+        let dlon = theta * self.inv_n;
+        if dlon.abs() <= PI + 1e-9 {
+            let t = ((rho * self.inv_af).max(1e-15).ln() * self.inv_n).exp();
+            let lat = lat_from_isometric_t_with_delta(self.e, &self.delta, t);
+            Some((self.lon0 + dlon, lat))
+        } else {
+            None
         }
     }
 }
@@ -376,6 +512,8 @@ impl UnitScalePre {
             {
                 let ratio = a.unit / b.unit;
                 let kr = a.k0 * a.rect_a;
+                // At |eta| <= 0.25 and |xi| <= 1.45, max |dlon| <= atan2(sinh(0.25), cos(1.45))
+                // ≈ 1.126 rad < 1.32 rad and |lat| < 1.56 rad, strictly inside TM's valid domain.
                 Some(Self {
                     ratio,
                     x_off: b.false_easting - a.false_easting * ratio,
@@ -384,7 +522,7 @@ impl UnitScalePre {
                     src_fn: a.false_northing,
                     src_unit: a.unit,
                     m0: a.m0,
-                    max_abs_x_m: 0.5 * kr,
+                    max_abs_x_m: 0.25 * kr,
                     max_abs_y_m: 1.45 * kr,
                 })
             }
@@ -430,7 +568,7 @@ impl UnitScalePre {
 }
 
 // ---------------------------------------------------------------------------
-// Generic chunk runners (AoS and SoA)
+// Generic chunk runners (AoS, SoA, and geo-types Coord)
 // ---------------------------------------------------------------------------
 
 #[inline(always)]
@@ -471,20 +609,44 @@ where
     ok
 }
 
+#[cfg(feature = "geo-types")]
+#[inline(always)]
+fn run_coords<F>(coords: &mut [geo_types::Coord<f64>], mut chunk_fn: F) -> usize
+where
+    F: FnMut(&mut [f64], &mut [f64]) -> usize,
+{
+    let mut ok = 0usize;
+    let mut xs = [0.0f64; CHUNK];
+    let mut ys = [0.0f64; CHUNK];
+    for chunk in coords.chunks_mut(CHUNK) {
+        let len = chunk.len();
+        for i in 0..len {
+            xs[i] = chunk[i].x;
+            ys[i] = chunk[i].y;
+        }
+        ok += chunk_fn(&mut xs[..len], &mut ys[..len]);
+        for i in 0..len {
+            chunk[i].x = xs[i];
+            chunk[i].y = ys[i];
+        }
+    }
+    ok
+}
+
 #[inline]
 fn fallback_chunk(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
     let mut ok = 0usize;
-    for i in 0..len {
-        match tr.point(xs[i], ys[i]) {
+    for (x, y) in xs[..len].iter_mut().zip(ys[..len].iter_mut()) {
+        match tr.point(*x, *y) {
             Ok((ox, oy)) => {
-                xs[i] = ox;
-                ys[i] = oy;
+                *x = ox;
+                *y = oy;
                 ok += 1;
             }
             Err(_) => {
-                xs[i] = f64::NAN;
-                ys[i] = f64::NAN;
+                *x = f64::NAN;
+                *y = f64::NAN;
             }
         }
     }
@@ -498,39 +660,30 @@ fn fallback_chunk(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize
 #[inline]
 fn identity_aos(xy: &mut [[f64; 2]], check_lat: bool) -> usize {
     let mut ok = 0usize;
-    if check_lat {
-        for chunk in xy.chunks_mut(CHUNK) {
-            let mut all_ok = true;
+    for chunk in xy.chunks_mut(CHUNK) {
+        let mut all_ok = true;
+        if check_lat {
             for p in chunk.iter() {
                 all_ok &= p[0].is_finite() & (p[1].abs() <= 90.0);
             }
-            if all_ok {
-                ok += chunk.len();
-            } else {
-                for p in chunk.iter_mut() {
-                    if p[0].is_finite() && p[1].abs() <= 90.0 {
-                        ok += 1;
-                    } else {
-                        *p = [f64::NAN, f64::NAN];
-                    }
-                }
-            }
-        }
-    } else {
-        for chunk in xy.chunks_mut(CHUNK) {
-            let mut all_ok = true;
+        } else {
             for p in chunk.iter() {
                 all_ok &= p[0].is_finite() & p[1].is_finite();
             }
-            if all_ok {
-                ok += chunk.len();
-            } else {
-                for p in chunk.iter_mut() {
-                    if p[0].is_finite() && p[1].is_finite() {
-                        ok += 1;
-                    } else {
-                        *p = [f64::NAN, f64::NAN];
-                    }
+        }
+        if all_ok {
+            ok += chunk.len();
+        } else {
+            for p in chunk.iter_mut() {
+                let valid = if check_lat {
+                    p[0].is_finite() && p[1].abs() <= 90.0
+                } else {
+                    p[0].is_finite() && p[1].is_finite()
+                };
+                if valid {
+                    ok += 1;
+                } else {
+                    *p = [f64::NAN, f64::NAN];
                 }
             }
         }
@@ -543,53 +696,73 @@ fn identity_soa(xs: &mut [f64], ys: &mut [f64], check_lat: bool) -> usize {
     let n = xs.len().min(ys.len());
     let mut ok = 0usize;
     let mut off = 0usize;
-    if check_lat {
-        while off < n {
-            let end = (off + CHUNK).min(n);
-            let xc = &mut xs[off..end];
-            let yc = &mut ys[off..end];
-            let len = end - off;
-            let mut all_ok = true;
-            for i in 0..len {
-                all_ok &= xc[i].is_finite() & (yc[i].abs() <= 90.0);
+    while off < n {
+        let end = (off + CHUNK).min(n);
+        let xc = &mut xs[off..end];
+        let yc = &mut ys[off..end];
+        let mut all_ok = true;
+        if check_lat {
+            for (&x, &y) in xc.iter().zip(yc.iter()) {
+                all_ok &= x.is_finite() & (y.abs() <= 90.0);
             }
-            if all_ok {
-                ok += len;
-            } else {
-                for i in 0..len {
-                    if xc[i].is_finite() && yc[i].abs() <= 90.0 {
-                        ok += 1;
-                    } else {
-                        xc[i] = f64::NAN;
-                        yc[i] = f64::NAN;
-                    }
-                }
+        } else {
+            for (&x, &y) in xc.iter().zip(yc.iter()) {
+                all_ok &= x.is_finite() & y.is_finite();
             }
-            off = end;
         }
-    } else {
-        while off < n {
-            let end = (off + CHUNK).min(n);
-            let xc = &mut xs[off..end];
-            let yc = &mut ys[off..end];
-            let len = end - off;
-            let mut all_ok = true;
-            for i in 0..len {
-                all_ok &= xc[i].is_finite() & yc[i].is_finite();
-            }
-            if all_ok {
-                ok += len;
-            } else {
-                for i in 0..len {
-                    if xc[i].is_finite() && yc[i].is_finite() {
-                        ok += 1;
-                    } else {
-                        xc[i] = f64::NAN;
-                        yc[i] = f64::NAN;
-                    }
+        if all_ok {
+            ok += end - off;
+        } else {
+            for (x, y) in xc.iter_mut().zip(yc.iter_mut()) {
+                let valid = if check_lat {
+                    x.is_finite() && y.abs() <= 90.0
+                } else {
+                    x.is_finite() && y.is_finite()
+                };
+                if valid {
+                    ok += 1;
+                } else {
+                    *x = f64::NAN;
+                    *y = f64::NAN;
                 }
             }
-            off = end;
+        }
+        off = end;
+    }
+    ok
+}
+
+#[cfg(feature = "geo-types")]
+#[inline]
+fn identity_coords(coords: &mut [geo_types::Coord<f64>], check_lat: bool) -> usize {
+    let mut ok = 0usize;
+    for chunk in coords.chunks_mut(CHUNK) {
+        let mut all_ok = true;
+        if check_lat {
+            for c in chunk.iter() {
+                all_ok &= c.x.is_finite() & (c.y.abs() <= 90.0);
+            }
+        } else {
+            for c in chunk.iter() {
+                all_ok &= c.x.is_finite() & c.y.is_finite();
+            }
+        }
+        if all_ok {
+            ok += chunk.len();
+        } else {
+            for c in chunk.iter_mut() {
+                let valid = if check_lat {
+                    c.x.is_finite() && c.y.abs() <= 90.0
+                } else {
+                    c.x.is_finite() && c.y.is_finite()
+                };
+                if valid {
+                    ok += 1;
+                } else {
+                    c.x = f64::NAN;
+                    c.y = f64::NAN;
+                }
+            }
         }
     }
     ok
@@ -602,10 +775,11 @@ fn identity_soa(xs: &mut [f64], ys: &mut [f64], check_lat: bool) -> usize {
 /// `EPSG:4326 -> EPSG:3857`
 #[inline(always)]
 fn chunk_4326_to_3857(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() <= 180.0) & (ys[i].abs() < 90.0);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() <= 180.0) & (y.abs() < 90.0);
     }
     if all_fast {
         for x in xs.iter_mut() {
@@ -623,10 +797,11 @@ fn chunk_4326_to_3857(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> u
 /// `EPSG:3857 -> EPSG:4326`
 #[inline(always)]
 fn chunk_3857_to_4326(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() < ORIGIN_SHIFT) & ys[i].is_finite();
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() < ORIGIN_SHIFT) & y.is_finite();
     }
     if all_fast {
         for x in xs.iter_mut() {
@@ -650,7 +825,8 @@ fn chunk_4326_to_tm(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dlons = [0.0f64; CHUNK];
     let mut lats = [0.0f64; CHUNK];
     let mut all_fast = true;
@@ -666,28 +842,17 @@ fn chunk_4326_to_tm(
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    let small_e = pre.e <= 0.09;
+    // Write results into stack scratch first to avoid 4K-aliasing / store-to-load stalls
+    // when caller SoA slices `xs` and `ys` sit at a 4 KiB-multiple stride.
+    let mut ox = [0.0f64; CHUNK];
+    let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
-        let (sin_lat, cos_lat) = lats[i].sin_cos();
-        let (sinh_u, cosh_u) = if small_e {
-            let u = pre.e * atanh_small(pre.e * sin_lat);
-            sinh_cosh_small(u)
-        } else {
-            let u = pre.e * (pre.e * sin_lat).atanh();
-            let su = u.sinh();
-            (su, (1.0 + su * su).sqrt())
-        };
-        let t = (sin_lat * cosh_u - sinh_u) / cos_lat;
-        let (sin_dlon, cos_dlon) = dlons[i].sin_cos();
-        let xi_p = t.atan2(cos_dlon);
-        let h = (t * t + cos_dlon * cos_dlon).sqrt();
-        let eta_p = ((sin_dlon.abs() + (sin_dlon * sin_dlon + h * h).sqrt()) / h)
-            .ln()
-            .copysign(sin_dlon);
-        let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &pre.alpha);
-        xs[i] = pre.fe + pre.scale * (eta_p + d_eta);
-        ys[i] = pre.fn_adj + pre.scale * (xi_p + d_xi);
+        let (x, y) = pre.project_rad(dlons[i], lats[i]);
+        ox[i] = x;
+        oy[i] = y;
     }
+    xs.copy_from_slice(&ox[..len]);
+    ys.copy_from_slice(&oy[..len]);
     len
 }
 
@@ -699,7 +864,8 @@ fn chunk_tm_to_4326(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut etas = [0.0f64; CHUNK];
     let mut xis = [0.0f64; CHUNK];
     let mut all_fast = true;
@@ -713,30 +879,15 @@ fn chunk_tm_to_4326(
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
+    let mut ox = [0.0f64; CHUNK];
+    let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
-        let eta = etas[i];
-        let xi = xis[i];
-        let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &pre.beta);
-        let xi_p = xi - d_xi;
-        let eta_p = eta - d_eta;
-        let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
-        let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
-        let sin_chi = sin_xi_p / cosh_eta_p;
-        let chi = sin_chi.asin();
-        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
-        let lat = eval_sin2_series_from_sc(
-            chi,
-            2.0 * sin_chi * cos_chi,
-            1.0 - 2.0 * sin_chi * sin_chi,
-            &pre.delta,
-        );
-        let mut lon_deg = (pre.lon0 + sinh_eta_p.atan2(cos_xi_p)) * RAD_TO_DEG;
-        if lon_deg.abs() > 180.0 {
-            lon_deg = normalize_lon(lon_deg);
-        }
-        xs[i] = lon_deg;
-        ys[i] = lat * RAD_TO_DEG;
+        let (lon, lat) = pre.unproject_eta_xi(etas[i], xis[i]);
+        ox[i] = wrap_deg_fast(lon * RAD_TO_DEG);
+        oy[i] = lat * RAD_TO_DEG;
     }
+    xs.copy_from_slice(&ox[..len]);
+    ys.copy_from_slice(&oy[..len]);
     len
 }
 
@@ -749,7 +900,8 @@ fn chunk_3857_to_tm(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dlons = [0.0f64; CHUNK];
     let mut psis = [0.0f64; CHUNK];
     let mut all_fast = true;
@@ -764,26 +916,22 @@ fn chunk_3857_to_tm(
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    let small_e = pre.e <= 0.09;
+    let mut ox = [0.0f64; CHUNK];
+    let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
         let psi = psis[i];
         let sin_lat = psi.tanh();
-        let u = if small_e {
+        let u = if pre.small_e {
             pre.e * atanh_small(pre.e * sin_lat)
         } else {
             pre.e * (pre.e * sin_lat).atanh()
         };
-        let t = (psi - u).sinh();
-        let (sin_dlon, cos_dlon) = dlons[i].sin_cos();
-        let xi_p = t.atan2(cos_dlon);
-        let h = (t * t + cos_dlon * cos_dlon).sqrt();
-        let eta_p = ((sin_dlon.abs() + (sin_dlon * sin_dlon + h * h).sqrt()) / h)
-            .ln()
-            .copysign(sin_dlon);
-        let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &pre.alpha);
-        xs[i] = pre.fe + pre.scale * (eta_p + d_eta);
-        ys[i] = pre.fn_adj + pre.scale * (xi_p + d_xi);
+        let (x, y) = pre.project_from_t_dlon((psi - u).sinh(), dlons[i]);
+        ox[i] = x;
+        oy[i] = y;
     }
+    xs.copy_from_slice(&ox[..len]);
+    ys.copy_from_slice(&oy[..len]);
     len
 }
 
@@ -795,7 +943,8 @@ fn chunk_tm_to_3857(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut etas = [0.0f64; CHUNK];
     let mut xis = [0.0f64; CHUNK];
     let mut all_fast = true;
@@ -809,30 +958,15 @@ fn chunk_tm_to_3857(
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
+    let mut ox = [0.0f64; CHUNK];
+    let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
-        let eta = etas[i];
-        let xi = xis[i];
-        let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &pre.beta);
-        let xi_p = xi - d_xi;
-        let eta_p = eta - d_eta;
-        let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
-        let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
-        let sin_chi = sin_xi_p / cosh_eta_p;
-        let chi = sin_chi.asin();
-        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
-        let lat = eval_sin2_series_from_sc(
-            chi,
-            2.0 * sin_chi * cos_chi,
-            1.0 - 2.0 * sin_chi * sin_chi,
-            &pre.delta,
-        );
-        let mut lon = pre.lon0 + sinh_eta_p.atan2(cos_xi_p);
-        if lon.abs() > PI {
-            lon = ((lon + PI).rem_euclid(TAU)) - PI;
-        }
-        xs[i] = lon * WEB_MERCATOR_R;
-        ys[i] = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
+        let (lon, lat) = pre.unproject_eta_xi(etas[i], xis[i]);
+        ox[i] = wrap_rad(lon) * WEB_MERCATOR_R;
+        oy[i] = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
     }
+    xs.copy_from_slice(&ox[..len]);
+    ys.copy_from_slice(&oy[..len]);
     len
 }
 
@@ -844,22 +978,19 @@ fn chunk_4326_to_albers(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() <= 180.0) & (ys[i].abs() <= 90.0);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() <= 180.0) & (y.abs() <= 90.0);
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    for i in 0..len {
-        let sin_lat = (ys[i] * DEG_TO_RAD).sin();
-        let q = pre.authalic_q(sin_lat);
-        let rho_u = pre.a_over_n_unit * (pre.c - pre.n * q).max(0.0).sqrt();
-        let theta = pre.n * wrap_dlon(xs[i] * DEG_TO_RAD - pre.lon0);
-        let (st, ct) = theta.sin_cos();
-        xs[i] = pre.fe + rho_u * st;
-        ys[i] = pre.fn_plus_rho0 - rho_u * ct;
+    for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+        let (ox, oy) = pre.project_from_sin_lat_lon((*y * DEG_TO_RAD).sin(), *x * DEG_TO_RAD);
+        *x = ox;
+        *y = oy;
     }
     len
 }
@@ -872,44 +1003,25 @@ fn chunk_albers_to_4326(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dxs = [0.0f64; CHUNK];
     let mut dys = [0.0f64; CHUNK];
-    let mut all_finite = true;
+    let mut all_safe = true;
     for i in 0..len {
         let dx = (xs[i] - pre.fe) * pre.unit;
         let dy = pre.rho0 - (ys[i] - pre.fn_) * pre.unit;
         dxs[i] = dx;
         dys[i] = dy;
-        all_finite &= dx.is_finite() & dy.is_finite();
+        all_safe &= safe_hypot_domain(dx, dy);
     }
-    if !all_finite {
+    if !all_safe {
         return fallback_chunk(tr, xs, ys);
     }
     let mut ok = 0usize;
-    let qp_lim = pre.qp + 1e-12;
     for i in 0..len {
-        let dx = dxs[i];
-        let dy = dys[i];
-        let rho = (dx * dx + dy * dy).sqrt();
-        let theta = (pre.sign * dx).atan2(pre.sign * dy);
-        let dlon = theta * pre.inv_n;
-        let rn = rho * pre.n_over_a;
-        let q = (pre.c - rn * rn) * pre.inv_n;
-        if dlon.abs() <= PI + 1e-9 && q.abs() <= qp_lim {
-            let lat = lat_from_authalic_q_with_coeffs(
-                pre.e,
-                pre.e2,
-                q,
-                pre.qp,
-                pre.inv_qp,
-                &pre.beta_coeffs,
-            );
-            let mut lon_deg = (pre.lon0 + dlon) * RAD_TO_DEG;
-            if lon_deg.abs() > 180.0 {
-                lon_deg = normalize_lon(lon_deg);
-            }
-            xs[i] = lon_deg;
+        if let Some((lon, lat)) = pre.unproject_dx_dy(dxs[i], dys[i]) {
+            xs[i] = wrap_deg_fast(lon * RAD_TO_DEG);
             ys[i] = lat * RAD_TO_DEG;
             ok += 1;
         } else {
@@ -928,22 +1040,19 @@ fn chunk_3857_to_albers(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() < ORIGIN_SHIFT) & ys[i].is_finite();
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() < ORIGIN_SHIFT) & y.is_finite();
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    for i in 0..len {
-        let sin_lat = (ys[i] * INV_R).tanh();
-        let q = pre.authalic_q(sin_lat);
-        let rho_u = pre.a_over_n_unit * (pre.c - pre.n * q).max(0.0).sqrt();
-        let theta = pre.n * wrap_dlon(xs[i] * INV_R - pre.lon0);
-        let (st, ct) = theta.sin_cos();
-        xs[i] = pre.fe + rho_u * st;
-        ys[i] = pre.fn_plus_rho0 - rho_u * ct;
+    for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+        let (ox, oy) = pre.project_from_sin_lat_lon((*y * INV_R).tanh(), *x * INV_R);
+        *x = ox;
+        *y = oy;
     }
     len
 }
@@ -956,52 +1065,33 @@ fn chunk_albers_to_3857(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dxs = [0.0f64; CHUNK];
     let mut dys = [0.0f64; CHUNK];
-    let mut all_finite = true;
+    let mut all_safe = true;
     for i in 0..len {
         let dx = (xs[i] - pre.fe) * pre.unit;
         let dy = pre.rho0 - (ys[i] - pre.fn_) * pre.unit;
         dxs[i] = dx;
         dys[i] = dy;
-        all_finite &= dx.is_finite() & dy.is_finite();
+        all_safe &= safe_hypot_domain(dx, dy);
     }
-    if !all_finite {
+    if !all_safe {
         return fallback_chunk(tr, xs, ys);
     }
     let mut ok = 0usize;
-    let qp_lim = pre.qp + 1e-12;
     for i in 0..len {
-        let dx = dxs[i];
-        let dy = dys[i];
-        let rho = (dx * dx + dy * dy).sqrt();
-        let theta = (pre.sign * dx).atan2(pre.sign * dy);
-        let dlon = theta * pre.inv_n;
-        let rn = rho * pre.n_over_a;
-        let q = (pre.c - rn * rn) * pre.inv_n;
-        if dlon.abs() <= PI + 1e-9 && q.abs() <= qp_lim {
-            let lat = lat_from_authalic_q_with_coeffs(
-                pre.e,
-                pre.e2,
-                q,
-                pre.qp,
-                pre.inv_qp,
-                &pre.beta_coeffs,
-            );
-            if lat.abs() < FRAC_PI_2 {
-                let mut lon = pre.lon0 + dlon;
-                if lon.abs() > PI {
-                    lon = ((lon + PI).rem_euclid(TAU)) - PI;
-                }
-                let mx = lon * WEB_MERCATOR_R;
-                let my = lat.tan().asinh() * WEB_MERCATOR_R;
-                if mx.is_finite() && my.is_finite() {
-                    xs[i] = mx;
-                    ys[i] = my;
-                    ok += 1;
-                    continue;
-                }
+        if let Some((lon, lat)) = pre.unproject_dx_dy(dxs[i], dys[i])
+            && lat.abs() < FRAC_PI_2
+        {
+            let mx = wrap_rad(lon) * WEB_MERCATOR_R;
+            let my = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
+            if mx.is_finite() && my.is_finite() {
+                xs[i] = mx;
+                ys[i] = my;
+                ok += 1;
+                continue;
             }
         }
         xs[i] = f64::NAN;
@@ -1018,28 +1108,26 @@ fn chunk_4326_to_lcc(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() <= 180.0) & (ys[i].abs() <= 89.9);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() <= 180.0) & (y.abs() <= 89.9);
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    let small_e = pre.e <= 0.09;
-    for i in 0..len {
-        let (sin_lat, cos_lat) = (ys[i] * DEG_TO_RAD).sin_cos();
-        let e_atanh = if small_e {
+    for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+        let (sin_lat, cos_lat) = (*y * DEG_TO_RAD).sin_cos();
+        let e_atanh = if pre.small_e {
             pre.e * atanh_small(pre.e * sin_lat)
         } else {
             pre.e * (pre.e * sin_lat).atanh()
         };
         let psi = ((1.0 + sin_lat.abs()) / cos_lat).ln().copysign(sin_lat) - e_atanh;
-        let rho_u = pre.af_over_unit * (pre.neg_n * psi).exp();
-        let theta = pre.n * wrap_dlon(xs[i] * DEG_TO_RAD - pre.lon0);
-        let (st, ct) = theta.sin_cos();
-        xs[i] = pre.fe + rho_u * st;
-        ys[i] = pre.fn_plus_rho0 - rho_u * ct;
+        let (ox, oy) = pre.project_from_psi_lon(psi, *x * DEG_TO_RAD);
+        *x = ox;
+        *y = oy;
     }
     len
 }
@@ -1052,45 +1140,25 @@ fn chunk_lcc_to_4326(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dxs = [0.0f64; CHUNK];
     let mut dys = [0.0f64; CHUNK];
-    let mut all_finite = true;
+    let mut all_safe = true;
     for i in 0..len {
         let dx = (xs[i] - pre.fe) * pre.unit;
         let dy = pre.rho0 - (ys[i] - pre.fn_) * pre.unit;
         dxs[i] = dx;
         dys[i] = dy;
-        all_finite &= dx.is_finite() & dy.is_finite();
+        all_safe &= safe_hypot_domain(dx, dy);
     }
-    if !all_finite {
+    if !all_safe {
         return fallback_chunk(tr, xs, ys);
     }
     let mut ok = 0usize;
     for i in 0..len {
-        let dx = dxs[i];
-        let dy = dys[i];
-        let rho = pre.sign * (dx * dx + dy * dy).sqrt();
-        if rho == 0.0 {
-            let mut lon_deg = pre.lon0 * RAD_TO_DEG;
-            if lon_deg.abs() > 180.0 {
-                lon_deg = normalize_lon(lon_deg);
-            }
-            xs[i] = lon_deg;
-            ys[i] = pre.sign * 90.0;
-            ok += 1;
-            continue;
-        }
-        let theta = (pre.sign * dx).atan2(pre.sign * dy);
-        let dlon = theta * pre.inv_n;
-        if dlon.abs() <= PI + 1e-9 {
-            let t = ((rho * pre.inv_af).max(1e-15).ln() * pre.inv_n).exp();
-            let lat = lat_from_isometric_t_with_delta(pre.e, &pre.delta, t);
-            let mut lon_deg = (pre.lon0 + dlon) * RAD_TO_DEG;
-            if lon_deg.abs() > 180.0 {
-                lon_deg = normalize_lon(lon_deg);
-            }
-            xs[i] = lon_deg;
+        if let Some((lon, lat)) = pre.unproject_dx_dy(dxs[i], dys[i]) {
+            xs[i] = wrap_deg_fast(lon * RAD_TO_DEG);
             ys[i] = lat * RAD_TO_DEG;
             ok += 1;
         } else {
@@ -1110,23 +1178,26 @@ fn chunk_3857_to_lcc(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() < ORIGIN_SHIFT) & (ys[i].abs() <= 4.0e7);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() < ORIGIN_SHIFT) & (y.abs() <= 4.0e7);
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    for i in 0..len {
-        let psi_s = ys[i] * INV_R;
+    for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+        let psi_s = *y * INV_R;
         let sin_lat = psi_s.tanh();
-        let psi = psi_s - pre.e * (pre.e * sin_lat).atanh();
-        let rho_u = pre.af_over_unit * (pre.neg_n * psi).exp();
-        let theta = pre.n * wrap_dlon(xs[i] * INV_R - pre.lon0);
-        let (st, ct) = theta.sin_cos();
-        xs[i] = pre.fe + rho_u * st;
-        ys[i] = pre.fn_plus_rho0 - rho_u * ct;
+        let e_atanh = if pre.small_e {
+            pre.e * atanh_small(pre.e * sin_lat)
+        } else {
+            pre.e * (pre.e * sin_lat).atanh()
+        };
+        let (ox, oy) = pre.project_from_psi_lon(psi_s - e_atanh, *x * INV_R);
+        *x = ox;
+        *y = oy;
     }
     len
 }
@@ -1139,48 +1210,33 @@ fn chunk_lcc_to_3857(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dxs = [0.0f64; CHUNK];
     let mut dys = [0.0f64; CHUNK];
-    let mut all_finite = true;
+    let mut all_safe = true;
     for i in 0..len {
         let dx = (xs[i] - pre.fe) * pre.unit;
         let dy = pre.rho0 - (ys[i] - pre.fn_) * pre.unit;
         dxs[i] = dx;
         dys[i] = dy;
-        all_finite &= dx.is_finite() & dy.is_finite();
+        all_safe &= safe_hypot_domain(dx, dy);
     }
-    if !all_finite {
+    if !all_safe {
         return fallback_chunk(tr, xs, ys);
     }
     let mut ok = 0usize;
     for i in 0..len {
-        let dx = dxs[i];
-        let dy = dys[i];
-        let rho = pre.sign * (dx * dx + dy * dy).sqrt();
-        if rho == 0.0 {
-            xs[i] = f64::NAN;
-            ys[i] = f64::NAN;
-            continue;
-        }
-        let theta = (pre.sign * dx).atan2(pre.sign * dy);
-        let dlon = theta * pre.inv_n;
-        if dlon.abs() <= PI + 1e-9 {
-            let t = ((rho * pre.inv_af).max(1e-15).ln() * pre.inv_n).exp();
-            let lat = lat_from_isometric_t_with_delta(pre.e, &pre.delta, t);
-            if lat.abs() < FRAC_PI_2 {
-                let mut lon = pre.lon0 + dlon;
-                if lon.abs() > PI {
-                    lon = ((lon + PI).rem_euclid(TAU)) - PI;
-                }
-                let mx = lon * WEB_MERCATOR_R;
-                let my = lat.tan().asinh() * WEB_MERCATOR_R;
-                if mx.is_finite() && my.is_finite() {
-                    xs[i] = mx;
-                    ys[i] = my;
-                    ok += 1;
-                    continue;
-                }
+        if let Some((lon, lat)) = pre.unproject_dx_dy(dxs[i], dys[i])
+            && lat.abs() < FRAC_PI_2
+        {
+            let mx = wrap_rad(lon) * WEB_MERCATOR_R;
+            let my = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
+            if mx.is_finite() && my.is_finite() {
+                xs[i] = mx;
+                ys[i] = my;
+                ok += 1;
+                continue;
             }
         }
         xs[i] = f64::NAN;
@@ -1197,10 +1253,11 @@ fn chunk_4326_to_merc(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() <= 180.0) & (ys[i].abs() <= 89.99);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() <= 180.0) & (y.abs() <= 89.99);
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
@@ -1224,7 +1281,8 @@ fn chunk_merc_to_4326(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dlons = [0.0f64; CHUNK];
     let mut psis = [0.0f64; CHUNK];
     let mut all_fast = true;
@@ -1239,11 +1297,7 @@ fn chunk_merc_to_4326(
         return fallback_chunk(tr, xs, ys);
     }
     for i in 0..len {
-        let mut lon_deg = (pre.lon0 + dlons[i]) * RAD_TO_DEG;
-        if lon_deg.abs() > 180.0 {
-            lon_deg = normalize_lon(lon_deg);
-        }
-        xs[i] = lon_deg;
+        xs[i] = wrap_deg_fast((pre.lon0 + dlons[i]) * RAD_TO_DEG);
     }
     for i in 0..len {
         ys[i] = inverse_isometric_lat_with_delta(psis[i], pre.e, &pre.delta) * RAD_TO_DEG;
@@ -1259,22 +1313,29 @@ fn chunk_4326_to_polar(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
-    for i in 0..len {
-        all_fast &= (xs[i].abs() <= 180.0) & (ys[i].abs() <= 89.9);
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        all_fast &= (x.abs() <= 180.0) & (y.abs() <= 89.9);
     }
     if !all_fast {
         return fallback_chunk(tr, xs, ys);
     }
-    for i in 0..len {
-        let phi = pre.sign * (ys[i] * DEG_TO_RAD);
+    let small_e = pre.e <= 0.09;
+    for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+        let phi = pre.sign * (*y * DEG_TO_RAD);
         let (sin_phi, cos_phi) = phi.sin_cos();
-        let psi = (sin_phi / cos_phi).asinh() - pre.e * (pre.e * sin_phi).atanh();
+        let e_atanh = if small_e {
+            pre.e * atanh_small(pre.e * sin_phi)
+        } else {
+            pre.e * (pre.e * sin_phi).atanh()
+        };
+        let psi = ((1.0 + sin_phi.abs()) / cos_phi).ln().copysign(sin_phi) - e_atanh;
         let rho_u = pre.scale_over_unit * (-psi).exp();
-        let (s, c) = (xs[i] * DEG_TO_RAD - pre.lon0).sin_cos();
-        xs[i] = pre.fe + rho_u * s;
-        ys[i] = pre.fn_ + if pre.south { rho_u * c } else { -rho_u * c };
+        let (s, c) = (*x * DEG_TO_RAD - pre.lon0).sin_cos();
+        *x = pre.fe + rho_u * s;
+        *y = pre.fn_ + if pre.south { rho_u * c } else { -rho_u * c };
     }
     len
 }
@@ -1287,17 +1348,24 @@ fn chunk_polar_to_4326(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
-    let mut all_finite = true;
-    for i in 0..len {
-        all_finite &= xs[i].is_finite() & ys[i].is_finite();
-    }
-    if !all_finite {
-        return fallback_chunk(tr, xs, ys);
-    }
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
+    let mut dxs = [0.0f64; CHUNK];
+    let mut dys = [0.0f64; CHUNK];
+    let mut all_safe = true;
     for i in 0..len {
         let dx = xs[i] - pre.fe;
         let dy = ys[i] - pre.fn_;
+        dxs[i] = dx;
+        dys[i] = dy;
+        all_safe &= safe_hypot_domain(dx, dy);
+    }
+    if !all_safe {
+        return fallback_chunk(tr, xs, ys);
+    }
+    for i in 0..len {
+        let dx = dxs[i];
+        let dy = dys[i];
         let t = (dx * dx + dy * dy).sqrt() * pre.unit_over_scale;
         let phi = lat_from_isometric_t_with_delta(pre.e, &pre.delta, t);
         let dlon = if pre.south {
@@ -1305,11 +1373,7 @@ fn chunk_polar_to_4326(
         } else {
             dx.atan2(-dy)
         };
-        let mut lon_deg = (pre.lon0 + dlon) * RAD_TO_DEG;
-        if lon_deg.abs() > 180.0 {
-            lon_deg = normalize_lon(lon_deg);
-        }
-        xs[i] = lon_deg;
+        xs[i] = wrap_deg_fast((pre.lon0 + dlon) * RAD_TO_DEG);
         ys[i] = (if pre.south { -phi } else { phi }) * RAD_TO_DEG;
     }
     len
@@ -1323,11 +1387,12 @@ fn chunk_unit_scale(
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_safe = true;
-    for i in 0..len {
-        let xm = (xs[i] - pre.src_fe) * pre.src_unit;
-        let ym = (ys[i] - pre.src_fn) * pre.src_unit + pre.m0;
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        let xm = (x - pre.src_fe) * pre.src_unit;
+        let ym = (y - pre.src_fn) * pre.src_unit + pre.m0;
         all_safe &= (xm.abs() <= pre.max_abs_x_m) & (ym.abs() <= pre.max_abs_y_m);
     }
     if all_safe {
@@ -1369,21 +1434,16 @@ fn stage_src_inverse(
     match proj {
         Projection::Geographic => {
             for i in 0..len {
-                if valid[i] && xs[i].abs() > 180.0 {
-                    xs[i] = normalize_lon(xs[i]);
+                if valid[i] {
+                    xs[i] = wrap_deg_fast(xs[i]);
                 }
             }
         }
         Projection::WebMercator => {
             for i in 0..len {
                 if valid[i] {
-                    let mut lon = xs[i] * MERC_TO_DEG;
-                    if lon.abs() > 180.0 {
-                        lon = normalize_lon(lon);
-                    }
-                    let lat = (2.0 * (ys[i] * INV_R).exp().atan() - FRAC_PI_2) * RAD_TO_DEG;
-                    xs[i] = lon;
-                    ys[i] = lat;
+                    xs[i] = wrap_deg_fast(xs[i] * MERC_TO_DEG);
+                    ys[i] = (2.0 * (ys[i] * INV_R).exp().atan() - FRAC_PI_2) * RAD_TO_DEG;
                 }
             }
         }
@@ -1393,25 +1453,12 @@ fn stage_src_inverse(
                 if valid[i] {
                     let eta = (xs[i] - pre.fe) * pre.scale_in;
                     let xi = (ys[i] - pre.fn_) * pre.scale_in + pre.m0_scaled;
-                    let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &pre.beta);
-                    let xi_p = xi - d_xi;
-                    let eta_p = eta - d_eta;
-                    let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
-                    let sinh_eta_p = eta_p.sinh();
-                    let cosh_eta_p = (1.0 + sinh_eta_p * sinh_eta_p).sqrt();
-                    let sin_chi = sin_xi_p / cosh_eta_p;
-                    let chi = sin_chi.asin();
-                    let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
-                    let lat = eval_sin2_series_from_sc(
-                        chi,
-                        2.0 * sin_chi * cos_chi,
-                        1.0 - 2.0 * sin_chi * sin_chi,
-                        &pre.delta,
-                    ) * RAD_TO_DEG;
-                    let lon = (pre.lon0 + sinh_eta_p.atan2(cos_xi_p)) * RAD_TO_DEG;
-                    if lon.is_finite() && lat.is_finite() {
-                        xs[i] = normalize_lon(lon);
-                        ys[i] = lat;
+                    let (lon, lat) = pre.unproject_eta_xi(eta, xi);
+                    let lon_deg = lon * RAD_TO_DEG;
+                    let lat_deg = lat * RAD_TO_DEG;
+                    if lon_deg.is_finite() && lat_deg.is_finite() {
+                        xs[i] = wrap_deg_fast(lon_deg);
+                        ys[i] = lat_deg;
                     } else {
                         valid[i] = false;
                     }
@@ -1449,7 +1496,7 @@ fn stage_datum_to_wgs84(
                 if valid[i] {
                     let (lon, lat) = h.datum_to_wgs84_deg(xs[i], ys[i]);
                     if lon.is_finite() && lat.is_finite() {
-                        xs[i] = normalize_lon(lon);
+                        xs[i] = wrap_deg_fast(lon);
                         ys[i] = lat;
                     } else {
                         valid[i] = false;
@@ -1462,7 +1509,7 @@ fn stage_datum_to_wgs84(
                 if valid[i] {
                     match datum.try_to_wgs84(xs[i], ys[i]) {
                         Ok((lon, lat)) if lon.is_finite() && lat.is_finite() => {
-                            xs[i] = normalize_lon(lon);
+                            xs[i] = wrap_deg_fast(lon);
                             ys[i] = lat;
                         }
                         _ => valid[i] = false,
@@ -1536,7 +1583,7 @@ fn stage_dst_forward(
             for i in 0..len {
                 if valid[i] && xs[i].is_finite() && ys[i].abs() < 90.0 {
                     let mx = xs[i] * DEG_TO_MERC;
-                    let my = (ys[i] * DEG_TO_RAD).tan().asinh() * WEB_MERCATOR_R;
+                    let my = mercator_psi_from_rad(ys[i] * DEG_TO_RAD) * WEB_MERCATOR_R;
                     if mx.is_finite() && my.is_finite() {
                         xs[i] = mx;
                         ys[i] = my;
@@ -1555,17 +1602,7 @@ fn stage_dst_forward(
                     let dlon = wrap_dlon(xs[i] * DEG_TO_RAD - pre.lon0);
                     let lat = ys[i] * DEG_TO_RAD;
                     if dlon.abs() <= 1.32 && lat.abs() <= 1.56 {
-                        let (sin_lat, cos_lat) = lat.sin_cos();
-                        let u = pre.e * (pre.e * sin_lat).atanh();
-                        let sinh_u = u.sinh();
-                        let cosh_u = (1.0 + sinh_u * sinh_u).sqrt();
-                        let t = (sin_lat * cosh_u - sinh_u) / cos_lat;
-                        let (sin_dlon, cos_dlon) = dlon.sin_cos();
-                        let xi_p = t.atan2(cos_dlon);
-                        let eta_p = (sin_dlon / (t * t + cos_dlon * cos_dlon).sqrt()).asinh();
-                        let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &pre.alpha);
-                        let ox = pre.fe + pre.scale * (eta_p + d_eta);
-                        let oy = pre.fn_adj + pre.scale * (xi_p + d_xi);
+                        let (ox, oy) = pre.project_rad(dlon, lat);
                         if ox.is_finite() && oy.is_finite() {
                             xs[i] = ox;
                             ys[i] = oy;
@@ -1598,7 +1635,8 @@ fn stage_dst_forward(
 
 #[inline]
 fn chunk_general(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
-    let len = xs.len();
+    let len = xs.len().min(ys.len());
+    let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut valid = [false; CHUNK];
     stage_src_inverse(
         tr.src.projection(),
@@ -1617,7 +1655,7 @@ fn chunk_general(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize 
 }
 
 // ---------------------------------------------------------------------------
-// Top-level hoisted dispatch for AoS (`points`) and SoA (`points_soa`)
+// Top-level hoisted dispatch for AoS (`points`), SoA (`points_soa`), and `coords`
 // ---------------------------------------------------------------------------
 
 macro_rules! dispatch_batch {
@@ -1729,4 +1767,19 @@ pub(super) fn transform_points_soa(tr: &Transformer<'_>, xs: &mut [f64], ys: &mu
         return identity_soa(xs, ys, tr.src.has_latitude_axis());
     }
     dispatch_batch!(tr, run_soa, xs, ys)
+}
+
+/// Transform a slice of [`geo_types::Coord`] in place, returning the number of succeeded points.
+#[cfg(feature = "geo-types")]
+pub(super) fn transform_coords(
+    tr: &Transformer<'_>,
+    coords: &mut [geo_types::Coord<f64>],
+) -> usize {
+    if coords.is_empty() {
+        return 0;
+    }
+    if tr.identity {
+        return identity_coords(coords, tr.src.has_latitude_axis());
+    }
+    dispatch_batch!(tr, run_coords, coords)
 }

@@ -326,6 +326,14 @@ impl Transformer<'_> {
             .map(|(x, y)| geo_types::coord! { x: x, y: y })
     }
 
+    /// Transform a slice of [`geo_types::Coord`] in place. Points that fail become `(NaN, NaN)`;
+    /// returns how many succeeded.
+    ///
+    /// Uses the same hoisted, zero-allocation batch engine as [`Self::points`].
+    pub fn coords(&self, coords: &mut [geo_types::Coord<f64>]) -> usize {
+        batch::transform_coords(self, coords)
+    }
+
     /// Transform a [`geo_types::Point`] (see [`Self::point`]).
     ///
     /// # Errors

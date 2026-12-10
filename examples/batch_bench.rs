@@ -103,6 +103,8 @@ fn main() {
     let utm32_ft = utm32.clone().with_linear_unit(LinearUnit::US_SURVEY_FOOT);
     let albers = CrsModel::from_epsg(5070).expect("EPSG:5070");
     let lcc = CrsModel::from_epsg(2154).expect("EPSG:2154");
+    let polar = CrsModel::from_epsg(3413).expect("EPSG:3413");
+    let osgb = CrsModel::from_epsg(27700).expect("EPSG:27700");
 
     let global_ll = make_lonlat(N, -179.0, 179.0, -84.0, 84.0);
     let mut global_3857 = global_ll.clone();
@@ -122,6 +124,14 @@ fn main() {
     let mut lcc_xy = lcc_ll.clone();
     wgs84.transformer_to(&lcc).points(&mut lcc_xy);
 
+    let polar_ll = make_lonlat(N, -170.0, 170.0, 65.0, 88.0);
+    let mut polar_xy = polar_ll.clone();
+    wgs84.transformer_to(&polar).points(&mut polar_xy);
+
+    let uk_ll = make_lonlat(N, -5.0, 1.5, 50.0, 57.0);
+    let mut uk_xy = uk_ll.clone();
+    wgs84.transformer_to(&osgb).points(&mut uk_xy);
+
     println!("Benchmarking N={N} points (median of {ITERS} runs, release, Mpts/s):");
     bench_case("4326 -> 3857", &wgs84, &merc, &global_ll);
     bench_case("3857 -> 4326", &merc, &wgs84, &global_3857);
@@ -133,6 +143,10 @@ fn main() {
     bench_case("Albers (5070) -> 4326", &albers, &wgs84, &albers_xy);
     bench_case("4326 -> LCC (2154)", &wgs84, &lcc, &lcc_ll);
     bench_case("LCC (2154) -> 4326", &lcc, &wgs84, &lcc_xy);
+    bench_case("4326 -> Polar (3413)", &wgs84, &polar, &polar_ll);
+    bench_case("Polar (3413) -> 4326", &polar, &wgs84, &polar_xy);
+    bench_case("4326 -> OSGB36 (27700)", &wgs84, &osgb, &uk_ll);
+    bench_case("OSGB36 (27700) -> 4326", &osgb, &wgs84, &uk_xy);
     bench_case("UTM32 m -> ft (unit)", &utm32, &utm32_ft, &utm_xy);
     bench_case("4326 -> 4326 (identity)", &wgs84, &wgs84, &global_ll);
     bench_case("3857 -> 3857 (identity)", &merc, &merc, &global_3857);

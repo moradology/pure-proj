@@ -616,3 +616,348 @@ fn points_soa_handles_empty_mismatched_and_chunk_boundary_lengths() {
         assert_batch_parity(&format!("len={len}"), &tr, &pts, 1e-7);
     }
 }
+
+#[test]
+fn unit_scale_tm_boundary_and_extreme_overflow_parity() {
+    use crate::LinearUnit;
+
+    let wgs84 = CrsModel::WGS84;
+    let utm32 = CrsModel::from_epsg(32632).unwrap();
+    let utm32_ft = utm32.clone().with_linear_unit(LinearUnit::US_SURVEY_FOOT);
+    let polar_n = CrsModel::from_epsg(3413).unwrap();
+    let lcc = CrsModel::from_epsg(2154).unwrap();
+    let albers = CrsModel::from_epsg(5070).unwrap();
+
+    // (3_682_451, 9_229_108) has (eta=0.5, xi=1.45), where dlon ≈ 1.3435 rad > 1.32 rad:
+    // Transformer::point() rejects it, so points() and points_soa() MUST also reject it!
+    let tr_unit = utm32.transformer_to(&utm32_ft);
+    assert!(tr_unit.point(3_682_451.0, 9_229_108.0).is_err());
+
+    let mut boundary_pts = vec![
+        [500_000.0, 5_000_000.0],
+        [3_682_451.0, 9_229_108.0],
+        [-3_682_451.0, 9_229_108.0],
+        [1e100, 1e100],
+        [-1e100, 1e100],
+        [1e200, 0.0],
+        [1e-120, 1e-120],
+        [0.0, 0.0],
+        [f64::NAN, 0.0],
+        [0.0, f64::INFINITY],
+    ];
+    // Pad to > 1 full chunk so both fast and fallback chunks are exercised.
+    for i in 0..70 {
+        boundary_pts.push([
+            400_000.0 + (i as f64) * 3_000.0,
+            4_500_000.0 + (i as f64) * 10_000.0,
+        ]);
+    }
+    assert_batch_parity(
+        "UTM32 m->ft boundary+overflow",
+        &tr_unit,
+        &boundary_pts,
+        1e-4,
+    );
+    assert_batch_parity(
+        "UTM32->4326 extreme",
+        &utm32.transformer_to(&wgs84),
+        &boundary_pts,
+        1e-11,
+    );
+    assert_batch_parity(
+        "Polar->4326 extreme",
+        &polar_n.transformer_to(&wgs84),
+        &boundary_pts,
+        1e-11,
+    );
+    assert_batch_parity(
+        "LCC->4326 extreme",
+        &lcc.transformer_to(&wgs84),
+        &boundary_pts,
+        1e-11,
+    );
+    assert_batch_parity(
+        "Albers->4326 extreme",
+        &albers.transformer_to(&wgs84),
+        &boundary_pts,
+        1e-11,
+    );
+}
+
+#[test]
+fn batch_parity_all_20_projection_variants() {
+    use crate::Ellipsoid;
+    use crate::projections::{
+        AlbersEqualArea, CylindricalEqualArea, EqualEarth, Equirectangular, Geostationary,
+        HotineObliqueMercator, HotineObliqueMercatorParams, Krovak, LambertAzimuthalEqualArea,
+        LambertConformalConic, Mercator, Mollweide, ObliqueStereographic, PolarStereographic,
+        RotatedPole, Sinusoidal, SweepAxis, SwissObliqueMercator, TransverseMercator,
+    };
+
+    let wgs84 = CrsModel::WGS84;
+    let variants: Vec<(&str, CrsModel, Vec<[f64; 2]>)> = vec![
+        (
+            "Geographic",
+            CrsModel::WGS84,
+            grid_points(4, 4, -10.0, 10.0, -40.0, 40.0),
+        ),
+        (
+            "WebMercator",
+            CrsModel::WEB_MERCATOR,
+            grid_points(4, 4, -10.0, 10.0, -40.0, 40.0),
+        ),
+        (
+            "WorldMercator",
+            CrsModel::WORLD_MERCATOR,
+            grid_points(4, 4, -10.0, 10.0, -40.0, 40.0),
+        ),
+        (
+            "TransverseMercator",
+            CrsModel::new(Projection::TransverseMercator(TransverseMercator::utm(
+                Ellipsoid::WGS84,
+                32,
+                false,
+            ))),
+            grid_points(4, 4, 6.5, 11.5, 43.0, 50.0),
+        ),
+        (
+            "Albers",
+            CrsModel::new(Projection::Albers(AlbersEqualArea::new(
+                Ellipsoid::WGS84,
+                29.5,
+                45.5,
+                23.0,
+                -96.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -110.0, -80.0, 28.0, 46.0),
+        ),
+        (
+            "LambertConformalConic",
+            CrsModel::new(Projection::LambertConformalConic(
+                LambertConformalConic::new_2sp(
+                    Ellipsoid::WGS84,
+                    44.0,
+                    49.0,
+                    46.5,
+                    3.0,
+                    700_000.0,
+                    6_600_000.0,
+                ),
+            )),
+            grid_points(4, 4, -3.0, 7.0, 43.0, 50.0),
+        ),
+        (
+            "PolarStereographic",
+            CrsModel::new(Projection::PolarStereographic(PolarStereographic::new(
+                Ellipsoid::WGS84,
+                70.0,
+                -45.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -160.0, 160.0, 68.0, 86.0),
+        ),
+        (
+            "Laea",
+            CrsModel::new(Projection::Laea(LambertAzimuthalEqualArea::new(
+                Ellipsoid::WGS84,
+                52.0,
+                10.0,
+                4_321_000.0,
+                3_210_000.0,
+            ))),
+            grid_points(4, 4, 2.0, 18.0, 45.0, 58.0),
+        ),
+        (
+            "Sinusoidal",
+            CrsModel::new(Projection::Sinusoidal(Sinusoidal::new(
+                Ellipsoid::WGS84,
+                0.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "CylindricalEqualArea",
+            CrsModel::new(Projection::CylindricalEqualArea(CylindricalEqualArea::new(
+                Ellipsoid::WGS84,
+                30.0,
+                0.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "EqualEarth",
+            CrsModel::new(Projection::EqualEarth(EqualEarth::new(
+                Ellipsoid::WGS84,
+                0.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "Mollweide",
+            CrsModel::new(Projection::Mollweide(Mollweide::new(
+                Ellipsoid::WGS84,
+                0.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "Equirectangular",
+            CrsModel::new(Projection::Equirectangular(Equirectangular::new(
+                Ellipsoid::WGS84,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "Mercator",
+            CrsModel::new(Projection::Mercator(Mercator::new_1sp(
+                Ellipsoid::WGS84,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -60.0, 60.0, -50.0, 50.0),
+        ),
+        (
+            "ObliqueStereographic",
+            CrsModel::new(Projection::ObliqueStereographic(ObliqueStereographic::new(
+                Ellipsoid::WGS84,
+                52.156,
+                5.387,
+                0.999_907_9,
+                155_000.0,
+                463_000.0,
+            ))),
+            grid_points(4, 4, 3.5, 7.0, 51.0, 53.3),
+        ),
+        (
+            "SwissObliqueMercator",
+            CrsModel::new(Projection::SwissObliqueMercator(SwissObliqueMercator::new(
+                Ellipsoid::WGS84,
+                46.9524,
+                7.4396,
+                2_600_000.0,
+                1_200_000.0,
+            ))),
+            grid_points(4, 4, 6.0, 10.0, 46.0, 47.7),
+        ),
+        (
+            "Geostationary",
+            CrsModel::new(Projection::Geostationary(Geostationary::new(
+                Ellipsoid::WGS84,
+                35_786_023.0,
+                -75.0,
+                SweepAxis::X,
+                0.0,
+                0.0,
+            ))),
+            grid_points(4, 4, -100.0, -50.0, -30.0, 30.0),
+        ),
+        (
+            "HotineObliqueMercator",
+            CrsModel::new(Projection::HotineObliqueMercator(
+                HotineObliqueMercator::new(HotineObliqueMercatorParams {
+                    ellip: Ellipsoid::WGS84,
+                    lat0_deg: 4.0,
+                    lonc_deg: 102.25,
+                    alpha_deg: 323.025_796_466_666_6,
+                    gamma_deg: 323.130_102_361_111_1,
+                    k0: 0.99984,
+                    false_easting: 804_671.0,
+                    false_northing: 0.0,
+                    no_uoff: false,
+                }),
+            )),
+            grid_points(4, 4, 100.5, 104.0, 1.5, 6.0),
+        ),
+        (
+            "RotatedPole",
+            CrsModel::new(Projection::RotatedPole(RotatedPole::new(
+                39.25, -162.0, 0.0,
+            ))),
+            grid_points(4, 4, -10.0, 20.0, 40.0, 60.0),
+        ),
+        (
+            "Krovak",
+            CrsModel::new(Projection::Krovak(Krovak::sjtsk(true))),
+            grid_points(4, 4, 12.5, 18.5, 48.6, 50.9),
+        ),
+    ];
+
+    assert_eq!(variants.len(), 20);
+    for (name, crs, mut ll) in variants {
+        ll.push([f64::NAN, 0.0]);
+        ll.push([0.0, 95.0]);
+        assert_batch_parity(
+            &format!("4326->{name}"),
+            &wgs84.transformer_to(&crs),
+            &ll,
+            1e-6,
+        );
+
+        let mut proj_pts = ll.clone();
+        wgs84.transformer_to(&crs).points(&mut proj_pts);
+        assert_batch_parity(
+            &format!("{name}->4326"),
+            &crs.transformer_to(&wgs84),
+            &proj_pts,
+            1e-10,
+        );
+        assert_batch_parity(
+            &format!("{name} identity"),
+            &crs.transformer_to(&crs),
+            &proj_pts,
+            0.0,
+        );
+    }
+}
+
+#[cfg(feature = "geo-types")]
+#[test]
+fn geo_types_coords_batch_matches_points_and_handles_failures() {
+    let (wgs, utm) = (CrsModel::WGS84, CrsModel::from_epsg(32632).unwrap());
+    let tr = wgs.transformer_to(&utm);
+
+    assert_eq!(tr.coords(&mut []), 0);
+
+    let mut pts = grid_points(10, 8, 6.0, 12.0, 42.0, 52.0);
+    pts.extend_from_slice(&[[120.0, 45.0], [9.0, 95.0], [f64::NAN, 45.0]]);
+    let mut coords: Vec<geo_types::Coord<f64>> = pts
+        .iter()
+        .map(|&[x, y]| geo_types::coord! { x: x, y: y })
+        .collect();
+
+    let ok_pts = tr.points(&mut pts);
+    let ok_coords = tr.coords(&mut coords);
+    assert_eq!(ok_coords, ok_pts);
+    for (p, c) in pts.iter().zip(coords.iter()) {
+        assert_eq!(c.x.to_bits(), p[0].to_bits());
+        assert_eq!(c.y.to_bits(), p[1].to_bits());
+    }
+
+    // Identity coords with latitude validation
+    let id = wgs.transformer_to(&wgs);
+    let mut id_coords = [
+        geo_types::coord! { x: 10.0, y: 45.0 },
+        geo_types::coord! { x: 10.0, y: 95.0 },
+    ];
+    assert_eq!(id.coords(&mut id_coords), 1);
+    assert_eq!((id_coords[0].x, id_coords[0].y), (10.0, 45.0));
+    assert!(id_coords[1].x.is_nan() && id_coords[1].y.is_nan());
+}
