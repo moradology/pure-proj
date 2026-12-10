@@ -1,7 +1,49 @@
 use super::{
-    Ellipsoid, conformal_m, eval_sin2_series, inverse_isometric_lat, isometric_t,
+    Ellipsoid, conformal_m, eval_sin2_series_from_sc, inverse_isometric_lat, isometric_t,
     lat_from_isometric_t, wrap_dlon,
 };
+
+/// Exact-to-1-ULP `(sinh(x), cosh(x))` using a 5-term Taylor polynomial for `|x| <= 0.15`
+/// (which covers the entire interior of a UTM zone) and `sinh` + `sqrt` outside.
+#[inline(always)]
+pub(crate) fn sinh_cosh_fast(x: f64) -> (f64, f64) {
+    if x.abs() <= 0.15 {
+        let x2 = x * x;
+        let s = x
+            * (1.0
+                + x2 * (1.0 / 6.0
+                    + x2 * (1.0 / 120.0 + x2 * (1.0 / 5_040.0 + x2 * (1.0 / 362_880.0)))));
+        let c = 1.0
+            + x2 * (0.5
+                + x2 * (1.0 / 24.0
+                    + x2 * (1.0 / 720.0 + x2 * (1.0 / 40_320.0 + x2 * (1.0 / 3_628_800.0)))));
+        (s, c)
+    } else {
+        let s = x.sinh();
+        (s, (1.0 + s * s).sqrt())
+    }
+}
+
+/// Complex Clenshaw summation of `sum_{k=1..=4} c[k-1] * sin(2k * (xi + i * eta))`.
+#[inline(always)]
+pub(crate) fn clenshaw_sin2_complex(xi: f64, eta: f64, c: &[f64; 4]) -> (f64, f64) {
+    let (sin_2xi, cos_2xi) = (2.0 * xi).sin_cos();
+    let (sinh_2eta, cosh_2eta) = sinh_cosh_fast(2.0 * eta);
+    let r = 2.0 * cos_2xi * cosh_2eta;
+    let i = -2.0 * sin_2xi * sinh_2eta;
+
+    let hr3 = c[3];
+    let hr2 = c[2] + r * hr3;
+    let hi2 = i * hr3;
+    let hr1 = c[1] + r * hr2 - i * hi2 - hr3;
+    let hi1 = i * hr2 + r * hi2;
+    let hr0 = c[0] + r * hr1 - i * hi1 - hr2;
+    let hi0 = i * hr1 + r * hi1 - hi2;
+
+    let sin_r = sin_2xi * cosh_2eta;
+    let sin_i = cos_2xi * sinh_2eta;
+    (hr0 * sin_r - hi0 * sin_i, hr0 * sin_i + hi0 * sin_r)
+}
 
 /// Krüger 4th-order Transverse Mercator (exact to < 5 nm across UTM zones, matching PROJ).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -117,23 +159,17 @@ impl TransverseMercator {
     /// The series itself, with no domain check. `dlon` is relative to `lon0`.
     #[inline(always)]
     fn forward_unchecked(&self, dlon: f64, lat: f64) -> (f64, f64) {
-        let sin_lat = lat.sin();
-        let t = (lat.tan().asinh() - self.e * (self.e * sin_lat).atanh()).sinh();
-        let xi_p = t.atan2(dlon.cos());
-        let cos_dlon = dlon.cos();
-        let eta_p = (dlon.sin() / (t * t + cos_dlon * cos_dlon).sqrt()).asinh();
-
-        let mut xi = xi_p;
-        let mut eta = eta_p;
-        for (idx, &a) in self.alpha.iter().enumerate() {
-            let j = (2 * (idx + 1)) as f64;
-            let (s_xi, c_xi) = (j * xi_p).sin_cos();
-            let s_eta = (j * eta_p).sinh();
-            let c_eta = (j * eta_p).cosh();
-            xi += a * s_xi * c_eta;
-            eta += a * c_xi * s_eta;
-        }
-        (self.k0 * self.rect_a * eta, self.k0 * self.rect_a * xi)
+        let (sin_lat, cos_lat) = lat.sin_cos();
+        let u = self.e * (self.e * sin_lat).atanh();
+        let sinh_u = u.sinh();
+        let cosh_u = (1.0 + sinh_u * sinh_u).sqrt();
+        let t = (sin_lat * cosh_u - sinh_u) / cos_lat;
+        let (sin_dlon, cos_dlon) = dlon.sin_cos();
+        let xi_p = t.atan2(cos_dlon);
+        let eta_p = (sin_dlon / (t * t + cos_dlon * cos_dlon).sqrt()).asinh();
+        let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
+        let kr = self.k0 * self.rect_a;
+        (kr * (eta_p + d_eta), kr * (xi_p + d_xi))
     }
 
     /// Forward Krüger 4th-order Transverse Mercator projection: geodetic `(lon, lat)` in
@@ -155,21 +191,25 @@ impl TransverseMercator {
     ///
     /// Non-finite inputs produce non-finite outputs.
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
-        let xi = ((northing - self.false_northing) * self.unit + self.m0) / (self.k0 * self.rect_a);
-        let eta = (easting - self.false_easting) * self.unit / (self.k0 * self.rect_a);
-        let mut xi_p = xi;
-        let mut eta_p = eta;
-        for (idx, &b) in self.beta.iter().enumerate() {
-            let j = (2 * (idx + 1)) as f64;
-            let (s_xi, c_xi) = (j * xi).sin_cos();
-            let s_eta = (j * eta).sinh();
-            let c_eta = (j * eta).cosh();
-            xi_p -= b * s_xi * c_eta;
-            eta_p -= b * c_xi * s_eta;
-        }
-        let chi = (xi_p.sin() / eta_p.cosh()).asin();
-        let lat = eval_sin2_series(chi, &self.delta);
-        let lon = self.lon0 + eta_p.sinh().atan2(xi_p.cos());
+        let inv_kr = 1.0 / (self.k0 * self.rect_a);
+        let xi = ((northing - self.false_northing) * self.unit + self.m0) * inv_kr;
+        let eta = (easting - self.false_easting) * self.unit * inv_kr;
+        let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &self.beta);
+        let xi_p = xi - d_xi;
+        let eta_p = eta - d_eta;
+        let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
+        let sinh_eta_p = eta_p.sinh();
+        let cosh_eta_p = (1.0 + sinh_eta_p * sinh_eta_p).sqrt();
+        let sin_chi = sin_xi_p / cosh_eta_p;
+        let chi = sin_chi.asin();
+        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
+        let lat = eval_sin2_series_from_sc(
+            chi,
+            2.0 * sin_chi * cos_chi,
+            1.0 - 2.0 * sin_chi * sin_chi,
+            &self.delta,
+        );
+        let lon = self.lon0 + sinh_eta_p.atan2(cos_xi_p);
         (lon, lat)
     }
 }
@@ -290,8 +330,9 @@ impl LambertConformalConic {
         {
             0.0
         } else {
-            let t = isometric_t(self.e, lat);
-            self.a * self.f_const * t.powf(self.n)
+            let (sin_lat, cos_lat) = lat.sin_cos();
+            let psi = (sin_lat / cos_lat).asinh() - self.e * (self.e * sin_lat).atanh();
+            self.a * self.f_const * (-self.n * psi).exp()
         };
         let theta = self.n * wrap_dlon(lon - self.lon0);
         let (st, ct) = theta.sin_cos();

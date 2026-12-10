@@ -438,7 +438,7 @@ impl Projection {
     }
 
     /// Checked [`Self::inverse_deg`] that distinguishes non-convergence from domain failures.
-    fn try_inverse_deg(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
+    pub(crate) fn try_inverse_deg(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
         let failure = |e: InverseFailure| match e {
             InverseFailure::NotConverged => TransformError::NotConverged,
             InverseFailure::Domain => TransformError::InverseNotFinite,
@@ -461,7 +461,7 @@ impl Projection {
     /// Checked forward projection. Web Mercator evaluates the unclamped spherical formula on
     /// `(-90°, +90°)`, rejecting the poles; World Mercator is likewise unclamped.
     #[inline]
-    fn forward_deg_checked(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
+    pub(crate) fn forward_deg_checked(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
         if !lon_deg.is_finite() || !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
             return None;
         }
@@ -546,7 +546,7 @@ impl DatumBridge {
             .unwrap_or((f64::NAN, f64::NAN))
     }
 
-    fn try_to_wgs84(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
+    pub(crate) fn try_to_wgs84(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
         match self {
             Self::Wgs84 => Ok((lon, lat)),
             Self::Helmert(h) => helmert_checked(h.datum_to_wgs84_deg(lon, lat), lon, lat),
@@ -563,7 +563,11 @@ impl DatumBridge {
         }
     }
 
-    fn try_wgs84_to_local(&self, lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
+    pub(crate) fn try_wgs84_to_local(
+        &self,
+        lon: f64,
+        lat: f64,
+    ) -> Result<(f64, f64), TransformError> {
         match self {
             Self::Wgs84 => Ok((lon, lat)),
             Self::Helmert(h) => helmert_checked(h.wgs84_to_datum_deg(lon, lat), lon, lat),
@@ -610,7 +614,7 @@ fn shifted(proj: Projection, helmert: HelmertTransform) -> CrsModel {
 
 /// Normalise a finite longitude into `[-180, 180]`.
 #[inline]
-fn normalize_lon(lon: f64) -> f64 {
+pub(crate) fn normalize_lon(lon: f64) -> f64 {
     if lon.is_finite() && !(-180.0..=180.0).contains(&lon) {
         ((lon + 180.0).rem_euclid(360.0)) - 180.0
     } else {

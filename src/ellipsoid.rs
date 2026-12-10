@@ -24,6 +24,7 @@ mod oblique;
 mod pseudocylindrical;
 
 pub use conformal::{LambertConformalConic, Mercator, PolarStereographic, TransverseMercator};
+pub(crate) use conformal::{clenshaw_sin2_complex, sinh_cosh_fast};
 pub use cylindrical::Equirectangular;
 pub use equal_area::{AlbersEqualArea, CylindricalEqualArea, LambertAzimuthalEqualArea};
 pub use geostationary::{Geostationary, SweepAxis};
@@ -248,7 +249,7 @@ impl Ellipsoid {
 /// Wrap a longitude difference into `[-pi, pi]`, so a projection whose central
 /// meridian is near the antimeridian still sees nearby points as nearby.
 #[inline(always)]
-fn wrap_dlon(dlon: f64) -> f64 {
+pub(crate) fn wrap_dlon(dlon: f64) -> f64 {
     use std::f64::consts::{PI, TAU};
     if dlon > PI {
         dlon - TAU
@@ -273,9 +274,65 @@ fn isometric_t(e: f64, lat: f64) -> f64 {
     (std::f64::consts::FRAC_PI_4 - 0.5 * lat).tan() / ((1.0 - es) / (1.0 + es)).powf(0.5 * e)
 }
 
-/// Invert `isometric_t(e, lat) = t` for geodetic latitude `lat` (rad).
+/// Fourth-order Krüger/Snyder conformal-to-geodetic latitude series coefficients from `e`.
 #[inline(always)]
-fn lat_from_isometric_t(e: f64, t: f64) -> f64 {
+pub(crate) fn conformal_delta_from_e(e: f64) -> [f64; 4] {
+    let e2 = e * e;
+    let one_p = 1.0 + (1.0 - e2).sqrt();
+    let n = e2 / (one_p * one_p);
+    let n2 = n * n;
+    let n3 = n2 * n;
+    let n4 = n2 * n2;
+    [
+        2.0 * n - (2.0 / 3.0) * n2 - 2.0 * n3 + (116.0 / 45.0) * n4,
+        (7.0 / 3.0) * n2 - (8.0 / 5.0) * n3 - (227.0 / 45.0) * n4,
+        (56.0 / 15.0) * n3 - (136.0 / 35.0) * n4,
+        (4279.0 / 630.0) * n4,
+    ]
+}
+
+/// Fourth-order Karney authalic-to-geodetic latitude series coefficients from `e2`.
+#[inline(always)]
+pub(crate) fn authalic_beta_from_e2(e2: f64) -> [f64; 4] {
+    let one_p = 1.0 + (1.0 - e2).sqrt();
+    let n = e2 / (one_p * one_p);
+    let n2 = n * n;
+    let n3 = n2 * n;
+    let n4 = n2 * n2;
+    [
+        (4.0 / 3.0) * n + (4.0 / 45.0) * n2 - (16.0 / 35.0) * n3 - (2582.0 / 14175.0) * n4,
+        (46.0 / 45.0) * n2 + (152.0 / 945.0) * n3 - (11966.0 / 14175.0) * n4,
+        (3044.0 / 2835.0) * n3 + (3802.0 / 14175.0) * n4,
+        (6059.0 / 4725.0) * n4,
+    ]
+}
+
+/// Invert `isometric_t(e, lat) = t` for geodetic latitude `lat` (rad), using precomputed
+/// conformal-to-geodetic series coefficients `delta` on Earth-like ellipsoids (`e <= 0.2`).
+#[inline(always)]
+pub(crate) fn lat_from_isometric_t_with_delta(e: f64, delta: &[f64; 4], t: f64) -> f64 {
+    if e == 0.0 {
+        return std::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
+    }
+    if e <= 0.2 {
+        if t.is_nan() {
+            return f64::NAN;
+        }
+        if t > 1e100 {
+            return -std::f64::consts::FRAC_PI_2;
+        }
+        let chi = std::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
+        let t2 = t * t;
+        let inv = 1.0 / (1.0 + t2);
+        let sin_chi = (1.0 - t2) * inv;
+        let cos_chi = (2.0 * t) * inv;
+        return eval_sin2_series_from_sc(
+            chi,
+            2.0 * sin_chi * cos_chi,
+            1.0 - 2.0 * sin_chi * sin_chi,
+            delta,
+        );
+    }
     let mut lat = std::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
     for _ in 0..7 {
         let es = e * lat.sin();
@@ -285,19 +342,52 @@ fn lat_from_isometric_t(e: f64, t: f64) -> f64 {
     lat
 }
 
-/// Evaluate `angle + sum_{i=0..4} coeffs[i] * sin(2 * (i + 1) * angle)`.
+/// Invert `isometric_t(e, lat) = t` for geodetic latitude `lat` (rad).
+#[inline(always)]
+fn lat_from_isometric_t(e: f64, t: f64) -> f64 {
+    if e == 0.0 {
+        return std::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
+    }
+    if e <= 0.2 {
+        let delta = conformal_delta_from_e(e);
+        return lat_from_isometric_t_with_delta(e, &delta, t);
+    }
+    let mut lat = std::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
+    for _ in 0..7 {
+        let es = e * lat.sin();
+        lat = std::f64::consts::FRAC_PI_2
+            - 2.0 * (t * ((1.0 - es) / (1.0 + es)).powf(0.5 * e)).atan();
+    }
+    lat
+}
+
+/// Evaluate `angle + sum_{i=0..4} coeffs[i] * sin(2 * (i + 1) * angle)` via Clenshaw summation
+/// given precomputed `(sin(2 * angle), cos(2 * angle))`.
+#[inline(always)]
+pub(crate) fn eval_sin2_series_from_sc(
+    angle: f64,
+    sin_2a: f64,
+    cos_2a: f64,
+    coeffs: &[f64; 4],
+) -> f64 {
+    let x = 2.0 * cos_2a;
+    let b3 = coeffs[3];
+    let b2 = coeffs[2] + x * b3;
+    let b1 = coeffs[1] + x * b2 - b3;
+    let b0 = coeffs[0] + x * b1 - b2;
+    angle + b0 * sin_2a
+}
+
+/// Evaluate `angle + sum_{i=0..4} coeffs[i] * sin(2 * (i + 1) * angle)` via Clenshaw summation.
 #[inline(always)]
 fn eval_sin2_series(angle: f64, coeffs: &[f64; 4]) -> f64 {
-    let mut acc = angle;
-    for (i, &c) in coeffs.iter().enumerate() {
-        acc += c * (2.0 * (i as f64 + 1.0) * angle).sin();
-    }
-    acc
+    let (s2, c2) = (2.0 * angle).sin_cos();
+    eval_sin2_series_from_sc(angle, s2, c2, coeffs)
 }
 
 /// Authalic `q` (Snyder 3-12). On a sphere it reduces to `2 sin(lat)`.
 #[inline(always)]
-fn authalic_q(e: f64, e2: f64, sin_lat: f64) -> f64 {
+pub(crate) fn authalic_q(e: f64, e2: f64, sin_lat: f64) -> f64 {
     if e < 1e-12 {
         return 2.0 * sin_lat;
     }
@@ -305,13 +395,59 @@ fn authalic_q(e: f64, e2: f64, sin_lat: f64) -> f64 {
     (1.0 - e2) * (sin_lat / (1.0 - es * es) - (1.0 / (2.0 * e)) * ((1.0 - es) / (1.0 + es)).ln())
 }
 
-/// Latitude whose authalic `q` is `q`, by Newton iteration from the spherical answer.
+/// Latitude whose authalic `q` is `q`, using precomputed `inv_qp = 1 / qp` and Karney series
+/// `beta_coeffs` on Earth-like ellipsoids (`e2 <= 0.02`).
+#[inline(always)]
+pub(crate) fn lat_from_authalic_q_with_coeffs(
+    e: f64,
+    e2: f64,
+    q: f64,
+    qp: f64,
+    inv_qp: f64,
+    beta_coeffs: &[f64; 4],
+) -> f64 {
+    let sin_beta = (q * inv_qp).clamp(-1.0, 1.0);
+    let beta = sin_beta.asin();
+    if e < 1e-12 {
+        return beta;
+    }
+    if e2 <= 0.02 {
+        let cos_beta = (1.0 - sin_beta * sin_beta).max(0.0).sqrt();
+        return eval_sin2_series_from_sc(
+            beta,
+            2.0 * sin_beta * cos_beta,
+            1.0 - 2.0 * sin_beta * sin_beta,
+            beta_coeffs,
+        );
+    }
+    let mut lat = beta;
+    for _ in 0..6 {
+        let (s, c) = lat.sin_cos();
+        if c.abs() < 1e-12 {
+            break;
+        }
+        let one_m = 1.0 - e2 * s * s;
+        let step = (authalic_q(e, e2, s) - q) * one_m * one_m / ((1.0 - e2) * 2.0 * c);
+        lat = (lat - step).clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        if step.abs() < 1e-15 {
+            break;
+        }
+    }
+    let _ = qp;
+    lat
+}
+
+/// Latitude whose authalic `q` is `q`.
 #[inline(always)]
 fn lat_from_authalic_q(e: f64, e2: f64, q: f64, qp: f64) -> f64 {
-    let mut lat = (q / qp).clamp(-1.0, 1.0).asin();
     if e < 1e-12 {
-        return lat;
+        return (q / qp).clamp(-1.0, 1.0).asin();
     }
+    if e2 <= 0.02 {
+        let coeffs = authalic_beta_from_e2(e2);
+        return lat_from_authalic_q_with_coeffs(e, e2, q, qp, 1.0 / qp, &coeffs);
+    }
+    let mut lat = (q / qp).clamp(-1.0, 1.0).asin();
     for _ in 0..6 {
         let (s, c) = lat.sin_cos();
         if c.abs() < 1e-12 {
@@ -350,9 +486,10 @@ fn meridional_arc_series(ellip: Ellipsoid) -> (f64, [f64; 4], [f64; 4]) {
     (rect_a, to_mu, from_mu)
 }
 
-/// Solve `asinh(tan(lat)) - e * atanh(e * sin(lat)) = psi` for geodetic latitude `lat` (rad).
+/// Solve `asinh(tan(lat)) - e * atanh(e * sin(lat)) = psi` for geodetic latitude `lat` (rad),
+/// using precomputed conformal-to-geodetic `delta` series on Earth-like ellipsoids.
 #[inline(always)]
-fn inverse_isometric_lat(psi: f64, e: f64) -> f64 {
+pub(crate) fn inverse_isometric_lat_with_delta(psi: f64, e: f64, delta: &[f64; 4]) -> f64 {
     if !psi.is_finite() {
         return if psi.is_nan() {
             f64::NAN
@@ -363,18 +500,30 @@ fn inverse_isometric_lat(psi: f64, e: f64) -> f64 {
     if psi.abs() > 35.0 {
         return psi.signum() * std::f64::consts::FRAC_PI_2;
     }
-    let mut lat = psi.sinh().atan();
+    let sinh_psi = psi.sinh();
+    let chi = sinh_psi.atan();
     if e == 0.0 {
-        return lat;
+        return chi;
+    }
+    if e <= 0.2 {
+        let cosh_psi = (1.0 + sinh_psi * sinh_psi).sqrt();
+        let inv_cosh = 1.0 / cosh_psi;
+        let sin_chi = sinh_psi * inv_cosh;
+        return eval_sin2_series_from_sc(
+            chi,
+            2.0 * sin_chi * inv_cosh,
+            1.0 - 2.0 * sin_chi * sin_chi,
+            delta,
+        );
     }
     let e2 = e * e;
+    let mut lat = chi;
     for _ in 0..6 {
-        let sin_lat = lat.sin();
-        let cos_lat = lat.cos();
+        let (sin_lat, cos_lat) = lat.sin_cos();
         if cos_lat.abs() < 1e-15 {
             break;
         }
-        let f = lat.tan().asinh() - e * (e * sin_lat).atanh() - psi;
+        let f = (sin_lat / cos_lat).asinh() - e * (e * sin_lat).atanh() - psi;
         let df = (1.0 - e2) / (cos_lat * (1.0 - e2 * sin_lat * sin_lat));
         let step = f / df;
         lat = (lat - step).clamp(
@@ -386,6 +535,26 @@ fn inverse_isometric_lat(psi: f64, e: f64) -> f64 {
         }
     }
     lat
+}
+
+/// Solve `asinh(tan(lat)) - e * atanh(e * sin(lat)) = psi` for geodetic latitude `lat` (rad).
+#[inline(always)]
+fn inverse_isometric_lat(psi: f64, e: f64) -> f64 {
+    if e == 0.0 {
+        if !psi.is_finite() {
+            return if psi.is_nan() {
+                f64::NAN
+            } else {
+                psi.signum() * std::f64::consts::FRAC_PI_2
+            };
+        }
+        if psi.abs() > 35.0 {
+            return psi.signum() * std::f64::consts::FRAC_PI_2;
+        }
+        return psi.sinh().atan();
+    }
+    let delta = conformal_delta_from_e(e);
+    inverse_isometric_lat_with_delta(psi, e, &delta)
 }
 
 #[cfg(test)]
