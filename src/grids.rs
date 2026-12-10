@@ -57,6 +57,20 @@ impl DatumCode {
     }
 }
 
+impl From<u32> for DatumCode {
+    #[inline]
+    fn from(code: u32) -> Self {
+        Self(code)
+    }
+}
+
+impl From<DatumCode> for u32 {
+    #[inline]
+    fn from(code: DatumCode) -> Self {
+        code.0
+    }
+}
+
 impl std::fmt::Display for DatumCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "EPSG:{}", self.0)
@@ -79,8 +93,13 @@ pub struct GridLattice {
 }
 
 impl GridLattice {
-    /// A lattice of `width`×`height` nodes; `None` unless at least 2×2 with finite, positive
-    /// steps. `west`/`north` place pixel `(0, 0)` as in the GeoTIFF tiepoint.
+    /// A lattice of `width`×`height` nodes. `west`/`north` place pixel `(0, 0)` as in the
+    /// GeoTIFF tiepoint.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::InvalidGrid`] when dimensions are smaller than 2×2 or overflow `usize`,
+    /// `west`/`north` are non-finite, or `step_lon`/`step_lat` are non-finite or non-positive.
     pub fn new(
         west: f64,
         north: f64,
@@ -89,8 +108,28 @@ impl GridLattice {
         width: usize,
         height: usize,
         pixel_is_point: bool,
-    ) -> Option<Self> {
-        let l = Self {
+    ) -> Result<Self, CrsError> {
+        if width < 2 || height < 2 {
+            return Err(CrsError::InvalidGrid {
+                reason: "lattice dimensions must be at least 2x2",
+            });
+        }
+        if width.checked_mul(height).is_none() {
+            return Err(CrsError::InvalidGrid {
+                reason: "lattice node count overflows usize",
+            });
+        }
+        if !west.is_finite() || !north.is_finite() {
+            return Err(CrsError::InvalidGrid {
+                reason: "lattice origin (west, north) must be finite",
+            });
+        }
+        if !step_lon.is_finite() || !step_lat.is_finite() || step_lon <= 0.0 || step_lat <= 0.0 {
+            return Err(CrsError::InvalidGrid {
+                reason: "lattice steps (step_lon, step_lat) must be finite and positive",
+            });
+        }
+        Ok(Self {
             west,
             north,
             step_lon,
@@ -98,8 +137,7 @@ impl GridLattice {
             width,
             height,
             pixel_is_point,
-        };
-        l.valid().then_some(l)
+        })
     }
 
     /// The four row-major node indices and bilinear weights at a point (with ±360° longitude
@@ -163,18 +201,6 @@ impl GridLattice {
     #[inline]
     fn len(&self) -> usize {
         self.width * self.height
-    }
-
-    fn valid(&self) -> bool {
-        self.width.checked_mul(self.height).is_some()
-            && self.width >= 2
-            && self.height >= 2
-            && self.west.is_finite()
-            && self.north.is_finite()
-            && self.step_lon.is_finite()
-            && self.step_lat.is_finite()
-            && self.step_lon > 0.0
-            && self.step_lat > 0.0
     }
 
     /// Whether the columns tile the full 360° without a duplicated closing column, so the last
@@ -717,6 +743,25 @@ impl VerticalDatum {
 impl std::fmt::Display for VerticalDatum {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for VerticalDatum {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::str::FromStr for VerticalDatum {
+    type Err = CrsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| CrsError::Invalid {
+            input: crate::parse::truncate_for_error(s),
+            reason: "unknown vertical datum (expected ellipsoid, egm96, egm2008, or geoid18)"
+                .into(),
+        })
     }
 }
 

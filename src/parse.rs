@@ -122,6 +122,75 @@ impl CrsModel {
     }
 }
 
+/// Returns `true` when `s` begins with an ASCII WKT keyword immediately followed by `[`
+/// (e.g. `PROJCS[`, `GEOGCRS[`, `BOUNDCRS[`), distinguishing WKT from bracketed user
+/// strings like `[EPSG:4326]`.
+fn looks_like_wkt(s: &str) -> bool {
+    let trimmed = s.trim_start();
+    let Some(open) = trimmed.find('[') else {
+        return false;
+    };
+    let head = trimmed[..open].trim_end();
+    !head.is_empty()
+        && head.as_bytes()[0].is_ascii_alphabetic()
+        && head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+impl std::str::FromStr for CrsModel {
+    type Err = CrsError;
+
+    /// Parse any supported CRS string — WKT1/WKT2, `EPSG:<code>`, `CRS84`, `ESRI:54009`,
+    /// OGC URI/URN, or common PROJ4 fragments — into a [`CrsModel`].
+    ///
+    /// Use [`CrsModel::from_user_str`] or [`CrsModel::from_wkt`] when you also need the
+    /// declared authority code.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if looks_like_wkt(s) {
+            Self::from_wkt(s).map(|(m, _)| m)
+        } else {
+            Self::from_user_str(s).map(|(m, _)| m)
+        }
+    }
+}
+
+impl std::fmt::Display for CrsModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(code) = self.epsg() {
+            return write!(f, "EPSG:{code}");
+        }
+        if *self == Self::world_mollweide() {
+            return f.write_str("ESRI:54009");
+        }
+        let proj = match self.projection() {
+            Projection::Geographic => "Geographic",
+            Projection::WebMercator => "WebMercator",
+            Projection::WorldMercator => "WorldMercator",
+            Projection::TransverseMercator(_) => "TransverseMercator",
+            Projection::LambertConformalConic(_) => "LambertConformalConic",
+            Projection::Albers(_) => "AlbersEqualArea",
+            Projection::PolarStereographic(_) => "PolarStereographic",
+            Projection::Laea(_) => "LambertAzimuthalEqualArea",
+            Projection::Sinusoidal(_) => "Sinusoidal",
+            Projection::CylindricalEqualArea(_) => "CylindricalEqualArea",
+            Projection::EqualEarth(_) => "EqualEarth",
+            Projection::Mollweide(_) => "Mollweide",
+            Projection::Equirectangular(_) => "Equirectangular",
+            Projection::Mercator(_) => "Mercator",
+            Projection::Geostationary(_) => "Geostationary",
+            Projection::RotatedPole(_) => "RotatedPole",
+            Projection::ObliqueStereographic(_) => "ObliqueStereographic",
+            Projection::SwissObliqueMercator(_) => "SwissObliqueMercator",
+            Projection::Krovak(_) => "Krovak",
+            Projection::HotineObliqueMercator(_) => "HotineObliqueMercator",
+        };
+        if self.datum_bridge().is_wgs84() {
+            write!(f, "Custom({proj})")
+        } else {
+            write!(f, "Custom({proj}, shifted)")
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProjDatum {
     Wgs84,

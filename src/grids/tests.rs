@@ -457,7 +457,27 @@ fn grids_are_bound_to_their_source_datum() {
             .with_subgrids([other])
             .is_err()
     );
-    // An invalid lattice is rejected up front.
-    assert!(GridLattice::new(0.0, 0.0, 0.0, 1.0, 4, 4, true).is_none());
-    assert!(GridLattice::new(0.0, 0.0, 1.0, 1.0, usize::MAX, 2, true).is_none());
+    // An invalid lattice is rejected up front with a diagnostic error.
+    assert!(matches!(
+        GridLattice::new(0.0, 0.0, 0.0, 1.0, 4, 4, true),
+        Err(CrsError::InvalidGrid { .. })
+    ));
+    assert!(matches!(
+        GridLattice::new(0.0, 0.0, 1.0, 1.0, usize::MAX, 2, true),
+        Err(CrsError::InvalidGrid { .. })
+    ));
+    assert!(matches!(
+        GridLattice::new(0.0, 0.0, 1.0, 1.0, 1, 4, true),
+        Err(CrsError::InvalidGrid { .. })
+    ));
+
+    // Standard traits on DatumCode & VerticalDatum
+    let code = DatumCode::from(6326u32);
+    assert_eq!(u32::from(code), 6326);
+    assert_eq!(
+        "egm2008".parse::<VerticalDatum>().unwrap(),
+        VerticalDatum::Egm2008
+    );
+    assert_eq!(VerticalDatum::Egm2008.as_ref(), "egm2008");
+    assert!("invalid".parse::<VerticalDatum>().is_err());
 }

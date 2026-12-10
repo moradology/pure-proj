@@ -365,7 +365,7 @@ pub(crate) fn is_wgs84_like_ellipsoid_name(name: &str) -> bool {
 }
 
 /// CF `grid_mapping` datum and ellipsoid metadata passed to [`resolve_cf_datum`].
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct CfDatumDeclaration<'a> {
     /// Optional `horizontal_datum_name` attribute value.

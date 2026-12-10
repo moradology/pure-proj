@@ -1,6 +1,7 @@
 //! Ground Control Point (GCP) polynomial fitting and evaluation: [`fit_gcps`], [`GcpPoly`],
 //! and [`GcpFit`].
 
+use crate::CrsError;
 use crate::affine::Affine2D;
 
 /// Maximum pixel residual (in pixels) below which a GCP set is represented as an exact
@@ -44,7 +45,7 @@ pub struct GcpPoly {
 }
 
 /// Result of fitting GCPs from TIFF `ModelTiepointTag` (33922) or equivalent 6-tuples.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GcpFit {
     /// Best-fit order-1 affine (exact when `poly.is_none()`, approximate for resolution/overview
     /// selection when `poly.is_some()`).
@@ -321,11 +322,23 @@ fn fit_poly_pair(pts: &[(f64, f64, f64, f64)], order: u8) -> Option<PolyPairFit>
 
 /// Fit an affine (or order 2–3 polynomial when residuals exceed 0.05 px) to TIFF `ModelTiepointTag`
 /// 6-tuples `(col, row, z_px, x, y, z)`.
-pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
+///
+/// # Errors
+///
+/// [`CrsError::InvalidGcp`] when `tiepoints.len()` is not a multiple of 6, fewer than 3
+/// tiepoints are supplied, any coordinate is non-finite, or the tiepoints are collinear/singular.
+pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, CrsError> {
     let (records, remainder) = tiepoints.as_chunks::<6>();
     let n_gcps = records.len();
-    if !remainder.is_empty() || n_gcps < 3 {
-        return None;
+    if !remainder.is_empty() {
+        return Err(CrsError::InvalidGcp {
+            reason: "tiepoints slice length must be a multiple of 6",
+        });
+    }
+    if n_gcps < 3 {
+        return Err(CrsError::InvalidGcp {
+            reason: "at least 3 tiepoints are required",
+        });
     }
     let shift = if pixel_is_point { 0.5 } else { 0.0 };
     let mut fwd_pts = Vec::with_capacity(n_gcps);
@@ -334,13 +347,19 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
         let col = col + shift;
         let row = row + shift;
         if !col.is_finite() || !row.is_finite() || !x.is_finite() || !y.is_finite() {
-            return None;
+            return Err(CrsError::InvalidGcp {
+                reason: "tiepoint coordinates must be finite",
+            });
         }
         fwd_pts.push((col, row, x, y));
         inv_pts.push((x, y, col, row));
     }
 
-    let (u_mean, u_scale, v_mean, v_scale, fx, fy) = fit_poly_pair(&fwd_pts, 1)?;
+    let Some((u_mean, u_scale, v_mean, v_scale, fx, fy)) = fit_poly_pair(&fwd_pts, 1) else {
+        return Err(CrsError::InvalidGcp {
+            reason: "tiepoints are collinear or degenerate",
+        });
+    };
     let a = fx[1] / u_scale;
     let b = fx[2] / v_scale;
     let c = fx[0] - a * u_mean - b * v_mean;
@@ -348,7 +367,11 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
     let e = fy[2] / v_scale;
     let f = fy[0] - d * u_mean - e * v_mean;
     let affine = Affine2D { a, b, c, d, e, f };
-    let inv_affine = affine.invert()?;
+    let Some(inv_affine) = affine.invert() else {
+        return Err(CrsError::InvalidGcp {
+            reason: "fitted affine transform is singular",
+        });
+    };
 
     let mut affine_max_err = 0.0f64;
     for &(col, row, x, y) in &fwd_pts {
@@ -357,7 +380,7 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
     }
 
     if affine_max_err < AFFINE_RESIDUAL_THRESHOLD_PX || n_gcps < 6 {
-        return Some(GcpFit {
+        return Ok(GcpFit {
             affine,
             poly: None,
             residual_px: affine_max_err,
@@ -391,7 +414,7 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
                 poly_max_err = poly_max_err.max((pc - col).hypot(pr - row));
             }
             if poly_max_err < affine_max_err {
-                return Some(GcpFit {
+                return Ok(GcpFit {
                     affine,
                     poly: Some(poly),
                     residual_px: poly_max_err,
@@ -400,7 +423,7 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Option<GcpFit> {
         }
     }
 
-    Some(GcpFit {
+    Ok(GcpFit {
         affine,
         poly: None,
         residual_px: affine_max_err,

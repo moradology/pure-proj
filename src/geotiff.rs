@@ -168,11 +168,16 @@ pub struct GeoKeyError {
     pub coord_trans: Option<u16>,
 }
 
-impl From<GeoKeyError> for crate::CrsError {
-    fn from(e: GeoKeyError) -> Self {
-        Self::Unsupported {
-            reason: e.to_string(),
-        }
+impl CrsModel {
+    /// Resolve GeoTIFF [`GeoKeys`] to a [`CrsModel`], preserving structured [`GeoKeyError`]
+    /// details inside [`crate::CrsError::GeoKey`].
+    ///
+    /// # Errors
+    ///
+    /// [`crate::CrsError::GeoKey`] when the keys describe an unsupported or invalid CRS.
+    #[inline]
+    pub fn from_geokeys(keys: &GeoKeys) -> Result<Self, crate::CrsError> {
+        keys.to_crs_model().map_err(crate::CrsError::from)
     }
 }
 

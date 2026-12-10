@@ -65,6 +65,12 @@ impl TileCoord {
     }
 }
 
+impl std::fmt::Display for TileCoord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}/{}", self.z, self.x, self.y)
+    }
+}
+
 /// Number of tiles per axis at zoom `z` as `f64` (`2^z`), exact and overflow-free for every
 /// `u8` zoom.
 #[inline(always)]

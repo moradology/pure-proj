@@ -20,6 +20,16 @@ pub struct Affine2D {
 }
 
 impl Affine2D {
+    /// Identity transform: `(col, row) -> (col, row)`.
+    pub const IDENTITY: Self = Self {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 0.0,
+        e: 1.0,
+        f: 0.0,
+    };
+
     /// Default subpixel tolerance (in pixels) used when comparing raster placement and linear pixel
     /// basis in pixel coordinates, independent of absolute CRS origin coordinates.
     pub const DEFAULT_SUBPIXEL_TOLERANCE: f64 = 1e-6;
@@ -195,6 +205,13 @@ impl Affine2D {
             return false;
         };
         dcol.abs() <= subpixel_tol && drow.abs() <= subpixel_tol
+    }
+}
+
+impl Default for Affine2D {
+    #[inline]
+    fn default() -> Self {
+        Self::IDENTITY
     }
 }
 

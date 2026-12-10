@@ -79,6 +79,40 @@ impl Default for LinearUnit {
     }
 }
 
+impl std::fmt::Display for LinearUnit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            1.0 => f.write_str("m"),
+            1000.0 => f.write_str("km"),
+            0.01 => f.write_str("cm"),
+            0.001 => f.write_str("mm"),
+            0.1 => f.write_str("dm"),
+            0.3048 => f.write_str("ft"),
+            v if (v - Self::US_SURVEY_FOOT.0).abs() <= 1e-15 => f.write_str("US survey foot"),
+            1609.344 => f.write_str("mi"),
+            0.9144 => f.write_str("yd"),
+            v => write!(f, "{v} m"),
+        }
+    }
+}
+
+impl std::str::FromStr for LinearUnit {
+    type Err = crate::CrsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Some(unit) = Self::from_name(s) {
+            return Ok(unit);
+        }
+        if let Some(num) = s.trim().strip_suffix(" m")
+            && let Ok(v) = num.trim().parse::<f64>()
+            && let Some(unit) = Self::new(v)
+        {
+            return Ok(unit);
+        }
+        Err(crate::CrsError::InvalidUnit)
+    }
+}
+
 impl TryFrom<f64> for LinearUnit {
     type Error = crate::CrsError;
 
@@ -111,5 +145,17 @@ mod tests {
             Some(1000.0)
         );
         assert_eq!(LinearUnit::from_name("degree"), None);
+
+        for unit in [
+            LinearUnit::METRE,
+            LinearUnit::FOOT,
+            LinearUnit::US_SURVEY_FOOT,
+            LinearUnit::new(2.5).unwrap(),
+        ] {
+            let s = unit.to_string();
+            let parsed: LinearUnit = s.parse().unwrap();
+            assert!((parsed.metres() - unit.metres()).abs() < 1e-12, "{s}");
+        }
+        assert!("degree".parse::<LinearUnit>().is_err());
     }
 }

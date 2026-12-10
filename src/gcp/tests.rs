@@ -89,17 +89,30 @@ fn fit_gcps_exact_affine_and_pixel_is_point_shift() {
 #[test]
 fn fit_gcps_rejects_too_few_collinear_and_non_finite() {
     // Fewer than 3 GCPs (0, 1, 2, and 17 floats = 2 full + partial)
-    assert!(fit_gcps(&[], false).is_none());
-    assert!(fit_gcps(&[0.0; 12], false).is_none());
-    assert!(fit_gcps(&[0.0; 17], false).is_none());
+    assert!(matches!(
+        fit_gcps(&[], false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
+    assert!(matches!(
+        fit_gcps(&[0.0; 12], false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
+    assert!(matches!(
+        fit_gcps(&[0.0; 17], false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
 
     let mut tiepoints = vec![
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 100.0,
         0.0,
     ];
-    assert!(fit_gcps(&tiepoints, false).is_some());
+    let ok = fit_gcps(&tiepoints, false).unwrap();
+    assert_eq!(ok, fit_gcps(&tiepoints, false).unwrap());
     tiepoints.push(42.0);
-    assert!(fit_gcps(&tiepoints, false).is_none());
+    assert!(matches!(
+        fit_gcps(&tiepoints, false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
 
     // Non-finite value in tiepoints
     let bad_nan = [
@@ -122,14 +135,20 @@ fn fit_gcps_rejects_too_few_collinear_and_non_finite() {
         100.0,
         0.0,
     ];
-    assert!(fit_gcps(&bad_nan, false).is_none());
+    assert!(matches!(
+        fit_gcps(&bad_nan, false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
 
     // Collinear GCPs (singular)
     let collinear = [
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 0.0, 100.0, 100.0, 0.0, 20.0, 20.0, 0.0, 200.0,
         200.0, 0.0,
     ];
-    assert!(fit_gcps(&collinear, false).is_none());
+    assert!(matches!(
+        fit_gcps(&collinear, false),
+        Err(CrsError::InvalidGcp { .. })
+    ));
 }
 
 #[test]
