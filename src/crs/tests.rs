@@ -1367,3 +1367,19 @@ fn iterative_inverses_converge_or_return_nan() {
         assert!(lon.is_nan() && lat.is_nan(), "{code}");
     }
 }
+
+#[test]
+fn mercator_keeps_a_near_metre_linear_unit() {
+    let unit = LinearUnit::new(1.000_000_000_5).unwrap();
+    for crs in [CrsModel::WEB_MERCATOR, CrsModel::WORLD_MERCATOR] {
+        assert_eq!(
+            crs.with_linear_unit(unit).linear_unit().metres(),
+            unit.metres()
+        );
+    }
+    assert!(
+        CrsModel::WEB_MERCATOR
+            .with_linear_unit(LinearUnit::METRE)
+            .is_web_mercator()
+    );
+}

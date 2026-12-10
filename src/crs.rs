@@ -351,7 +351,7 @@ impl Projection {
             *fn_ *= ratio;
             *old_unit = new_unit;
         };
-        let metre = (new_unit - 1.0).abs() < 1e-9;
+        let metre = new_unit == LinearUnit::METRE.metres();
         match self {
             Self::WebMercator if !metre => {
                 let mut m = Mercator::new_1sp(Ellipsoid::sphere(6_378_137.0), 0.0, 1.0, 0.0, 0.0);
