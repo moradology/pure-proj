@@ -1,0 +1,34 @@
+name: Oracle
+
+# Differential oracle vs libproj (pyproj 3.7.2 -> PROJ 9.5.1, EPSG v11.022).
+# Regenerates tests/data/oracle_transform.tsv, fails if it drifts from the checked-in copy,
+# then runs the comparison test against the fresh output.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: "8388608"
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Regenerate fixtures from pinned libproj
+        run: uv run scripts/gen_oracle_fixtures.py > /tmp/oracle_transform.tsv
+      - name: Fixture matches regenerated oracle output
+        run: diff -u tests/data/oracle_transform.tsv /tmp/oracle_transform.tsv
+      - name: Compare pure-proj against fresh output
+        run: |
+          cp /tmp/oracle_transform.tsv tests/data/oracle_transform.tsv
+          cargo test --test oracle --all-features
