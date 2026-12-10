@@ -2,52 +2,96 @@
 
 mod batch;
 
+use std::borrow::Borrow;
+
 use crate::crs::Projection;
 use crate::edge_bounds::walk_edge_bounds;
 use crate::tiles::ORIGIN_SHIFT;
-use crate::{Bounds, CrsModel, TransformError};
+use crate::{Bounds, CrsError, CrsModel, TransformError};
 
-/// A transform from one [`CrsModel`] into another, created by [`CrsModel::transformer_to`].
+/// A transform from one [`CrsModel`] into another, created by [`CrsModel::transformer_to`],
+/// [`Transformer::new`], or [`Transformer::from_epsg`].
+///
+/// Generic over any `S: Borrow<CrsModel>` and `D: Borrow<CrsModel>` (defaulting to owned
+/// [`CrsModel`]), so a `Transformer` can either borrow models (`Transformer<&CrsModel, &CrsModel>`)
+/// or own them (`Transformer`, e.g. from [`Transformer::from_epsg`]).
 ///
 /// Coordinates are in each CRS's native units: degrees for geographic and rotated-pole CRSs,
 /// the CRS linear unit for projected ones, always in `(x, y)` / `(lon, lat)` order. Whether the
 /// two CRSs are identical is decided once, at construction.
 #[derive(Debug, Clone, Copy)]
-pub struct Transformer<'a> {
-    src: &'a CrsModel,
-    dst: &'a CrsModel,
+pub struct Transformer<S = CrsModel, D = CrsModel> {
+    src: S,
+    dst: D,
     identity: bool,
 }
 
-impl<'a> Transformer<'a> {
+impl<S1, D1, S2, D2> PartialEq<Transformer<S2, D2>> for Transformer<S1, D1>
+where
+    S1: Borrow<CrsModel>,
+    D1: Borrow<CrsModel>,
+    S2: Borrow<CrsModel>,
+    D2: Borrow<CrsModel>,
+{
+    fn eq(&self, other: &Transformer<S2, D2>) -> bool {
+        self.src.borrow() == other.src.borrow() && self.dst.borrow() == other.dst.borrow()
+    }
+}
+
+impl Transformer<CrsModel, CrsModel> {
+    /// Construct an owned [`Transformer`] directly from source and destination EPSG codes.
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::UnsupportedEpsg`] when either EPSG code is not in the built-in tables.
+    pub fn from_epsg(src: u32, dst: u32) -> Result<Self, CrsError> {
+        let src = CrsModel::from_epsg(src)?;
+        let dst = CrsModel::from_epsg(dst)?;
+        Ok(Self::new(src, dst))
+    }
+}
+
+impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// A transformer from `src` into `dst`.
     #[inline]
-    pub fn new(src: &'a CrsModel, dst: &'a CrsModel) -> Self {
-        Self {
-            src,
-            dst,
-            identity: src == dst,
+    pub fn new(src: S, dst: D) -> Self {
+        let identity = src.borrow() == dst.borrow();
+        Self { src, dst, identity }
+    }
+
+    /// Borrowed view used to dispatch into the monomorphic batch engine without duplicating code
+    /// per ownership wrapper.
+    #[inline(always)]
+    fn as_borrowed(&self) -> Transformer<&CrsModel, &CrsModel> {
+        Transformer {
+            src: self.src.borrow(),
+            dst: self.dst.borrow(),
+            identity: self.identity,
         }
     }
 
     /// The source CRS.
     #[inline]
-    pub fn source(&self) -> &'a CrsModel {
-        self.src
+    pub fn source(&self) -> &CrsModel {
+        self.src.borrow()
     }
 
     /// The destination CRS.
     #[inline]
-    pub fn destination(&self) -> &'a CrsModel {
-        self.dst
+    pub fn destination(&self) -> &CrsModel {
+        self.dst.borrow()
     }
 
     /// The transformer in the opposite direction.
     #[inline]
-    pub fn inverse(&self) -> Transformer<'a> {
+    pub fn inverse(&self) -> Transformer<D, S>
+    where
+        S: Clone,
+        D: Clone,
+    {
         Transformer {
-            src: self.dst,
-            dst: self.src,
+            src: self.dst.clone(),
+            dst: self.src.clone(),
             identity: self.identity,
         }
     }
@@ -66,20 +110,22 @@ impl<'a> Transformer<'a> {
     /// The [`TransformError`] describing why the point has no position in the destination.
     #[inline]
     pub fn point(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
+        let src = self.src.borrow();
+        let dst = self.dst.borrow();
         if !x.is_finite() || !y.is_finite() {
             return Err(TransformError::NonFiniteInput);
         }
-        if self.src.has_latitude_axis() && !(-90.0..=90.0).contains(&y) {
+        if src.has_latitude_axis() && !(-90.0..=90.0).contains(&y) {
             return Err(TransformError::LatitudeOutOfRange);
         }
         if self.identity {
             return Ok((x, y));
         }
-        let (lon, lat) = self.src.to_lonlat_deg_checked(x, y)?;
+        let (lon, lat) = src.to_lonlat_deg_checked(x, y)?;
         if !(-90.0..=90.0).contains(&lat) {
             return Err(TransformError::LatitudeOutOfRange);
         }
-        self.dst.lonlat_deg_to_crs_checked(lon, lat)
+        dst.lonlat_deg_to_crs_checked(lon, lat)
     }
 
     /// Transform `xy` in place. Points that fail become `[NaN, NaN]`; returns how many succeeded.
@@ -89,7 +135,7 @@ impl<'a> Transformer<'a> {
     /// domain/pole rejections.
     #[inline]
     pub fn points(&self, xy: &mut [[f64; 2]]) -> usize {
-        batch::transform_points_aos(self, xy)
+        batch::transform_points_aos(&self.as_borrowed(), xy)
     }
 
     /// Transform Structure-of-Arrays coordinate slices `xs` and `ys` in place.
@@ -118,7 +164,7 @@ impl<'a> Transformer<'a> {
     /// ```
     #[inline]
     pub fn points_soa(&self, xs: &mut [f64], ys: &mut [f64]) -> usize {
-        batch::transform_points_soa(self, xs, ys)
+        batch::transform_points_soa(&self.as_borrowed(), xs, ys)
     }
 
     /// Transform an axis-aligned box (corners in either order) by sampling its four edges,
@@ -133,7 +179,7 @@ impl<'a> Transformer<'a> {
     /// [`TransformError::NonFiniteInput`], [`TransformError::LatitudeOutOfRange`] for a
     /// geographic box entirely beyond a pole, or [`TransformError::NoFiniteSamples`].
     pub fn bounds(&self, bbox: Bounds) -> Result<Bounds, TransformError> {
-        let (src, dst) = (self.src, self.dst);
+        let (src, dst) = (self.src.borrow(), self.dst.borrow());
         let Bounds {
             min_x: raw_x0,
             min_y: raw_y0,
@@ -219,7 +265,7 @@ impl<'a> Transformer<'a> {
         }
 
         if matches!(dst.projection(), Projection::RotatedPole(_)) {
-            let back = self.inverse();
+            let back = Transformer::new(dst, src);
             for lat in [-90.0, 90.0] {
                 if let Ok((x, y)) = back.point(0.0, lat)
                     && (y0..=y1).contains(&y)
@@ -318,7 +364,7 @@ impl<'a> Transformer<'a> {
 
 #[cfg(feature = "geo-types")]
 #[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
-impl Transformer<'_> {
+impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// Transform a [`geo_types::Coord`] (see [`Self::point`]).
     ///
     /// # Errors
@@ -336,7 +382,7 @@ impl Transformer<'_> {
     /// Uses the same hoisted, zero-allocation batch engine as [`Self::points`].
     #[inline]
     pub fn coords(&self, coords: &mut [geo_types::Coord<f64>]) -> usize {
-        batch::transform_coords(self, coords)
+        batch::transform_coords(&self.as_borrowed(), coords)
     }
 
     /// Transform a [`geo_types::Point`] (see [`Self::point`]).
@@ -358,12 +404,7 @@ impl Transformer<'_> {
     ///
     /// As [`Self::bounds`].
     pub fn rect(&self, r: geo_types::Rect<f64>) -> Result<geo_types::Rect<f64>, TransformError> {
-        let (min, max) = (r.min(), r.max());
-        let b = self.bounds(Bounds::new(min.x, min.y, max.x, max.y))?;
-        Ok(geo_types::Rect::new(
-            geo_types::coord! { x: b.min_x, y: b.min_y },
-            geo_types::coord! { x: b.max_x, y: b.max_y },
-        ))
+        self.bounds(Bounds::from(r)).map(geo_types::Rect::from)
     }
 }
 

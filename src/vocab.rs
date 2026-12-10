@@ -304,5 +304,27 @@ impl From<Bounds> for [f64; 4] {
     }
 }
 
+#[cfg(feature = "geo-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
+impl From<geo_types::Rect<f64>> for Bounds {
+    #[inline]
+    fn from(r: geo_types::Rect<f64>) -> Self {
+        let (min, max) = (r.min(), r.max());
+        Self::new(min.x, min.y, max.x, max.y)
+    }
+}
+
+#[cfg(feature = "geo-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
+impl From<Bounds> for geo_types::Rect<f64> {
+    #[inline]
+    fn from(b: Bounds) -> Self {
+        Self::new(
+            geo_types::coord! { x: b.min_x, y: b.min_y },
+            geo_types::coord! { x: b.max_x, y: b.max_y },
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests;

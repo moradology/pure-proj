@@ -150,9 +150,81 @@ fn geo_types_adapters_match_point_and_bounds() {
         (r.min().x, r.min().y, r.max().x, r.max().y),
         (b.min_x, b.min_y, b.max_x, b.max_y)
     );
+    assert_eq!(Bounds::from(r), b);
+    let r2: geo_types::Rect<f64> = b.into();
+    assert_eq!(r2, r);
+
+    let mut coords = [
+        geo_types::coord! { x: 9.0, y: 45.0 },
+        geo_types::coord! { x: 0.0, y: 95.0 },
+    ];
+    assert_eq!(t.coords(&mut coords), 1);
+    assert_eq!((coords[0].x, coords[0].y), (c.x, c.y));
+    assert!(coords[1].x.is_nan() && coords[1].y.is_nan());
 }
 
-fn assert_batch_parity(label: &str, tr: &Transformer<'_>, pts: &[[f64; 2]], tol: f64) {
+#[test]
+fn owned_transformer_from_epsg_and_one_shot_transform_point() {
+    let owned = Transformer::from_epsg(4326, 32632).unwrap();
+    let wgs = CrsModel::WGS84;
+    let utm = CrsModel::from_epsg(32632).unwrap();
+    let borrowed = wgs.transformer_to(&utm);
+    assert_eq!(owned, borrowed);
+    assert_eq!(owned.point(9.0, 45.0), wgs.transform_point(&utm, 9.0, 45.0));
+    let inv = owned.inverse();
+    let (x, y) = owned.point(9.0, 45.0).unwrap();
+    let (lon, lat) = inv.point(x, y).unwrap();
+    assert!((lon - 9.0).abs() < 1e-9 && (lat - 45.0).abs() < 1e-9);
+}
+
+#[test]
+fn crs_model_from_str_display_geokeys_and_traits() {
+    let utm: CrsModel = "EPSG:32632".parse().unwrap();
+    assert_eq!(utm.to_string(), "EPSG:32632");
+    assert_eq!(utm.to_string().parse::<CrsModel>().unwrap(), utm);
+
+    let wkt = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]"#;
+    assert_eq!(wkt.parse::<CrsModel>().unwrap(), CrsModel::WGS84);
+    assert_eq!("[EPSG:4326]".parse::<CrsModel>().unwrap(), CrsModel::WGS84);
+    assert_eq!(CrsModel::world_mollweide().to_string(), "ESRI:54009");
+    assert_eq!(
+        "ESRI:54009".parse::<CrsModel>().unwrap(),
+        CrsModel::world_mollweide()
+    );
+
+    let gk = crate::geotiff::GeoKeys {
+        model_type: Some(1),
+        projected_cs_type: Some(32632),
+        ..Default::default()
+    };
+    assert_eq!(CrsModel::from_geokeys(&gk).unwrap(), utm);
+
+    let bad = crate::geotiff::GeoKeys::default();
+    assert!(matches!(
+        CrsModel::from_geokeys(&bad),
+        Err(crate::CrsError::GeoKey(_))
+    ));
+
+    let err = CrsModel::from_epsg(999_999).unwrap_err();
+    let msg = err.to_string();
+    assert_eq!(
+        msg.contains("epsg-extended"),
+        !cfg!(feature = "epsg-extended")
+    );
+
+    assert_eq!(crate::Affine2D::default(), crate::Affine2D::IDENTITY);
+    assert_eq!(
+        crate::tiles::TileCoord::new(5, 10, 12).unwrap().to_string(),
+        "5/10/12"
+    );
+}
+
+fn assert_batch_parity(
+    label: &str,
+    tr: &Transformer<&CrsModel, &CrsModel>,
+    pts: &[[f64; 2]],
+    tol: f64,
+) {
     let mut aos = pts.to_vec();
     let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
     let mut ys: Vec<f64> = pts.iter().map(|p| p[1]).collect();

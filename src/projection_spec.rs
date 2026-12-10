@@ -199,7 +199,7 @@ pub enum ProjectionMethod {
 /// `false_easting` and `false_northing` are expressed in the **output CRS linear units**
 /// ([`Self::unit`]). For angular methods (`Geographic`, `RotatedPole`), `unit`,
 /// `false_easting`, and `false_northing` are ignored.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectionSpec {
     /// Projection method and method-specific parameters.
     pub method: ProjectionMethod,

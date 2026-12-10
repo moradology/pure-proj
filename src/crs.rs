@@ -906,8 +906,29 @@ impl CrsModel {
 
     /// A [`Transformer`] from this CRS into `dst`.
     #[inline]
-    pub fn transformer_to<'a>(&'a self, dst: &'a CrsModel) -> Transformer<'a> {
+    pub fn transformer_to<'a>(
+        &'a self,
+        dst: &'a CrsModel,
+    ) -> Transformer<&'a CrsModel, &'a CrsModel> {
         Transformer::new(self, dst)
+    }
+
+    /// One-shot checked point transform from this CRS into `dst`.
+    ///
+    /// Equivalent to `self.transformer_to(dst).point(x, y)`. For transforming many points,
+    /// construct a [`Transformer`] once and call [`Transformer::point`] or [`Transformer::points`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Transformer::point`].
+    #[inline]
+    pub fn transform_point(
+        &self,
+        dst: &CrsModel,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), TransformError> {
+        self.transformer_to(dst).point(x, y)
     }
 
     /// Raw forward map from WGS84 `(lon_deg, lat_deg)` into this CRS's `(x, y)`.

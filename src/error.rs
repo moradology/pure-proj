@@ -9,7 +9,16 @@ use crate::wkt::{CrsMismatch, WktLimit};
 #[non_exhaustive]
 pub enum CrsError {
     /// The EPSG code is not in the built-in tables.
-    #[error("EPSG:{code} is not in the supported list")]
+    #[cfg_attr(
+        feature = "epsg-extended",
+        error("EPSG:{code} is not in the supported list")
+    )]
+    #[cfg_attr(
+        not(feature = "epsg-extended"),
+        error(
+            "EPSG:{code} is not in the supported list (enable the `epsg-extended` feature for 912 additional datum-shifted codes)"
+        )
+    )]
     UnsupportedEpsg {
         /// The requested EPSG code.
         code: u32,
@@ -43,6 +52,21 @@ pub enum CrsError {
         /// Why the grid was rejected.
         reason: &'static str,
     },
+    /// RPC00B sensor model coefficients failed validation.
+    #[error("invalid RPC model: {reason}")]
+    InvalidRpc {
+        /// Why the RPC coefficients were rejected.
+        reason: &'static str,
+    },
+    /// Ground control points could not be fitted to a valid affine or polynomial warp.
+    #[error("invalid GCP tiepoints: {reason}")]
+    InvalidGcp {
+        /// Why the GCP fit failed.
+        reason: &'static str,
+    },
+    /// GeoTIFF GeoKeys could not be resolved to a supported CRS.
+    #[error(transparent)]
+    GeoKey(#[from] crate::geotiff::GeoKeyError),
     /// A shift grid's source datum differs from the datum of the CRS it is attached to.
     #[error("shift grid source datum {grid} does not match the CRS datum {}", crs.map_or_else(|| "(unknown)".to_string(), |c| c.to_string()))]
     DatumMismatch {

@@ -3,7 +3,7 @@
 
 mod bounds;
 
-use crate::Affine2D;
+use crate::{Affine2D, CrsError};
 
 /// RPC00B rational polynomial camera model coefficients (GeoTIFF Tag 50844 / GDAL `RPC` domain / `.RPB`).
 ///
@@ -52,6 +52,11 @@ impl RpcCoeffs {
     /// Validate that all coefficients and offsets are finite, all five scales are non-zero,
     /// neither denominator polynomial is identically zero, and the nominal tangent affine is invertible.
     pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+
+    /// Validate all RPC00B parameters, returning a diagnostic [`CrsError::InvalidRpc`] on failure.
+    pub(crate) fn validate(&self) -> Result<(), CrsError> {
         let scalars = [
             self.err_bias,
             self.err_rand,
@@ -67,7 +72,9 @@ impl RpcCoeffs {
             self.height_scale,
         ];
         if !scalars.iter().all(|v| v.is_finite()) {
-            return false;
+            return Err(CrsError::InvalidRpc {
+                reason: "RPC offset, error, or scale parameter is non-finite",
+            });
         }
         if self.line_scale == 0.0
             || self.samp_scale == 0.0
@@ -75,21 +82,32 @@ impl RpcCoeffs {
             || self.long_scale == 0.0
             || self.height_scale == 0.0
         {
-            return false;
+            return Err(CrsError::InvalidRpc {
+                reason: "RPC scale parameters must be non-zero",
+            });
         }
         if !self.line_num_coeff.iter().all(|v| v.is_finite())
             || !self.line_den_coeff.iter().all(|v| v.is_finite())
             || !self.samp_num_coeff.iter().all(|v| v.is_finite())
             || !self.samp_den_coeff.iter().all(|v| v.is_finite())
         {
-            return false;
+            return Err(CrsError::InvalidRpc {
+                reason: "RPC polynomial coefficient is non-finite",
+            });
         }
         let line_den_nz = self.line_den_coeff.iter().any(|&v| v != 0.0);
         let samp_den_nz = self.samp_den_coeff.iter().any(|&v| v != 0.0);
         if !line_den_nz || !samp_den_nz {
-            return false;
+            return Err(CrsError::InvalidRpc {
+                reason: "RPC denominator polynomial is identically zero",
+            });
         }
-        self.nominal_tangent_affine().is_some()
+        if self.nominal_tangent_affine().is_none() {
+            return Err(CrsError::InvalidRpc {
+                reason: "RPC nominal tangent affine is singular or non-finite",
+            });
+        }
+        Ok(())
     }
 
     /// Compute a 1st-order tangent [`Affine2D`] mapping full-resolution pixel-corner `(col, row)` -> `(lon, lat)`
@@ -306,8 +324,14 @@ pub struct RpcModel {
 
 impl RpcModel {
     /// Construct a validated `RpcModel` from `RpcCoeffs`.
-    pub fn new(coeffs: RpcCoeffs) -> Option<Self> {
-        coeffs.is_valid().then_some(Self { coeffs })
+    ///
+    /// # Errors
+    ///
+    /// [`CrsError::InvalidRpc`] when any parameter is non-finite, a scale is zero, a
+    /// denominator polynomial is identically zero, or the nominal tangent affine is singular.
+    pub fn new(coeffs: RpcCoeffs) -> Result<Self, CrsError> {
+        coeffs.validate()?;
+        Ok(Self { coeffs })
     }
 
     /// The validated RPC00B coefficients backing this model.

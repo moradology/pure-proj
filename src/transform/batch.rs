@@ -6,7 +6,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::Transformer;
+use crate::{CrsModel, Transformer};
+
+type BorrowedTransformer<'a> = Transformer<&'a CrsModel, &'a CrsModel>;
 use crate::crs::{DatumBridge, Projection, normalize_lon};
 use crate::ellipsoid::{
     AlbersEqualArea, LambertConformalConic, Mercator, PolarStereographic, TransverseMercator,
@@ -634,7 +636,7 @@ where
 }
 
 #[inline]
-fn fallback_chunk(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
+fn fallback_chunk(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
     let len = xs.len().min(ys.len());
     let mut ok = 0usize;
     for (x, y) in xs[..len].iter_mut().zip(ys[..len].iter_mut()) {
@@ -774,7 +776,7 @@ fn identity_coords(coords: &mut [geo_types::Coord<f64>], check_lat: bool) -> usi
 
 /// `EPSG:4326 -> EPSG:3857`
 #[inline(always)]
-fn chunk_4326_to_3857(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
+fn chunk_4326_to_3857(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
     let len = xs.len().min(ys.len());
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
@@ -796,7 +798,7 @@ fn chunk_4326_to_3857(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> u
 
 /// `EPSG:3857 -> EPSG:4326`
 #[inline(always)]
-fn chunk_3857_to_4326(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
+fn chunk_3857_to_4326(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
     let len = xs.len().min(ys.len());
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut all_fast = true;
@@ -820,7 +822,7 @@ fn chunk_3857_to_4326(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> u
 /// `EPSG:4326 -> TransverseMercator` (UTM)
 #[inline(always)]
 fn chunk_4326_to_tm(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &TmForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -859,7 +861,7 @@ fn chunk_4326_to_tm(
 /// `TransverseMercator (UTM) -> EPSG:4326`
 #[inline(always)]
 fn chunk_tm_to_4326(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &TmInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -895,7 +897,7 @@ fn chunk_tm_to_4326(
 /// directly, bypassing `exp`, `atan`, `to_degrees`, `to_radians`, `sin`, `cos`, `tan`, `asinh`.
 #[inline(always)]
 fn chunk_3857_to_tm(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &TmForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -938,7 +940,7 @@ fn chunk_3857_to_tm(
 /// Fused `TransverseMercator (UTM) -> EPSG:3857`: stays in radians end-to-end.
 #[inline(always)]
 fn chunk_tm_to_3857(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &TmInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -973,7 +975,7 @@ fn chunk_tm_to_3857(
 /// `EPSG:4326 -> AlbersEqualArea`
 #[inline(always)]
 fn chunk_4326_to_albers(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &AlbersForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -998,7 +1000,7 @@ fn chunk_4326_to_albers(
 /// `AlbersEqualArea -> EPSG:4326`
 #[inline(always)]
 fn chunk_albers_to_4326(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &AlbersInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1035,7 +1037,7 @@ fn chunk_albers_to_4326(
 /// Fused `EPSG:3857 -> AlbersEqualArea`: computes `sin_lat = tanh(my / R)` directly.
 #[inline(always)]
 fn chunk_3857_to_albers(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &AlbersForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1060,7 +1062,7 @@ fn chunk_3857_to_albers(
 /// Fused `AlbersEqualArea -> EPSG:3857`
 #[inline(always)]
 fn chunk_albers_to_3857(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &AlbersInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1103,7 +1105,7 @@ fn chunk_albers_to_3857(
 /// `EPSG:4326 -> LambertConformalConic`
 #[inline(always)]
 fn chunk_4326_to_lcc(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &LccForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1135,7 +1137,7 @@ fn chunk_4326_to_lcc(
 /// `LambertConformalConic -> EPSG:4326`
 #[inline(always)]
 fn chunk_lcc_to_4326(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &LccInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1173,7 +1175,7 @@ fn chunk_lcc_to_4326(
 /// directly.
 #[inline(always)]
 fn chunk_3857_to_lcc(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &LccForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1205,7 +1207,7 @@ fn chunk_3857_to_lcc(
 /// Fused `LambertConformalConic -> EPSG:3857`
 #[inline(always)]
 fn chunk_lcc_to_3857(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &LccInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1248,7 +1250,7 @@ fn chunk_lcc_to_3857(
 /// `EPSG:4326 -> Mercator`
 #[inline(always)]
 fn chunk_4326_to_merc(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &MercForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1276,7 +1278,7 @@ fn chunk_4326_to_merc(
 /// `Mercator -> EPSG:4326`
 #[inline(always)]
 fn chunk_merc_to_4326(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &MercInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1308,7 +1310,7 @@ fn chunk_merc_to_4326(
 /// `EPSG:4326 -> PolarStereographic`
 #[inline(always)]
 fn chunk_4326_to_polar(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &PolarForwardPre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1343,7 +1345,7 @@ fn chunk_4326_to_polar(
 /// `PolarStereographic -> EPSG:4326`
 #[inline(always)]
 fn chunk_polar_to_4326(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &PolarInversePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1382,7 +1384,7 @@ fn chunk_polar_to_4326(
 /// Same-projection, same-datum linear unit conversion with safe-interior fast path.
 #[inline(always)]
 fn chunk_unit_scale(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     pre: &UnitScalePre,
     xs: &mut [f64],
     ys: &mut [f64],
@@ -1634,7 +1636,7 @@ fn stage_dst_forward(
 }
 
 #[inline]
-fn chunk_general(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
+fn chunk_general(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
     let len = xs.len().min(ys.len());
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut valid = [false; CHUNK];
@@ -1744,7 +1746,7 @@ macro_rules! dispatch_batch {
 }
 
 /// Transform an AoS slice `&mut [[f64; 2]]` in place, returning the number of succeeded points.
-pub(super) fn transform_points_aos(tr: &Transformer<'_>, xy: &mut [[f64; 2]]) -> usize {
+pub(super) fn transform_points_aos(tr: &BorrowedTransformer<'_>, xy: &mut [[f64; 2]]) -> usize {
     if xy.is_empty() {
         return 0;
     }
@@ -1756,7 +1758,11 @@ pub(super) fn transform_points_aos(tr: &Transformer<'_>, xy: &mut [[f64; 2]]) ->
 
 /// Transform SoA slices `(&mut [f64], &mut [f64])` in place, returning the number of succeeded
 /// points (processing `xs.len().min(ys.len())` pairs).
-pub(super) fn transform_points_soa(tr: &Transformer<'_>, xs: &mut [f64], ys: &mut [f64]) -> usize {
+pub(super) fn transform_points_soa(
+    tr: &BorrowedTransformer<'_>,
+    xs: &mut [f64],
+    ys: &mut [f64],
+) -> usize {
     let n = xs.len().min(ys.len());
     if n == 0 {
         return 0;
@@ -1772,7 +1778,7 @@ pub(super) fn transform_points_soa(tr: &Transformer<'_>, xs: &mut [f64], ys: &mu
 /// Transform a slice of [`geo_types::Coord`] in place, returning the number of succeeded points.
 #[cfg(feature = "geo-types")]
 pub(super) fn transform_coords(
-    tr: &Transformer<'_>,
+    tr: &BorrowedTransformer<'_>,
     coords: &mut [geo_types::Coord<f64>],
 ) -> usize {
     if coords.is_empty() {
