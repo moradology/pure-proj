@@ -27,9 +27,35 @@ impl LinearUnit {
     /// Parse a CF/PROJ/WKT linear unit name (case-, underscore-, and hyphen-insensitive), such
     /// as `"metre"`, `"km"`, `"US survey foot"`. Returns `None` for unknown or angular units.
     pub fn from_name(raw: &str) -> Option<Self> {
-        let norm = raw.trim().to_ascii_lowercase().replace(['_', '-'], " ");
-        let norm: String = norm.split_whitespace().collect::<Vec<_>>().join(" ");
-        let m = match norm.as_str() {
+        let mut buf = [0u8; 32];
+        let mut len = 0usize;
+        let mut prev_space = true;
+        for ch in raw.chars() {
+            if ch.is_whitespace() || ch == '_' || ch == '-' {
+                if !prev_space {
+                    if len >= buf.len() {
+                        return None;
+                    }
+                    buf[len] = b' ';
+                    len += 1;
+                    prev_space = true;
+                }
+            } else if ch.is_ascii() {
+                if len >= buf.len() {
+                    return None;
+                }
+                buf[len] = (ch as u8).to_ascii_lowercase();
+                len += 1;
+                prev_space = false;
+            } else {
+                return None;
+            }
+        }
+        if len > 0 && buf[len - 1] == b' ' {
+            len -= 1;
+        }
+        let norm = std::str::from_utf8(&buf[..len]).ok()?;
+        let m = match norm {
             "m" | "meter" | "meters" | "metre" | "metres" => 1.0,
             "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => 1000.0,
             "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => 0.01,

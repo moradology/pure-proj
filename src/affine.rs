@@ -64,6 +64,7 @@ impl Affine2D {
     ///
     /// Returns `None` if any coefficient is non-finite, the transform is singular
     /// (`|det| < 1e-30`), or the inverse has non-finite coefficients.
+    #[inline]
     pub fn invert(&self) -> Option<Self> {
         if !self.a.is_finite()
             || !self.b.is_finite()
@@ -103,6 +104,34 @@ impl Affine2D {
         self.b == 0.0 && self.d == 0.0
     }
 
+    #[inline]
+    fn same_basis_with_inv(inv: &Self, other: &Self, tol: f64) -> bool {
+        let m00 = inv.a * other.a + inv.b * other.d;
+        let m01 = inv.a * other.b + inv.b * other.e;
+        let m10 = inv.d * other.a + inv.e * other.d;
+        let m11 = inv.d * other.b + inv.e * other.e;
+        m00.is_finite()
+            && m01.is_finite()
+            && m10.is_finite()
+            && m11.is_finite()
+            && (m00 - 1.0).abs() <= tol
+            && m01.abs() <= tol
+            && m10.abs() <= tol
+            && (m11 - 1.0).abs() <= tol
+    }
+
+    #[inline]
+    fn pixel_offset_with_inv(&self, inv: &Self, other: &Self) -> Option<(f64, f64)> {
+        if !other.c.is_finite() || !other.f.is_finite() {
+            return None;
+        }
+        let dx = other.c - self.c;
+        let dy = other.f - self.f;
+        let col = inv.a * dx + inv.b * dy;
+        let row = inv.d * dx + inv.e * dy;
+        (col.is_finite() && row.is_finite()).then_some((col, row))
+    }
+
     /// Returns `true` when `self` and `other` share the same linear pixel basis `(a, b, d, e)` in
     /// `self`'s pixel coordinates: `M_self⁻¹ * M_other ≈ I` with every matrix entry within `tol`
     /// (dimensionless pixels per pixel).
@@ -124,18 +153,7 @@ impl Affine2D {
         let Some(inv) = self.invert() else {
             return false;
         };
-        let m00 = inv.a * other.a + inv.b * other.d;
-        let m01 = inv.a * other.b + inv.b * other.e;
-        let m10 = inv.d * other.a + inv.e * other.d;
-        let m11 = inv.d * other.b + inv.e * other.e;
-        m00.is_finite()
-            && m01.is_finite()
-            && m10.is_finite()
-            && m11.is_finite()
-            && (m00 - 1.0).abs() <= tol
-            && m01.abs() <= tol
-            && m10.abs() <= tol
-            && (m11 - 1.0).abs() <= tol
+        Self::same_basis_with_inv(&inv, other, tol)
     }
 
     /// Express `other`'s upper-left origin `(other.c, other.f)` in `self`'s pixel coordinates
@@ -149,11 +167,7 @@ impl Affine2D {
             return None;
         }
         let inv = self.invert()?;
-        let dx = other.c - self.c;
-        let dy = other.f - self.f;
-        let col = inv.a * dx + inv.b * dy;
-        let row = inv.d * dx + inv.e * dy;
-        (col.is_finite() && row.is_finite()).then_some((col, row))
+        self.pixel_offset_with_inv(&inv, other)
     }
 
     /// Returns `true` when `self` and `other` define the same pixel grid in pixel coordinates:
@@ -161,10 +175,23 @@ impl Affine2D {
     /// (`|Δcol| <= subpixel_tol && |Δrow| <= subpixel_tol`), independent of absolute CRS
     /// coordinates.
     pub fn matches_grid(&self, other: &Self, subpixel_tol: f64) -> bool {
-        if !self.same_basis(other, subpixel_tol) {
+        if !subpixel_tol.is_finite() || subpixel_tol < 0.0 {
             return false;
         }
-        let Some((dcol, drow)) = self.pixel_offset_of(other) else {
+        if !other.a.is_finite()
+            || !other.b.is_finite()
+            || !other.d.is_finite()
+            || !other.e.is_finite()
+        {
+            return false;
+        }
+        let Some(inv) = self.invert() else {
+            return false;
+        };
+        if !Self::same_basis_with_inv(&inv, other, subpixel_tol) {
+            return false;
+        }
+        let Some((dcol, drow)) = self.pixel_offset_with_inv(&inv, other) else {
             return false;
         };
         dcol.abs() <= subpixel_tol && drow.abs() <= subpixel_tol

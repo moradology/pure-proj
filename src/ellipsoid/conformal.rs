@@ -195,6 +195,7 @@ impl TransverseMercator {
     /// geodetic `(lon, lat)` in **radians**.
     ///
     /// Non-finite inputs produce non-finite outputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let inv_kr = 1.0 / (self.k0 * self.rect_a);
         let xi = ((northing - self.false_northing) * self.unit + self.m0) * inv_kr;
@@ -350,6 +351,7 @@ impl LambertConformalConic {
     /// geodetic `(lon, lat)` in **radians**.
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the cone's angular domain or for non-finite inputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
@@ -479,6 +481,7 @@ impl PolarStereographic {
     /// geodetic `(lon, lat)` in **radians**.
     ///
     /// Non-finite inputs produce non-finite outputs.
+    #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let dx = (easting - self.false_easting) * self.unit;
         let dy = (northing - self.false_northing) * self.unit;
@@ -515,6 +518,16 @@ pub struct Mercator {
 }
 
 impl Mercator {
+    /// Precomputed WGS84 World Mercator (`EPSG:3395`: `lon0 = 0`, `k0 = 1`, zero false origins).
+    pub(crate) const WORLD_MERCATOR: Self = Self {
+        e: Ellipsoid::WGS84.e,
+        lon0: 0.0,
+        ak: Ellipsoid::WGS84.a,
+        false_easting: 0.0,
+        false_northing: 0.0,
+        unit: 1.0,
+    };
+
     /// Mercator with scale factor `k0` on the equator and central meridian `lon0_deg` (degrees), with
     /// false easting/northing in CRS linear units (EPSG method 9804; `unit` defaults to metres).
     pub fn new_1sp(

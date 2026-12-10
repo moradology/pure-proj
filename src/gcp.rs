@@ -158,6 +158,7 @@ impl GcpPoly {
 
     /// Refine the reverse fit against the forward map, keeping the best estimate if the
     /// local Jacobian is singular or a Newton step fails to reduce the residual.
+    #[inline]
     pub fn crs_to_pixel(&self, x: f64, y: f64) -> (f64, f64) {
         let xn = (x - self.x_mean) / self.x_scale;
         let yn = (y - self.y_mean) / self.y_scale;

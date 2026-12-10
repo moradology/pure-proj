@@ -521,6 +521,7 @@ impl ShiftGrid {
 
     /// Bilinear `(dlon_deg, dlat_deg)` at a source-datum point from the finest covering grid,
     /// or `None` outside every grid or next to non-finite samples.
+    #[inline]
     pub fn sample(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
         self.grid
             .sample(lon_deg, lat_deg)
@@ -627,6 +628,7 @@ impl GeoidGrid {
     }
 
     /// Bilinear undulation `N` (metres) at a point, from the finest covering grid.
+    #[inline]
     pub fn undulation(&self, lon_deg: f64, lat_deg: f64) -> Option<f64> {
         self.0.sample(lon_deg, lat_deg).map(|([n], _)| n)
     }

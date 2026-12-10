@@ -64,6 +64,7 @@ impl<'a> Transformer<'a> {
     /// # Errors
     ///
     /// The [`TransformError`] describing why the point has no position in the destination.
+    #[inline]
     pub fn point(&self, x: f64, y: f64) -> Result<(f64, f64), TransformError> {
         if !x.is_finite() || !y.is_finite() {
             return Err(TransformError::NonFiniteInput);
@@ -86,6 +87,7 @@ impl<'a> Transformer<'a> {
     /// Hoists projection, datum, unit, and identity dispatch outside the loop and performs no heap
     /// allocations. Every point matches [`Self::point`] on valid inputs, non-finite inputs, and
     /// domain/pole rejections.
+    #[inline]
     pub fn points(&self, xy: &mut [[f64; 2]]) -> usize {
         batch::transform_points_aos(self, xy)
     }
@@ -114,6 +116,7 @@ impl<'a> Transformer<'a> {
     /// assert!(xs[1].is_nan() && ys[1].is_nan());
     /// assert!(xs[2] > 0.0 && ys[2] > 0.0);
     /// ```
+    #[inline]
     pub fn points_soa(&self, xs: &mut [f64], ys: &mut [f64]) -> usize {
         batch::transform_points_soa(self, xs, ys)
     }
@@ -321,6 +324,7 @@ impl Transformer<'_> {
     /// # Errors
     ///
     /// As [`Self::point`].
+    #[inline]
     pub fn coord(&self, c: geo_types::Coord<f64>) -> Result<geo_types::Coord<f64>, TransformError> {
         self.point(c.x, c.y)
             .map(|(x, y)| geo_types::coord! { x: x, y: y })
@@ -330,6 +334,7 @@ impl Transformer<'_> {
     /// returns how many succeeded.
     ///
     /// Uses the same hoisted, zero-allocation batch engine as [`Self::points`].
+    #[inline]
     pub fn coords(&self, coords: &mut [geo_types::Coord<f64>]) -> usize {
         batch::transform_coords(self, coords)
     }
@@ -339,6 +344,7 @@ impl Transformer<'_> {
     /// # Errors
     ///
     /// As [`Self::point`].
+    #[inline]
     pub fn geo_point(
         &self,
         p: geo_types::Point<f64>,
