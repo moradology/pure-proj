@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -11,7 +12,7 @@ env:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: thales
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,6 +29,7 @@ jobs:
       - run: cargo test --doc --all-features
 
   arm64:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +38,7 @@ jobs:
       - run: cargo test --all-features
 
   wasm:
-    runs-on: ubuntu-latest
+    runs-on: thales
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -48,7 +50,7 @@ jobs:
       - run: cargo check --target wasm32-unknown-unknown --all-features
 
   msrv:
-    runs-on: ubuntu-latest
+    runs-on: thales
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.88.0
@@ -58,7 +60,7 @@ jobs:
       - run: cargo test --all-features
 
   docs:
-    runs-on: ubuntu-latest
+    runs-on: thales
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -68,7 +70,7 @@ jobs:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
 
   package:
-    runs-on: ubuntu-latest
+    runs-on: thales
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -81,7 +83,7 @@ jobs:
       - run: cargo package --allow-dirty
 
   fuzz-smoke:
-    runs-on: ubuntu-latest
+    runs-on: thales
     strategy:
       fail-fast: false
       matrix:
