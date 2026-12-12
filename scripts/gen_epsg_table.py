@@ -433,7 +433,7 @@ SPECIAL_PROJ_CODES = frozenset(
 SPECIAL_GCS_CODES = frozenset({4326, 4277, 4289, 4149, 4150, 4267})
 
 
-# ExtMethod variants shared with src/epsg_extended.rs
+# Method variants shared with src/epsg_def.rs
 EXT_METHOD_NAMES = [
     "Tm", "Lcc2sp", "Lcc1sp", "Albers", "PolarTs", "PolarK",
     "Laea", "Sinusoidal", "Cea", "EqualEarth", "OmercA", "OmercB",
@@ -1057,7 +1057,8 @@ def generate_extended(core_proj: set[int], core_gcs: set[int], max_accuracy: flo
         "//",
         "// Every entry is checked directionally against PROJ in src/table_tests.rs (extended_epsg_table).",
         "",
-        "use crate::epsg_extended::{ExtMethod::*, ExtendedGcsDef, ExtendedProjDef, HelmertEntry};",
+        "use crate::epsg_def::Method::*;",
+        "use crate::epsg_extended::{ExtendedGcsDef, ExtendedProjDef, HelmertEntry};",
         "",
         f"/// {len(ell_list)} deduplicated `(a, rf)` ellipsoids for extended EPSG tables.",
         "#[rustfmt::skip]",
