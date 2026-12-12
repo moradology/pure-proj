@@ -21,7 +21,7 @@ NATIVE = (
     .split("host: ")[1]
     .splitlines()[0]
 )
-MODES = ["default", "base", "prototype"]
+MODES = ["default", "base", "split"]
 CONSUMER = """
 use spatial::{Affine2D, Bounds, tiles, geotiff::GeoKeys, sensor::{RpcCoeffs, fit_gcps}};
 
@@ -70,34 +70,22 @@ lto = true
 
 
 def prepare(base):
-    # Model a vocabulary package using the actual sensor, bounds and tile code.
-    # CRS-dependent helpers are deliberately outside this prototype.
-    proto = base / "prototype-lib"
+    # Re-export the same subset a raster consumer uses, without the engine.
+    proto = base / "split-lib"
+    core = json.dumps(str(ROOT / "core"))
     sensor = json.dumps(str(ROOT / "sensor"))
     package(
         proto,
         "vocabulary",
+        f'pure-proj-core = {{ path = {core}, features = ["std"] }}\n'
         f'pure-proj-sensor = {{ path = {sensor}, features = ["std"] }}',
-        """pub use pure_proj_sensor::absolute::Affine2D;
-pub mod sensor { pub use pure_proj_sensor::absolute::*; }
-pub mod geotiff { pure_proj_sensor::define_geo_keys!(String); }
-mod vocab;
-pub use vocab::{Bounds, LonSpan};
-pub mod tiles;
+        """pub use pure_proj_core::{Affine2D, Bounds, tiles, geotiff};
+pub use pure_proj_sensor::absolute as sensor;
 """,
     )
-    vocab = (ROOT / "src/vocab.rs").read_text()
-    (proto / "vocab.rs").write_text(
-        vocab[: vocab.index('#[cfg(feature = "geo-types")]')]
-    )
-    tiles = (ROOT / "src/tiles.rs").read_text()
-    tiles = tiles[: tiles.index("/// Map Web Mercator metres")].replace(
-        "use crate::{Bounds, CrsModel};", "use crate::Bounds;"
-    )
-    (proto / "tiles.rs").write_text(tiles)
     for mode in MODES:
-        path = proto if mode == "prototype" else ROOT
-        name = "vocabulary" if mode == "prototype" else "pure-proj"
+        path = proto if mode == "split" else ROOT
+        name = "vocabulary" if mode == "split" else "pure-proj"
         defaults = str(mode == "default").lower()
         dep = f'spatial = {{ package = "{name}", path = {json.dumps(str(path))}, default-features = {defaults} }}'
         package(base / mode, "raster_probe", dep, CONSUMER, "cdylib")
@@ -139,7 +127,7 @@ def verify(base):
                 with (root / "Cargo.toml").open("a") as f:
                     print(f'peer = {{ path = "../peer-{mode}" }}', file=f)
             checks = []
-            if mode != "prototype":
+            if mode != "split":
                 extended = str(mixed or mode == "default").lower()
                 checks.extend(
                     [
@@ -151,6 +139,8 @@ def verify(base):
                 checks.extend(
                     [
                         "let _: &peer::Affine2D = fit.affine();",
+                        "let _: peer::Bounds = spatial::Bounds::new(0.,0.,1.,1.);",
+                        "let _: peer::geotiff::GeoKeys = spatial::geotiff::GeoKeys::default();",
                         "assert!(peer::CrsModel::from_epsg(2006).is_ok());",
                     ]
                 )

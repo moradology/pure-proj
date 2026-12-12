@@ -2,7 +2,7 @@
 
 **A pure-Rust CRS and map-projection engine with 4,000+ built-in EPSG codes, WKT/PROJJSON parsing, closed-form projections, WGS84 geodesics, and RPC00B/GCP sensor models — without `libproj` or `proj.db`.** Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
-`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Uses `thiserror` and the local [pure-proj-sensor](sensor) crate (plus optional `serde_json` for the `projjson` feature and `geo-types` for the `geo-types` feature). Not yet published to crates.io.
+`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Uses `thiserror` and the local [pure-proj-core](core) and [pure-proj-sensor](sensor) crates (plus optional `serde_json` for the `projjson` feature and `geo-types` for the `geo-types` feature). Not yet published to crates.io.
 
 ## What it does
 
@@ -20,6 +20,16 @@
 | `geo-types` | no | `Transformer::{coord, coords, geo_point, rect}` and `Bounds` ↔ `geo_types::Rect` conversions. |
 
 The minimum supported Rust version is **1.88**. `wasm32-unknown-unknown` is built in CI with and without default features.
+
+For raster geometry, XYZ tiles and GeoTIFF metadata, depend on `pure-proj-core`.
+Add `pure-proj-sensor` for GCP fitting and RPC coefficients. Both support
+`no_std` with alloc. The full engine re-exports the same types. Use a common
+Git source and revision for all three packages so Cargo shares their types.
+
+Resolve metadata with `CrsModel::from_geokeys(&keys)`. Existing callers of
+`keys.to_crs_model()` can import `pure_proj::geotiff::GeoKeysExt` to keep
+the detailed `GeoKeyError` result. The shared `GeoKeys` type replaces the
+sensor crate's field-generating macro.
 
 See [raster build costs and feature selection](benchmarks/README.md) for codec and sensor consumers.
 

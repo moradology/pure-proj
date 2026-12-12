@@ -11,7 +11,7 @@ mod epsg_table {
     use crate::{
         epsg::{lookup as lookup_epsg, unit_metres},
         epsg_table::EPSG_TABLE,
-        geotiff::{GeoKeys, WGS84_LIKE_GCS},
+        geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
     };
 
     const REFERENCE: &str = include_str!("../tests/data/epsg_reference.csv");
@@ -42,9 +42,10 @@ mod epsg_table {
             let def = lookup_epsg(code)
                 .unwrap_or_else(|| panic!("EPSG:{code} has reference points but no entry"));
             // Go through the same door a file would.
-            let keys = GeoKeys {
-                projected_cs_type: Some(code),
-                ..Default::default()
+            let keys = {
+                let mut keys = GeoKeys::default();
+                keys.projected_cs_type = Some(code);
+                keys
             };
             let crs = keys
                 .to_crs_model()
@@ -94,9 +95,10 @@ mod epsg_table {
                 lookup_epsg(code).is_none(),
                 "ballpark-only non-WGS84 projected EPSG:{code} must not be in EPSG_TABLE"
             );
-            let keys = GeoKeys {
-                projected_cs_type: Some(code),
-                ..Default::default()
+            let keys = {
+                let mut keys = GeoKeys::default();
+                keys.projected_cs_type = Some(code);
+                keys
             };
             assert!(
                 keys.to_crs_model().is_err(),
@@ -113,10 +115,11 @@ mod epsg_table {
                 !crate::geotiff::is_geographic_epsg(u32::from(code)),
                 "ballpark-only non-WGS84 geographic EPSG:{code} must not pass is_geographic_epsg"
             );
-            let keys = GeoKeys {
-                model_type: Some(2),
-                geographic_type: Some(code),
-                ..Default::default()
+            let keys = {
+                let mut keys = GeoKeys::default();
+                keys.model_type = Some(2);
+                keys.geographic_type = Some(code);
+                keys
             };
             assert!(
                 keys.to_crs_model().is_err(),
@@ -135,9 +138,10 @@ mod epsg_table {
                 lookup_epsg(code).is_some(),
                 "WGS84-equivalent projected EPSG:{code} should remain in EPSG_TABLE"
             );
-            let keys = GeoKeys {
-                projected_cs_type: Some(code),
-                ..Default::default()
+            let keys = {
+                let mut keys = GeoKeys::default();
+                keys.projected_cs_type = Some(code);
+                keys
             };
             assert!(
                 keys.to_crs_model().is_ok(),
@@ -150,10 +154,11 @@ mod epsg_table {
                 WGS84_LIKE_GCS.binary_search(&code).is_ok(),
                 "WGS84-equivalent geographic EPSG:{code} should remain in WGS84_LIKE_GCS"
             );
-            let keys = GeoKeys {
-                model_type: Some(2),
-                geographic_type: Some(code),
-                ..Default::default()
+            let keys = {
+                let mut keys = GeoKeys::default();
+                keys.model_type = Some(2);
+                keys.geographic_type = Some(code);
+                keys
             };
             assert!(
                 keys.to_crs_model().is_ok(),
@@ -183,7 +188,7 @@ mod extended_epsg_table {
         },
         epsg_table::EPSG_TABLE,
         geodesic::geodesic_inverse,
-        geotiff::{GeoKeys, WGS84_LIKE_GCS},
+        geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
     };
 
     const REFERENCE: &str = include_str!("../tests/data/extended_epsg_reference.csv");
@@ -265,16 +270,18 @@ mod extended_epsg_table {
                 .unwrap_or_else(|e| panic!("CrsModel::from_epsg({code}) failed: {e}"));
 
             let crs_gk = match kind {
-                "P" => (GeoKeys {
-                    projected_cs_type: Some(code),
-                    ..Default::default()
+                "P" => ({
+                    let mut keys = GeoKeys::default();
+                    keys.projected_cs_type = Some(code);
+                    keys
                 })
                 .to_crs_model()
                 .unwrap_or_else(|e| panic!("to_crs_model projected EPSG:{code} failed: {e}")),
-                "G" => (GeoKeys {
-                    model_type: Some(2),
-                    geographic_type: Some(code),
-                    ..Default::default()
+                "G" => ({
+                    let mut keys = GeoKeys::default();
+                    keys.model_type = Some(2);
+                    keys.geographic_type = Some(code);
+                    keys
                 })
                 .to_crs_model()
                 .unwrap_or_else(|e| panic!("to_crs_model geographic EPSG:{code} failed: {e}")),
@@ -356,10 +363,11 @@ mod extended_epsg_table {
             .find(|d| d.unit == 0)
             .expect("at least one metre-based extended projected CRS");
         assert_eq!(unit_metres(metre_def.unit), 1.0);
-        let conflict = (GeoKeys {
-            projected_cs_type: Some(metre_def.code),
-            proj_linear_units: Some(9002), // international feet conflict
-            ..Default::default()
+        let conflict = ({
+            let mut keys = GeoKeys::default();
+            keys.projected_cs_type = Some(metre_def.code);
+            keys.proj_linear_units = Some(9002); // international feet conflict
+            keys
         })
         .to_crs_model();
         assert!(

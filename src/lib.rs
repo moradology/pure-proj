@@ -81,7 +81,7 @@ mod rpc;
 pub mod tiles;
 mod transform;
 mod unit;
-mod vocab;
+
 pub mod wkt;
 
 #[cfg(test)]
@@ -118,9 +118,9 @@ pub use affine::Affine2D;
 pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Projection};
 pub use ellipsoid::{Ellipsoid, HelmertTransform};
 pub use error::{CrsError, TransformError};
+pub use pure_proj_core::{Bounds, LonSpan};
 pub use transform::Transformer;
 pub use unit::LinearUnit;
-pub use vocab::{Bounds, LonSpan};
 
 /// Every official EPSG code [`CrsModel::from_epsg`] resolves, in ascending order.
 ///
