@@ -392,7 +392,47 @@ pub(crate) fn authalic_q(e: f64, e2: f64, sin_lat: f64) -> f64 {
         return 2.0 * sin_lat;
     }
     let es = e * sin_lat;
-    (1.0 - e2) * (sin_lat / (1.0 - es * es) - (1.0 / (2.0 * e)) * ((1.0 - es) / (1.0 + es)).ln())
+    (1.0 - e2) * (sin_lat / (1.0 - es * es) + es.atanh() / e)
+}
+
+/// Cancellation-free `q(π/2) - q(|lat|)` for `abs_lat_rad in [0, π/2]`.
+///
+/// Uses `1 - sin(φ) = cos²(φ) / (1 + sin(φ))` and the exact identity
+/// `atanh(e) - atanh(e sin φ) = atanh(e (1 - sin φ) / (1 - e² sin φ))` so polar LAEA
+/// retains full precision all the way to `±90°` and evaluates to exact `0.0` at the poles.
+#[inline(always)]
+pub(crate) fn authalic_qp_minus_q(e: f64, e2: f64, abs_lat_rad: f64) -> f64 {
+    if abs_lat_rad >= std::f64::consts::FRAC_PI_2 {
+        return 0.0;
+    }
+    let (s, c) = abs_lat_rad.sin_cos();
+    let one_minus_s = (c * c) / (1.0 + s);
+    if e < 1e-12 {
+        return 2.0 * one_minus_s;
+    }
+    let t1 = one_minus_s * (1.0 + e2 * s) / (1.0 - e2 * s * s);
+    let t2 = ((1.0 - e2) / e) * (e * one_minus_s / (1.0 - e2 * s)).atanh();
+    t1 + t2
+}
+
+/// Geodetic latitude `φ` in `[-π/2, π/2]` from authalic colatitude `colat = π/2 - β` in `[0, π]`,
+/// avoiding `qp - ρ²` absorption near the pole (`colat -> 0`).
+#[inline(always)]
+pub(crate) fn lat_from_authalic_colat(e: f64, e2: f64, colat: f64, qp: f64) -> f64 {
+    let beta = std::f64::consts::FRAC_PI_2 - colat;
+    if e < 1e-12 {
+        return beta.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    }
+    if e2 <= 0.02 {
+        // `sin(2β) = sin(π - 2α) = sin(2α)` and `cos(2β) = cos(π - 2α) = -cos(2α)`.
+        let (sin_2a, cos_2a) = (2.0 * colat).sin_cos();
+        let coeffs = authalic_beta_from_e2(e2);
+        let delta = eval_sin2_series_from_sc(0.0, sin_2a, -cos_2a, &coeffs);
+        return (std::f64::consts::FRAC_PI_2 - (colat - delta))
+            .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    }
+    let q = qp * colat.cos();
+    lat_from_authalic_q(e, e2, q, qp)
 }
 
 /// Latitude whose authalic `q` is `q`, using precomputed `inv_qp = 1 / qp` and Karney series
