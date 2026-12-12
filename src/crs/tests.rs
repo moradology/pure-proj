@@ -1383,3 +1383,41 @@ fn mercator_keeps_a_near_metre_linear_unit() {
             .is_web_mercator()
     );
 }
+
+#[test]
+fn wide_regional_domains_cross_both_greenwich_and_the_antimeridian() {
+    for (west, east, lon, expected) in [(-10., 200., -170., 190.), (-200., 10., 170., -190.)] {
+        for (start, end) in [(west, east), (east, west)] {
+            let domain = LonDomain::from_bounds(start, end, 2100);
+            assert_eq!(domain.wrap(lon), expected);
+            for inside in [west, 0., expected, east] {
+                assert_eq!(domain.wrap(inside), inside);
+            }
+            let grid = Affine2D::from_gdal([start, (end - start) / 2100., 0., 60., 0., -0.1]);
+            let inv = grid.invert().unwrap();
+            let from_inverse = CrsModel::WGS84.lon_domain_from_crs_to_pixel(&inv, 2100);
+            assert_eq!(from_inverse.wrap(lon), expected);
+            assert_eq!(CrsModel::WGS84.lon_domain(&grid, 2100).wrap(lon), expected);
+        }
+    }
+    assert_eq!(
+        LonDomain::from_bounds(-170., 170., 3400),
+        LonDomain::Unwrapped
+    );
+}
+
+#[test]
+fn regional_wrapping_preserves_the_gap_in_nearly_global_grids() {
+    let shifted = CrsModel::from_epsg(4267).unwrap();
+    for west in [-10.0, -349.0] {
+        let grid = Affine2D::from_gdal([west, 0.125, 0.0, 10.0, 0.0, -0.125]);
+        for crs in [&CrsModel::WGS84, &shifted] {
+            let bounds = crs.wgs84_bounds_affine(&grid, 2872, 16);
+            assert!(
+                (bounds.lon.width() - 359.0).abs() < 0.01,
+                "{west}: {bounds:?}"
+            );
+            assert_eq!(crs.wgs84_bounds_affine(&grid, 2880, 16).lon, LonSpan::GLOBE);
+        }
+    }
+}

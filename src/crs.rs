@@ -72,9 +72,11 @@ impl LonDomain {
                 east: hi,
                 px,
             }
-        } else if lo >= -px && hi > 180.0 + 1e-6 {
+        } else if hi > 180.0 + 1e-6 {
+            // A regional grid can cross Greenwich as well as the antimeridian.
+            // Its eastern edge alone tells us whether negative longitudes need +360.
             Self::WrapBelow { lo }
-        } else if lo < -180.0 - 1e-6 && hi <= px {
+        } else if lo < -180.0 - 1e-6 {
             Self::WrapAbove { hi }
         } else {
             Self::Unwrapped
@@ -1116,7 +1118,7 @@ impl CrsModel {
             // Full-period grids publish the whole globe so footprint culling agrees with the
             // wrapped column lookup.
             let domain = self.lon_domain(pixel_to_crs, width);
-            if (domain.is_global() || domain.is_0_360()) && acc.max_x - acc.min_x >= 359.0 {
+            if domain.is_global() && acc.max_x - acc.min_x >= 359.0 {
                 out.lon = LonSpan::GLOBE;
             }
             return out;
@@ -1142,11 +1144,11 @@ impl CrsModel {
             8
         };
 
-        // Datum-shifted `0..360` grids: keep shifted samples in the raster's own longitude
-        // domain so a footprint straddling 180° stays contiguous instead of splitting at the
-        // seam. Shifted samples can land a hair outside the nominal domain edge, so re-centre on
-        // the raster's mid-longitude rather than wrapping at a hard edge.
-        let lon_center = (self.is_geographic() && self.lon_domain(pixel_to_crs, width).is_0_360())
+        // Center shifted samples on the raster so crossing either side of the
+        // antimeridian keeps the footprint contiguous, even with datum drift.
+        let domain = self.lon_domain(pixel_to_crs, width);
+        let recenter = self.is_geographic() && domain != LonDomain::Unwrapped;
+        let lon_center = recenter
             .then(|| 0.5 * (pixel_to_crs.forward(0.0, 0.0).0 + pixel_to_crs.forward(w, 0.0).0));
         let sample_pt = |col: f64, row: f64| -> Option<(f64, f64)> {
             let (sx, sy) = pixel_to_crs.forward(col, row);
@@ -1222,7 +1224,7 @@ impl CrsModel {
         let Some(mut out) = GeoBounds::from_acc(&acc) else {
             return GeoBounds::WORLD;
         };
-        if lon_center.is_some() && acc.max_x - acc.min_x >= 359.0 {
+        if self.is_geographic() && domain.is_global() && acc.max_x - acc.min_x >= 359.0 {
             out.lon = LonSpan::GLOBE;
         }
         out
