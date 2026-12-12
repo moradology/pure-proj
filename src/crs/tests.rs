@@ -1405,3 +1405,19 @@ fn wide_regional_domains_cross_both_greenwich_and_the_antimeridian() {
         LonDomain::Unwrapped
     );
 }
+
+#[test]
+fn regional_wrapping_preserves_the_gap_in_nearly_global_grids() {
+    let shifted = CrsModel::from_epsg(4267).unwrap();
+    for west in [-10.0, -349.0] {
+        let grid = Affine2D::from_gdal([west, 0.125, 0.0, 10.0, 0.0, -0.125]);
+        for crs in [&CrsModel::WGS84, &shifted] {
+            let bounds = crs.wgs84_bounds_affine(&grid, 2872, 16);
+            assert!(
+                (bounds.lon.width() - 359.0).abs() < 0.01,
+                "{west}: {bounds:?}"
+            );
+            assert_eq!(crs.wgs84_bounds_affine(&grid, 2880, 16).lon, LonSpan::GLOBE);
+        }
+    }
+}
