@@ -1,4 +1,7 @@
-use super::{Ellipsoid, authalic_q, conformal_m, lat_from_authalic_q, wrap_dlon};
+use super::{
+    Ellipsoid, authalic_q, authalic_qp_minus_q, conformal_m, lat_from_authalic_colat,
+    lat_from_authalic_q, wrap_dlon,
+};
 
 /// Ellipsoidal Albers Equal-Area Conic projection (e.g. EPSG:5070 CONUS Albers).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -206,19 +209,29 @@ impl LambertAzimuthalEqualArea {
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         let dlon = wrap_dlon(lon_rad - self.lon0);
         let (sin_l, cos_l) = dlon.sin_cos();
-        let q = authalic_q(self.e, self.e2, lat_rad.sin());
         let (x, y) = match self.pole {
             1 if lat_rad == -std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
             -1 if lat_rad == std::f64::consts::FRAC_PI_2 => return (f64::NAN, f64::NAN),
             1 => {
-                let rho = self.a * (self.qp - q).max(0.0).sqrt();
+                let qp_diff = if lat_rad >= 0.0 {
+                    authalic_qp_minus_q(self.e, self.e2, lat_rad)
+                } else {
+                    self.qp - authalic_q(self.e, self.e2, lat_rad.sin())
+                };
+                let rho = self.a * qp_diff.max(0.0).sqrt();
                 (rho * sin_l, -rho * cos_l)
             }
             -1 => {
-                let rho = self.a * (self.qp + q).max(0.0).sqrt();
+                let qp_diff = if lat_rad <= 0.0 {
+                    authalic_qp_minus_q(self.e, self.e2, -lat_rad)
+                } else {
+                    self.qp + authalic_q(self.e, self.e2, lat_rad.sin())
+                };
+                let rho = self.a * qp_diff.max(0.0).sqrt();
                 (rho * sin_l, rho * cos_l)
             }
             _ => {
+                let q = authalic_q(self.e, self.e2, lat_rad.sin());
                 let sin_b = (q / self.qp).clamp(-1.0, 1.0);
                 let cos_b = (1.0 - sin_b * sin_b).sqrt();
                 let denom = 1.0 + self.sin_b1 * sin_b + self.cos_b1 * cos_b * cos_l;
@@ -249,13 +262,14 @@ impl LambertAzimuthalEqualArea {
         let x = (easting - self.false_easting) * self.unit / self.a;
         let y = (northing - self.false_northing) * self.unit / self.a;
         if self.pole != 0 {
-            let rho2 = x * x + y * y;
+            let rho = x.hypot(y);
+            let half = 0.5 * rho / self.rq;
             // Beyond the opposite pole there is nothing to invert.
-            if rho2 > 2.0 * self.qp * (1.0 + 1e-12) {
+            if !half.is_finite() || half > 1.0 + 1e-12 {
                 return (f64::NAN, f64::NAN);
             }
-            let q = (self.pole as f64) * (self.qp - rho2);
-            let lat = lat_from_authalic_q(self.e, self.e2, q, self.qp);
+            let colat = 2.0 * half.min(1.0).asin();
+            let lat = (self.pole as f64) * lat_from_authalic_colat(self.e, self.e2, colat, self.qp);
             let lon = if self.pole == 1 {
                 x.atan2(-y)
             } else {
