@@ -1,7 +1,7 @@
 //! 2D affine pixel→CRS transform.
 
 /// Pixel-to-CRS affine with the absolute determinant guard.
-pub type Affine2D = pure_proj_sensor::Affine2D<false>;
+pub use pure_proj_sensor::absolute::Affine2D;
 
 #[cfg(test)]
 mod tests;

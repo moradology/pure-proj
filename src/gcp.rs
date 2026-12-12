@@ -2,9 +2,9 @@
 //! and [`GcpFit`].
 
 use crate::CrsError;
-pub use pure_proj_sensor::GcpPoly;
 /// Ground control point fit using the absolute determinant guard.
-pub type GcpFit = pure_proj_sensor::GcpFit<false>;
+pub use pure_proj_sensor::absolute::GcpFit;
+pub use pure_proj_sensor::absolute::GcpPoly;
 
 /// Fit an affine (or order 2–3 polynomial when residuals exceed 0.05 px) to TIFF `ModelTiepointTag`
 /// 6-tuples `(col, row, z_px, x, y, z)`.
@@ -32,7 +32,7 @@ pub type GcpFit = pure_proj_sensor::GcpFit<false>;
 /// [`CrsError::InvalidGcp`] when `tiepoints.len()` is not a multiple of 6, fewer than 3
 /// tiepoints are supplied, any coordinate is non-finite, or the tiepoints are collinear/singular.
 pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, CrsError> {
-    pure_proj_sensor::fit_gcps(tiepoints, pixel_is_point)
+    pure_proj_sensor::absolute::fit_gcps(tiepoints, pixel_is_point)
         .map_err(|reason| CrsError::InvalidGcp { reason })
 }
 

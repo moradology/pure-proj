@@ -1,7 +1,7 @@
 //! Ground Control Point (GCP) polynomial fitting and evaluation: [`fit_gcps`], [`GcpPoly`],
 //! and [`GcpFit`].
 
-use crate::affine::Affine2D;
+use super::Affine2D;
 use crate::math::hypot;
 use alloc::vec::Vec;
 
@@ -47,10 +47,10 @@ pub struct GcpPoly {
 
 /// Result of fitting GCPs from TIFF `ModelTiepointTag` (33922) or equivalent 6-tuples.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GcpFit<const NORMALIZED: bool> {
+pub struct GcpFit {
     /// Best-fit order-1 affine (exact when `poly.is_none()`, approximate for resolution/overview
     /// selection when `poly.is_some()`).
-    pub(crate) affine: Affine2D<NORMALIZED>,
+    pub(crate) affine: Affine2D,
     /// `None` when the affine residual is `< 0.05 px` (zero overhead on hot loops);
     /// `Some(GcpPoly)` when an order-2 or order-3 polynomial warp is needed.
     pub(crate) poly: Option<GcpPoly>,
@@ -113,11 +113,11 @@ fn gradient(c: &[f64; 10], u: f64, v: f64, order: u8) -> (f64, f64) {
     (du, dv)
 }
 
-impl<const NORMALIZED: bool> GcpFit<NORMALIZED> {
+impl GcpFit {
     /// Best-fit order-1 affine: exact when [`Self::poly`] is `None`, otherwise an approximation
     /// suitable for resolution and overview selection.
     #[inline]
-    pub fn affine(&self) -> &Affine2D<NORMALIZED> {
+    pub fn affine(&self) -> &Affine2D {
         &self.affine
     }
 
@@ -130,7 +130,7 @@ impl<const NORMALIZED: bool> GcpFit<NORMALIZED> {
 
     /// Consume the fit, returning the affine and the optional polynomial warp.
     #[inline]
-    pub fn into_parts(self) -> (Affine2D<NORMALIZED>, Option<GcpPoly>) {
+    pub fn into_parts(self) -> (Affine2D, Option<GcpPoly>) {
         (self.affine, self.poly)
     }
 
@@ -388,10 +388,7 @@ fn fit_poly_pair(pts: &[(f64, f64, f64, f64)], order: u8) -> Option<PolyPairFit>
 /// Fit an affine (or order 2–3 polynomial when residuals exceed 0.05 px) to TIFF `ModelTiepointTag`
 /// 6-tuples `(col, row, z_px, x, y, z)`.
 /// PixelIsPoint adds half a pixel to both raster coordinates.
-pub fn fit_gcps<const NORMALIZED: bool>(
-    tiepoints: &[f64],
-    pixel_is_point: bool,
-) -> Result<GcpFit<NORMALIZED>, &'static str> {
+pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, &'static str> {
     let (records, remainder) = tiepoints.as_chunks::<6>();
     let n_gcps = records.len();
     if !remainder.is_empty() {

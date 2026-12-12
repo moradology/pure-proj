@@ -1,20 +1,12 @@
-use crate::{Affine2D, math::hypot};
-/// Reason an RPC camera cannot be used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RpcError {
-    NonFiniteParameter,
-    ZeroScale,
-    NonFiniteCoefficient,
-    ZeroDenominator,
-    SingularTangent,
-}
+use super::Affine2D;
+use crate::{RpcError, math::hypot};
 /// RPC00B rational polynomial camera model coefficients (GeoTIFF Tag 50844 / GDAL `RPC` domain / `.RPB`).
 ///
 /// Maps WGS84 geodetic coordinates `(lon_deg, lat_deg, height_m)` (EPSG:4979) to full-resolution
 /// image coordinates `(samp, line)` where `(0.0, 0.0)` is the center of the top-left pixel
 /// `(0, 0)` unless `pixel_is_area` is `true` (GDAL `RPC_PIXEL_IS_AREA=YES`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct RpcCoeffs<const NORMALIZED: bool> {
+pub struct RpcCoeffs {
     /// Expected bias error in metres (`ERR_BIAS`).
     pub err_bias: f64,
     /// Expected random error in metres (`ERR_RAND`).
@@ -51,7 +43,7 @@ pub struct RpcCoeffs<const NORMALIZED: bool> {
     pub pixel_is_area: bool,
 }
 
-impl<const NORMALIZED: bool> RpcCoeffs<NORMALIZED> {
+impl RpcCoeffs {
     /// Validate that all coefficients and offsets are finite, all five scales are non-zero,
     /// neither denominator polynomial is identically zero, and the nominal tangent affine is invertible.
     pub fn is_valid(&self) -> bool {
@@ -59,7 +51,7 @@ impl<const NORMALIZED: bool> RpcCoeffs<NORMALIZED> {
     }
 
     /// Validate all RPC00B parameters, returning a diagnostic [`RpcError`] on failure.
-    pub fn validate_and_tangent(&self) -> Result<Affine2D<NORMALIZED>, RpcError> {
+    pub fn validate_and_tangent(&self) -> Result<Affine2D, RpcError> {
         let scalars = [
             self.err_bias,
             self.err_rand,
@@ -103,7 +95,7 @@ impl<const NORMALIZED: bool> RpcCoeffs<NORMALIZED> {
 
     /// Compute a 1st-order tangent [`Affine2D`] mapping full-resolution pixel-corner `(col, row)` -> `(lon, lat)`
     /// around `(LONG_OFF, LAT_OFF, HEIGHT_OFF)` for ground sample distance estimation.
-    pub fn nominal_tangent_affine(&self) -> Option<Affine2D<NORMALIZED>> {
+    pub fn nominal_tangent_affine(&self) -> Option<Affine2D> {
         let dl0 = self.line_den_coeff[0];
         let ds0 = self.samp_den_coeff[0];
         if !dl0.is_finite() || !ds0.is_finite() || dl0.abs() < 1e-12 || ds0.abs() < 1e-12 {

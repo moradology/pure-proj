@@ -4,7 +4,7 @@
 /// `x = a * col + b * row + c`
 /// `y = d * col + e * row + f`
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Affine2D<const NORMALIZED: bool> {
+pub struct Affine2D {
     /// Scale of `x` per column (CRS units per pixel; GDAL `pixel_w`).
     pub a: f64,
     /// Contribution of `x` per row (CRS units per pixel; GDAL `row_rot`).
@@ -19,7 +19,7 @@ pub struct Affine2D<const NORMALIZED: bool> {
     pub f: f64,
 }
 
-impl<const NORMALIZED: bool> Affine2D<NORMALIZED> {
+impl Affine2D {
     /// Identity transform: `(col, row) -> (col, row)`.
     pub const IDENTITY: Self = Self {
         a: 1.0,
@@ -73,7 +73,7 @@ impl<const NORMALIZED: bool> Affine2D<NORMALIZED> {
     /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
     ///
     /// Returns `None` if any coefficient is non-finite, the transform is singular
-    /// or the inverse has non-finite coefficients. With `NORMALIZED` the cutoff
+    /// or the inverse has non-finite coefficients. In the normalized module the cutoff
     /// is 1e-12 after dividing the matrix by its largest absolute entry.
     /// Otherwise the cutoff is 1e-30 on the original determinant.
     #[inline]
@@ -87,7 +87,7 @@ impl<const NORMALIZED: bool> Affine2D<NORMALIZED> {
         {
             return None;
         }
-        let (a, b, d, e) = if NORMALIZED {
+        let (a, b, d, e) = if super::NORMALIZED {
             let scale = self
                 .a
                 .abs()
@@ -237,7 +237,7 @@ impl<const NORMALIZED: bool> Affine2D<NORMALIZED> {
     }
 }
 
-impl<const NORMALIZED: bool> Default for Affine2D<NORMALIZED> {
+impl Default for Affine2D {
     #[inline]
     fn default() -> Self {
         Self::IDENTITY

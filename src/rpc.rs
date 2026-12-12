@@ -6,7 +6,7 @@ mod bounds;
 use crate::CrsError;
 
 /// RPC00B coefficients using the absolute determinant guard.
-pub type RpcCoeffs = pure_proj_sensor::RpcCoeffs<false>;
+pub use pure_proj_sensor::absolute::RpcCoeffs;
 
 /// Terrain elevation lookup interface for live DEM-assisted orthorectification.
 pub trait ElevationSampler {
