@@ -2,7 +2,7 @@
 
 **A pure-Rust CRS and map-projection engine with 4,000+ built-in EPSG codes, WKT/PROJJSON parsing, closed-form projections, WGS84 geodesics, and RPC00B/GCP sensor models — without `libproj` or `proj.db`.** Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
-`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Only dependency is `thiserror` (plus optional `serde_json` for the `projjson` feature and `geo-types` for the `geo-types` feature). Not yet published to crates.io.
+`#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Uses `thiserror` and the local [pure-proj-sensor](sensor) crate (plus optional `serde_json` for the `projjson` feature and `geo-types` for the `geo-types` feature). Not yet published to crates.io.
 
 ## What it does
 

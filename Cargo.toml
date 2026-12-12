@@ -40,6 +40,7 @@ projjson = ["dep:serde_json"]
 geo-types = ["dep:geo-types"]
 
 [dependencies]
+pure-proj-sensor = { path = "sensor", version = "0.1", features = ["std"] }
 geo-types = { version = "0.7", optional = true, default-features = false }
 serde_json = { version = "1", optional = true }
 thiserror = "2"
