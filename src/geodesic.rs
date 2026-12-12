@@ -552,6 +552,36 @@ pub fn geodesic_inverse(
     lon2_deg: f64,
     lat2_deg: f64,
 ) -> GeodesicInverse {
+    let solution = inverse_solution(lon1_deg, lat1_deg, lon2_deg, lat2_deg);
+    GeodesicInverse {
+        distance_m: solution.distance_m,
+        azi1_deg: atan2d(solution.salp1, solution.calp1),
+        azi2_deg: atan2d(solution.salp2, solution.calp2),
+    }
+}
+
+/// Return WGS84 geodesic distance in metres without converting the endpoint
+/// directions to bearings. Coordinates are longitude and latitude in degrees.
+/// Invalid coordinates return NaN, as in [`geodesic_inverse`].
+///
+/// ```
+/// use pure_proj::geodesic::geodesic_distance_m;
+/// assert!((geodesic_distance_m(0., 0., 1., 0.) - 111_319.491).abs() < 0.001);
+/// ```
+pub fn geodesic_distance_m(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> f64 {
+    inverse_solution(lon1_deg, lat1_deg, lon2_deg, lat2_deg).distance_m
+}
+
+// Keep the directions in sine/cosine form until a caller needs azimuths.
+struct InverseSolution {
+    distance_m: f64,
+    salp1: f64,
+    calp1: f64,
+    salp2: f64,
+    calp2: f64,
+}
+
+fn inverse_solution(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> InverseSolution {
     if !lon1_deg.is_finite()
         || !lat1_deg.is_finite()
         || !lon2_deg.is_finite()
@@ -559,10 +589,12 @@ pub fn geodesic_inverse(
         || !(-90.0..=90.0).contains(&lat1_deg)
         || !(-90.0..=90.0).contains(&lat2_deg)
     {
-        return GeodesicInverse {
+        return InverseSolution {
             distance_m: f64::NAN,
-            azi1_deg: f64::NAN,
-            azi2_deg: f64::NAN,
+            salp1: f64::NAN,
+            calp1: f64::NAN,
+            salp2: f64::NAN,
+            calp2: f64::NAN,
         };
     }
     let mut lat1 = lat1_deg;
@@ -571,10 +603,12 @@ pub fn geodesic_inverse(
 
     // Coincident endpoints (including same pole at any longitude).
     if lat1 == lat2 && (lon12 == 0.0 || lat1.abs() == 90.0) {
-        return GeodesicInverse {
+        return InverseSolution {
             distance_m: 0.0,
-            azi1_deg: 0.0,
-            azi2_deg: 0.0,
+            salp1: 0.,
+            calp1: 1.,
+            salp2: 0.,
+            calp2: 1.,
         };
     }
 
@@ -754,14 +788,16 @@ pub fn geodesic_inverse(
     calp1 *= swapp * latsign;
     calp2 *= swapp * latsign;
 
-    GeodesicInverse {
+    InverseSolution {
         distance_m: if s12.is_finite() {
             clamp_nonneg(s12)
         } else {
             f64::NAN
         },
-        azi1_deg: atan2d(salp1, calp1),
-        azi2_deg: atan2d(salp2, calp2),
+        salp1,
+        calp1,
+        salp2,
+        calp2,
     }
 }
 

@@ -344,6 +344,12 @@ fn geographiclib_wgs84_oracle_fixtures() {
 
     for c in cases {
         let inv = geodesic_inverse(c.lon1, c.lat1, c.lon2, c.lat2);
+        assert_eq!(
+            geodesic_distance_m(c.lon1, c.lat1, c.lon2, c.lat2),
+            inv.distance_m,
+            "{}",
+            c.name
+        );
         let dist_err = (inv.distance_m - c.dist_m).abs();
         assert!(
             dist_err < DIST_TOL_M,
@@ -501,4 +507,15 @@ fn geodesic_inverse_returns_nan_for_non_finite_or_out_of_range_latitudes() {
         assert!(inv.azi1_deg.is_nan());
         assert!(inv.azi2_deg.is_nan());
     }
+}
+
+#[test]
+fn distance_only_handles_invalid_and_coincident_points() {
+    assert_eq!(geodesic_distance_m(10., 90., -20., 90.), 0.);
+    assert!(geodesic_distance_m(0., -91., 0., 0.).is_nan());
+    assert!(geodesic_distance_m(0., 0., f64::NAN, 0.).is_nan());
+    let same = geodesic_inverse(10., 90., -20., 90.);
+    assert_eq!((same.azi1_deg, same.azi2_deg), (0., 0.));
+    let bad = geodesic_inverse(0., -91., 0., 0.);
+    assert!(bad.azi1_deg.is_nan() && bad.azi2_deg.is_nan());
 }
