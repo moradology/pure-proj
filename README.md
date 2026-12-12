@@ -21,6 +21,8 @@
 
 The minimum supported Rust version is **1.88**. `wasm32-unknown-unknown` is built in CI with and without default features.
 
+See [raster build costs and feature selection](benchmarks/README.md) for codec and sensor consumers.
+
 ## EPSG data version and regeneration
 
 The generated tables (`src/epsg_table.rs`, `src/epsg_extended_table.rs`) and the PROJ reference fixtures (`tests/data/*.csv`) come from **PROJ 9.8.1 / EPSG v12.029** (`proj.db` sha256 prefix `bcc6d2ae8b36a063`), as bundled in the `pyproj==3.8.0` wheels pinned in `scripts/requirements-epsg.txt`. Extended entries are admitted only when the published Helmert accuracy is 2.0 m or better.
