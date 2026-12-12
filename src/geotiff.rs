@@ -1,5 +1,5 @@
 //! GeoTIFF georeferencing: raw [`GeoKeys`], their resolution to a [`CrsModel`]
-//! ([`GeoKeys::to_crs_model`]), and [`GeoKeyError`].
+//! ([`GeoKeysExt::to_crs_model`]), and [`GeoKeyError`].
 
 use crate::CrsModel;
 use crate::crs::{
@@ -8,37 +8,10 @@ use crate::crs::{
 };
 use crate::ellipsoid::Ellipsoid;
 
-/// Sorted list of geographic EPSG codes whose datum agrees with WGS84 to ~2 m (NAD83, ETRS89,
-/// GDA94, etc., plus WGS84 `4326`).
-pub(crate) static WGS84_LIKE_GCS: &[u16] = &[
-    3824, 3889, 4023, 4046, 4075, 4081, 4126, 4130, 4133, 4140, 4148, 4151, 4152, 4163, 4166, 4167,
-    4170, 4171, 4173, 4176, 4180, 4189, 4190, 4258, 4269, 4283, 4326, 4463, 4470, 4483, 4490, 4558,
-    4612, 4617, 4619, 4624, 4627, 4640, 4659, 4661, 4667, 4669, 4670, 4674, 4686, 4687, 4693, 4694,
-    4702, 4737, 4742, 4747, 4749, 4755, 4757, 4758, 4759, 4761, 4762, 4763, 4764, 4765, 5013, 5246,
-    5252, 5264, 5324, 5340, 5354, 5360, 5365, 5371, 5373, 5381, 5393, 5489, 5546, 5593, 5886, 6135,
-    6318, 6322, 6325, 6365, 6668, 6706, 6783, 7035, 7037, 7039, 7041, 7073, 7084, 7086, 7088, 7133,
-    7139, 7373, 7686, 7798, 7844, 7881, 7886, 8086, 8232, 8237, 8240, 8246, 8249, 8252, 8255, 8427,
-    8431, 8545, 8685, 8699, 8818, 8860, 8888, 8900, 8902, 8907, 8949, 8972, 8973, 8974, 8975, 8976,
-    8977, 8978, 8979, 8980, 8981, 8982, 8983, 8984, 8985, 8986, 8987, 8988, 8989, 8990, 8991, 8992,
-    8993, 8994, 8995, 8996, 8997, 8998, 8999, 9000, 9003, 9006, 9009, 9012, 9014, 9017, 9019, 9053,
-    9054, 9055, 9056, 9057, 9059, 9060, 9061, 9062, 9063, 9064, 9065, 9066, 9067, 9068, 9069, 9072,
-    9075, 9140, 9148, 9153, 9184, 9294, 9309, 9333, 9380, 9470, 9702, 9755, 9777, 9779, 9782, 9784,
-    9990, 10178, 10284, 10299, 10305, 10307, 10310, 10312, 10328, 10414, 10475, 10571, 10606,
-    10639, 10671, 10673, 10690, 10725, 10739, 10762, 10781, 10785, 10791, 10800, 10807, 10831,
-    10875, 10892, 10910, 10941, 10952, 10956, 10959, 10968, 11043, 20041, 20046,
-];
-
-/// Sorted list of Helmert-shifted geographic EPSG codes emitted by the offline EPSG table
-/// generator (`epsg_extended_table::EXTENDED_GCS_TABLE`). Kept separate from
-/// [`WGS84_LIKE_GCS`] because these datums are NOT WGS84-equivalent and require a Helmert shift.
-#[cfg(feature = "epsg-extended")]
-pub(crate) const SHIFTED_GCS: &[u16] = &[
-    4121, 4123, 4124, 4134, 4141, 4143, 4153, 4158, 4162, 4181, 4188, 4191, 4193, 4194, 4195, 4196,
-    4200, 4207, 4216, 4229, 4237, 4242, 4246, 4266, 4274, 4299, 4302, 4307, 4313, 4318, 4319, 4322,
-    4324, 4475, 4606, 4607, 4611, 4614, 4622, 4625, 4629, 4633, 4638, 4641, 4644, 4662, 4666, 4673,
-    4679, 4682, 4683, 4690, 4691, 4692, 4699, 4710, 4720, 4726, 4739, 4743, 4750, 4754, 5228, 5561,
-    6207, 6311, 6892, 7683, 8351, 8428,
-];
+pub use pure_proj_core::GeoKeys;
+#[cfg(all(test, feature = "epsg-extended"))]
+pub(crate) use pure_proj_core::geotiff::SHIFTED_GCS;
+pub(crate) use pure_proj_core::geotiff::WGS84_LIKE_GCS;
 
 /// Returns `true` when `code` is a known geographic (degree-based) EPSG code supported by
 /// pure-proj: WGS84-equivalent datums (`4326`, NAD83, ETRS89, etc.), hand-picked
@@ -47,25 +20,8 @@ pub(crate) const SHIFTED_GCS: &[u16] = &[
 /// shifted-geographic table.
 #[inline]
 pub fn is_geographic_epsg(code: u32) -> bool {
-    let Ok(code) = u16::try_from(code) else {
-        return false;
-    };
-    let is_shifted = {
-        #[cfg(feature = "epsg-extended")]
-        {
-            SHIFTED_GCS.binary_search(&code).is_ok()
-        }
-        #[cfg(not(feature = "epsg-extended"))]
-        {
-            false
-        }
-    };
-    matches!(code, 4326 | 4979 | 4149 | 4150 | 4267 | 4277 | 4289)
-        || WGS84_LIKE_GCS.binary_search(&code).is_ok()
-        || is_shifted
+    pure_proj_core::geotiff::is_geographic_epsg(code, cfg!(feature = "epsg-extended"))
 }
-
-pure_proj_sensor::define_geo_keys!(String);
 
 /// Why a set of [`GeoKeys`] could not be resolved to a [`CrsModel`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -97,17 +53,20 @@ impl CrsModel {
     }
 }
 
-impl GeoKeys {
-    /// Anything this crate cannot place correctly is an error. Coordinates are
-    /// treated as WGS84 with no datum shift, so a CRS is only accepted when its
-    /// datum is WGS84 or one that agrees with it to about two metres (NAD83,
-    /// ETRS89, GDA94 and similar). A file on NAD27 or OSGB36 would otherwise be
-    /// drawn tens to hundreds of metres out of place with no warning.
+/// Optional method syntax for callers migrating to [`CrsModel::from_geokeys`].
+pub trait GeoKeysExt {
+    /// Resolve the keys and retain detailed GeoTIFF errors.
+    fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError>;
+}
+
+impl GeoKeysExt for GeoKeys {
+    /// Resolve the directory with the same datum and unit checks as
+    /// [`CrsModel::from_geokeys`].
     ///
     /// # Examples
     ///
     /// ```
-    /// use pure_proj::geotiff::GeoKeys;
+    /// use pure_proj::geotiff::{GeoKeys, GeoKeysExt};
     ///
     /// let mut keys = GeoKeys::default();
     /// keys.model_type = Some(1);
@@ -116,7 +75,7 @@ impl GeoKeys {
     /// assert_eq!(crs.epsg(), Some(32610));
     /// # Ok::<(), pure_proj::geotiff::GeoKeyError>(())
     /// ```
-    pub fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError> {
+    fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError> {
         let gk = self;
         let unsupported = |reason: &str| GeoKeyError {
             reason: reason.to_string(),

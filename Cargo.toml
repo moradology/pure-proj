@@ -37,9 +37,10 @@ epsg-extended = []
 # PROJJSON parameter/identifier extraction (needs serde_json).
 projjson = ["dep:serde_json"]
 # `Transformer` methods over `geo_types::Coord` / `Point` / `Rect`.
-geo-types = ["dep:geo-types"]
+geo-types = ["dep:geo-types", "pure-proj-core/geo-types"]
 
 [dependencies]
+pure-proj-core = { path = "core", version = "0.1", features = ["std"] }
 pure-proj-sensor = { path = "sensor", version = "0.1", features = ["std"] }
 geo-types = { version = "0.7", optional = true, default-features = false }
 serde_json = { version = "1", optional = true }

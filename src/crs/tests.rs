@@ -4,6 +4,7 @@ use super::*;
 use crate::Bounds;
 use crate::ellipsoid::SweepAxis;
 use crate::geotiff::GeoKeys;
+use crate::geotiff::GeoKeysExt;
 use crate::tiles::ORIGIN_SHIFT;
 
 fn keys(f: impl FnOnce(&mut GeoKeys)) -> GeoKeys {
@@ -1006,19 +1007,20 @@ fn mollweide_from_geo_keys_esri_pe_string_and_bounds() {
     // GTModelTypeGeoKey=32767, no ProjectedCSTypeGeoKey, no ProjCoordTransGeoKey,
     // and `ESRI PE String = PROJCS[...]` in PCSCitationGeoKey (3073).
     let pe_string = r#"ESRI PE String = PROJCS["World_Mollweide",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],UNIT["Meter",1.0]]"#;
-    let gk = GeoKeys {
-        model_type: Some(32767),
-        raster_type: Some(1),
-        gt_citation: Some("World_Mollweide".to_string()),
-        geographic_type: Some(32767),
-        geodetic_datum: Some(6326),
-        geog_angular_units: Some(9102),
-        semi_major_axis: Some(6_378_137.0),
-        inv_flattening: Some(298.257_223_563),
-        prime_meridian_long: Some(0.0),
-        pcs_citation: Some(pe_string.to_string()),
-        proj_linear_units: Some(9001),
-        ..Default::default()
+    let gk = {
+        let mut keys = GeoKeys::default();
+        keys.model_type = Some(32767);
+        keys.raster_type = Some(1);
+        keys.gt_citation = Some("World_Mollweide".to_string());
+        keys.geographic_type = Some(32767);
+        keys.geodetic_datum = Some(6326);
+        keys.geog_angular_units = Some(9102);
+        keys.semi_major_axis = Some(6_378_137.0);
+        keys.inv_flattening = Some(298.257_223_563);
+        keys.prime_meridian_long = Some(0.0);
+        keys.pcs_citation = Some(pe_string.to_string());
+        keys.proj_linear_units = Some(9001);
+        keys
     };
 
     let crs = gk
@@ -1122,14 +1124,15 @@ fn mollweide_from_geo_keys_esri_pe_string_and_bounds() {
 fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
     // GOES-16 (sweep=x) as encoded by GDAL in PCSCitationGeoKey (GeoAsciiParamsTag 34737)
     let goes_pe = r#"ESRI PE String = PROJCS["unnamed",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",-75],PARAMETER["satellite_height",35786023],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1],EXTENSION["PROJ4","+proj=geos +h=35786023 +lon_0=-75 +sweep=x +datum=WGS84 +units=m +no_defs"]]"#;
-    let gk_goes = GeoKeys {
-        model_type: Some(32767),
-        raster_type: Some(1),
-        geographic_type: Some(4326),
-        geog_angular_units: Some(9102),
-        pcs_citation: Some(goes_pe.to_string()),
-        proj_linear_units: Some(9001),
-        ..Default::default()
+    let gk_goes = {
+        let mut keys = GeoKeys::default();
+        keys.model_type = Some(32767);
+        keys.raster_type = Some(1);
+        keys.geographic_type = Some(4326);
+        keys.geog_angular_units = Some(9102);
+        keys.pcs_citation = Some(goes_pe.to_string());
+        keys.proj_linear_units = Some(9001);
+        keys
     };
 
     let goes = gk_goes
@@ -1149,12 +1152,13 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
 
     // Meteosat (sweep=y) via GTCitationGeoKey (1026)
     let met_pe = r#"ESRI PE String = PROJCS["unnamed",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",0],PARAMETER["satellite_height",35785831],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1],EXTENSION["PROJ4","+proj=geos +h=35785831 +lon_0=0 +sweep=y +datum=WGS84 +units=m +no_defs"]]"#;
-    let gk_met = GeoKeys {
-        model_type: Some(32767),
-        raster_type: Some(1),
-        gt_citation: Some(met_pe.to_string()),
-        proj_linear_units: Some(9001),
-        ..Default::default()
+    let gk_met = {
+        let mut keys = GeoKeys::default();
+        keys.model_type = Some(32767);
+        keys.raster_type = Some(1);
+        keys.gt_citation = Some(met_pe.to_string());
+        keys.proj_linear_units = Some(9001);
+        keys
     };
     let met = gk_met
         .to_crs_model()
@@ -1189,14 +1193,15 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
     // Real GDAL 3.12 / rasterio 1.5 GeoTIFF outputs:
     // 1. Meteosat ESRI PE String with PARAMETER["Height", ...] & Option=0 (no EXTENSION["PROJ4"])
     let gdal_met_pe = r#"ESRI PE String = PROJCS["unnamed",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Longitude_Of_Center",0.0],PARAMETER["Height",35785831.0],PARAMETER["Option",0.0],UNIT["Meter",1.0]]"#;
-    let gk_gdal_met = GeoKeys {
-        model_type: Some(32767),
-        raster_type: Some(1),
-        geographic_type: Some(4326),
-        geog_angular_units: Some(9102),
-        pcs_citation: Some(gdal_met_pe.to_string()),
-        proj_linear_units: Some(9001),
-        ..Default::default()
+    let gk_gdal_met = {
+        let mut keys = GeoKeys::default();
+        keys.model_type = Some(32767);
+        keys.raster_type = Some(1);
+        keys.geographic_type = Some(4326);
+        keys.geog_angular_units = Some(9102);
+        keys.pcs_citation = Some(gdal_met_pe.to_string());
+        keys.proj_linear_units = Some(9001);
+        keys
     };
     let gdal_met = gk_gdal_met
         .to_crs_model()
@@ -1208,16 +1213,17 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
 
     // 2. GOES-16 in kilometres (ProjLinearUnitsGeoKey = 9036 + UNIT["kilometre", 1000] + Unknown based on GRS 1980)
     let gdal_km_pe = r#"ESRI PE String = PROJCS["unnamed",GEOGCS["unknown",DATUM["Unknown based on GRS 1980 ellipsoid",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",-75],PARAMETER["satellite_height",35786.023],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["kilometre",1000],EXTENSION["PROJ4","+proj=geos +h=35786023 +lon_0=-75 +sweep=x +a=6378137 +b=6356752.31414 +units=km +no_defs"]]"#;
-    let gk_gdal_km = GeoKeys {
-        model_type: Some(32767),
-        raster_type: Some(1),
-        geographic_type: Some(32767),
-        semi_major_axis: Some(6_378_137.0),
-        inv_flattening: Some(298.257_222_101),
-        geog_angular_units: Some(9102),
-        pcs_citation: Some(gdal_km_pe.to_string()),
-        proj_linear_units: Some(9036),
-        ..Default::default()
+    let gk_gdal_km = {
+        let mut keys = GeoKeys::default();
+        keys.model_type = Some(32767);
+        keys.raster_type = Some(1);
+        keys.geographic_type = Some(32767);
+        keys.semi_major_axis = Some(6_378_137.0);
+        keys.inv_flattening = Some(298.257_222_101);
+        keys.geog_angular_units = Some(9102);
+        keys.pcs_citation = Some(gdal_km_pe.to_string());
+        keys.proj_linear_units = Some(9036);
+        keys
     };
     let gdal_km = gk_gdal_km
         .to_crs_model()

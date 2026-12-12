@@ -6,6 +6,7 @@
 //! for the user-defined cases use the keys GDAL writes for that projection.
 
 use pure_proj::geotiff::GeoKeys;
+use pure_proj::geotiff::GeoKeysExt;
 use pure_proj::projections::{Geostationary, RotatedPole, SweepAxis};
 use pure_proj::{CrsModel, Ellipsoid, LinearUnit, Projection};
 

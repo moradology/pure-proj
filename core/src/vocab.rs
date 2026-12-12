@@ -1,5 +1,7 @@
 //! Plain-data geometry vocabulary: [`Bounds`] and [`LonSpan`].
 
+use alloc::vec::Vec;
+
 /// Axis-aligned 2D bounding box `[min_x, min_y, max_x, max_y]` in a CRS's native units.
 ///
 /// For WGS84 geographic bounds, [`Bounds::intersects_wgs84`] handles standard `[-180, 180]`
@@ -247,7 +249,7 @@ impl LonSpan {
             };
             ((self.west, east), None)
         };
-        std::iter::once(first).chain(second)
+        core::iter::once(first).chain(second)
     }
 
     /// Eastward angular width in degrees.
@@ -305,7 +307,6 @@ impl From<Bounds> for [f64; 4] {
 }
 
 #[cfg(feature = "geo-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
 impl From<geo_types::Rect<f64>> for Bounds {
     #[inline]
     fn from(r: geo_types::Rect<f64>) -> Self {
@@ -315,7 +316,6 @@ impl From<geo_types::Rect<f64>> for Bounds {
 }
 
 #[cfg(feature = "geo-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "geo-types")))]
 impl From<Bounds> for geo_types::Rect<f64> {
     #[inline]
     fn from(b: Bounds) -> Self {

@@ -1102,7 +1102,7 @@ def main():
     if args.extended_only:
         txt = TABLE.read_text()
         core_proj = {int(m) for m in re.findall(r"CompactEpsgDef::new\((\d+),", txt)}
-        georef_txt = (ROOT / "src" / "geotiff.rs").read_text()
+        georef_txt = (ROOT / "core" / "src" / "geotiff.rs").read_text()
         gb = re.search(r"WGS84_LIKE_GCS:\s*&\[u16\]\s*=\s*&\[(.*?)\];", georef_txt, re.S)
         core_gcs = {int(m) for m in re.findall(r"\b(\d+)\b", gb.group(1))} if gb else set()
     else:

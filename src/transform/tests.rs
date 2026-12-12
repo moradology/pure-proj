@@ -192,10 +192,11 @@ fn crs_model_from_str_display_geokeys_and_traits() {
         CrsModel::world_mollweide()
     );
 
-    let gk = crate::geotiff::GeoKeys {
-        model_type: Some(1),
-        projected_cs_type: Some(32632),
-        ..Default::default()
+    let gk = {
+        let mut keys = crate::geotiff::GeoKeys::default();
+        keys.model_type = Some(1);
+        keys.projected_cs_type = Some(32632);
+        keys
     };
     assert_eq!(CrsModel::from_geokeys(&gk).unwrap(), utm);
 
