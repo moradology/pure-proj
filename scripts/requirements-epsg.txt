@@ -3,7 +3,7 @@
 # pyproj 3.8.0 wheels bundle:
 #   PROJ: 9.8.1
 #   EPSG: v12.029
-#   proj.db sha256 prefix: bcc6d2ae8b36a063
+#   proj.db sha256 prefix: bcc6d2ae8b36a063 (macOS), 757fb871cfd6192c (Linux)
 #
 # Install into a local virtualenv:
 #   uv venv --python 3.12 .venv

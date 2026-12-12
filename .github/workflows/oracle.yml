@@ -30,3 +30,14 @@ jobs:
         run: |
           cp /tmp/oracle_transform.tsv tests/data/oracle_transform.tsv
           cargo test --test oracle --all-features
+      - name: Reproduce EPSG tables and test against fresh reference coordinates
+        run: |
+          uv run --no-project --python 3.12 --with-requirements scripts/requirements-epsg.txt scripts/gen_epsg_table.py
+          git diff --exit-code -- src/epsg_table.rs
+          # The Linux and macOS wheels have different SQLite file hashes.
+          # Allow only the two known prefixes in the provenance comment.
+          table=src/epsg_extended_table.rs
+          git show "HEAD:$table" | diff -u - <(
+            sed '2s/proj.db sha256 prefix: 757fb871cfd6192c/proj.db sha256 prefix: bcc6d2ae8b36a063/' "$table"
+          )
+          cargo test --lib --all-features
