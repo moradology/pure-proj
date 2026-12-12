@@ -72,9 +72,11 @@ impl LonDomain {
                 east: hi,
                 px,
             }
-        } else if lo >= -px && hi > 180.0 + 1e-6 {
+        } else if hi > 180.0 + 1e-6 {
+            // A regional grid can cross Greenwich as well as the antimeridian.
+            // Its eastern edge alone tells us whether negative longitudes need +360.
             Self::WrapBelow { lo }
-        } else if lo < -180.0 - 1e-6 && hi <= px {
+        } else if lo < -180.0 - 1e-6 {
             Self::WrapAbove { hi }
         } else {
             Self::Unwrapped

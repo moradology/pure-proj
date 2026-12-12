@@ -1383,3 +1383,25 @@ fn mercator_keeps_a_near_metre_linear_unit() {
             .is_web_mercator()
     );
 }
+
+#[test]
+fn wide_regional_domains_cross_both_greenwich_and_the_antimeridian() {
+    for (west, east, lon, expected) in [(-10., 200., -170., 190.), (-200., 10., 170., -190.)] {
+        for (start, end) in [(west, east), (east, west)] {
+            let domain = LonDomain::from_bounds(start, end, 2100);
+            assert_eq!(domain.wrap(lon), expected);
+            for inside in [west, 0., expected, east] {
+                assert_eq!(domain.wrap(inside), inside);
+            }
+            let grid = Affine2D::from_gdal([start, (end - start) / 2100., 0., 60., 0., -0.1]);
+            let inv = grid.invert().unwrap();
+            let from_inverse = CrsModel::WGS84.lon_domain_from_crs_to_pixel(&inv, 2100);
+            assert_eq!(from_inverse.wrap(lon), expected);
+            assert_eq!(CrsModel::WGS84.lon_domain(&grid, 2100).wrap(lon), expected);
+        }
+    }
+    assert_eq!(
+        LonDomain::from_bounds(-170., 170., 3400),
+        LonDomain::Unwrapped
+    );
+}
