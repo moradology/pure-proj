@@ -1,0 +1,15 @@
+[package]
+name = "pure-proj-sensor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/moradology/pure-proj"
+description = "Affine, GCP and RPC00B primitives for raster georeferencing"
+
+[features]
+default = []
+std = []
+
+[dependencies]
+libm = "0.2"

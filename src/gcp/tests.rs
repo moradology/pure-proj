@@ -1,4 +1,5 @@
 use super::*;
+use crate::Affine2D;
 
 #[test]
 fn fits_exact_affine_and_nonlinear_quadratic_gcps() {
@@ -13,11 +14,11 @@ fn fits_exact_affine_and_nonlinear_quadratic_gcps() {
     }
     let fit = fit_gcps(&tp, false).unwrap();
     assert!(
-        fit.poly.is_none(),
+        fit.poly().is_none(),
         "exact affine GCPs should use zero-overhead Affine2D"
     );
-    assert!(fit.residual_px < 1e-9, "residual={}", fit.residual_px);
-    let (x, y) = fit.affine.forward(200.0, 200.0);
+    assert!(fit.residual_px() < 1e-9, "residual={}", fit.residual_px());
+    let (x, y) = fit.affine().forward(200.0, 200.0);
     assert!((x - (-122.4)).abs() < 1e-10);
     assert!((y - 37.8).abs() < 1e-10);
 
@@ -34,10 +35,14 @@ fn fits_exact_affine_and_nonlinear_quadratic_gcps() {
     }
     let fit2 = fit_gcps(&tp2, false).unwrap();
     let poly = fit2
-        .poly
+        .poly()
         .expect("nonlinear GCPs should fit order-2 GcpPoly");
-    assert_eq!(poly.order, 2);
-    assert!(fit2.residual_px < 0.2, "poly residual={}", fit2.residual_px);
+    assert_eq!(poly.order(), 2);
+    assert!(
+        fit2.residual_px() < 0.2,
+        "poly residual={}",
+        fit2.residual_px()
+    );
     let (x, y) = poly.pixel_to_crs(128.0, 384.0);
     let (rc, rr) = poly.crs_to_pixel(x, y);
     assert!((rc - 128.0).abs() < 0.2 && (rr - 384.0).abs() < 0.2);
@@ -69,19 +74,19 @@ fn fit_gcps_exact_affine_and_pixel_is_point_shift() {
     }
 
     let fit = fit_gcps(&tiepoints, false).unwrap();
-    assert!(fit.poly.is_none());
-    assert!(fit.residual_px < 1e-9, "residual={}", fit.residual_px);
-    assert!((fit.affine.a - true_aff.a).abs() < 1e-9);
-    assert!((fit.affine.b - true_aff.b).abs() < 1e-9);
-    assert!((fit.affine.c - true_aff.c).abs() < 1e-6);
-    assert!((fit.affine.d - true_aff.d).abs() < 1e-9);
-    assert!((fit.affine.e - true_aff.e).abs() < 1e-9);
-    assert!((fit.affine.f - true_aff.f).abs() < 1e-6);
+    assert!(fit.poly().is_none());
+    assert!(fit.residual_px() < 1e-9, "residual={}", fit.residual_px());
+    assert!((fit.affine().a - true_aff.a).abs() < 1e-9);
+    assert!((fit.affine().b - true_aff.b).abs() < 1e-9);
+    assert!((fit.affine().c - true_aff.c).abs() < 1e-6);
+    assert!((fit.affine().d - true_aff.d).abs() < 1e-9);
+    assert!((fit.affine().e - true_aff.e).abs() < 1e-9);
+    assert!((fit.affine().f - true_aff.f).abs() < 1e-6);
 
     // pixel_is_point shifts tiepoint (col, row) by +0.5
     let fit_pt = fit_gcps(&tiepoints, true).unwrap();
-    assert!(fit_pt.poly.is_none());
-    let (x0, y0) = fit_pt.affine.forward(0.5, 0.5);
+    assert!(fit_pt.poly().is_none());
+    let (x0, y0) = fit_pt.affine().forward(0.5, 0.5);
     assert!((x0 - 500_000.0).abs() < 1e-6);
     assert!((y0 - 4_500_000.0).abs() < 1e-6);
 }
@@ -159,7 +164,7 @@ fn fitted_quadratic_inverts_between_controls() {
             tiepoints.extend([col, row, 0.0, col + 0.01 * col * col, row, 0.0]);
         }
     }
-    let poly = fit_gcps(&tiepoints, false).unwrap().poly.unwrap();
+    let poly = fit_gcps(&tiepoints, false).unwrap().into_parts().1.unwrap();
     let (x, y) = poly.pixel_to_crs(25.0, 25.0);
     assert!((x - 31.25).hypot(y - 25.0) < 1e-9);
     let (col, row) = poly.crs_to_pixel(31.25, 25.0);
@@ -178,9 +183,9 @@ fn fit_gcps_order2_and_order3_polynomial_and_overview_scaling() {
         }
     }
     let fit2 = fit_gcps(&tiepoints2, false).unwrap();
-    let poly2 = fit2.poly.expect("expected order-2 GcpPoly");
-    assert_eq!(poly2.order, 2);
-    assert!(fit2.residual_px < 0.05, "residual={}", fit2.residual_px);
+    let poly2 = fit2.poly().expect("expected order-2 GcpPoly");
+    assert_eq!(poly2.order(), 2);
+    assert!(fit2.residual_px() < 0.05, "residual={}", fit2.residual_px());
     let (x_mid, y_mid) = poly2.pixel_to_crs(25.0, 75.0);
     let (c_back, r_back) = poly2.crs_to_pixel(x_mid, y_mid);
     assert!((c_back - 25.0).abs() < 0.05);
@@ -205,9 +210,9 @@ fn fit_gcps_order2_and_order3_polynomial_and_overview_scaling() {
         }
     }
     let fit3 = fit_gcps(&tiepoints3, false).unwrap();
-    let poly3 = fit3.poly.expect("expected order-3 GcpPoly");
-    assert_eq!(poly3.order, 3);
-    assert!(fit3.residual_px < 0.05, "residual={}", fit3.residual_px);
+    let poly3 = fit3.poly().expect("expected order-3 GcpPoly");
+    assert_eq!(poly3.order(), 3);
+    assert!(fit3.residual_px() < 0.05, "residual={}", fit3.residual_px());
     let (x3, y3) = poly3.pixel_to_crs(45.0, 45.0);
     let (c3, r3) = poly3.crs_to_pixel(x3, y3);
     assert!((c3 - 45.0).abs() < 0.05);
@@ -215,8 +220,8 @@ fn fit_gcps_order2_and_order3_polynomial_and_overview_scaling() {
 
     // Only 4 non-linear GCPs (< 6) cannot fit order-2, falls back to affine
     let fit_small = fit_gcps(&tiepoints2[..24], false).unwrap();
-    assert!(fit_small.poly.is_none());
-    assert!(fit_small.residual_px > 0.05);
+    assert!(fit_small.poly().is_none());
+    assert!(fit_small.residual_px() > 0.05);
 }
 
 #[test]
@@ -230,8 +235,8 @@ fn fitted_cubic_inverts_off_center_uv2_term() {
         }
     }
     let fit = fit_gcps(&tiepoints, false).unwrap();
-    let poly = fit.poly.expect("order-3 polynomial fit");
-    assert_eq!(poly.order, 3);
+    let poly = fit.poly().expect("order-3 polynomial fit");
+    assert_eq!(poly.order(), 3);
     let (x, y) = poly.pixel_to_crs(80.0, 85.0);
     let (col, row) = poly.crs_to_pixel(x, y);
     assert!((col - 80.0).abs() < 1e-9, "got col={col}");
