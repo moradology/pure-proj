@@ -128,3 +128,35 @@ fn nonpositive_or_odd_unit_factors_are_rejected() {
         );
     }
 }
+
+/// Exercise the extracted tile helpers directly. The engine can use its own
+/// projection fast paths, so its transform comparison alone is insufficient.
+#[test]
+fn core_mercator_matches_libproj_in_both_directions() {
+    use pure_proj_core::tiles::{lonlat_deg_to_mercator_checked, mercator_to_lonlat_deg};
+
+    let (mut forward, mut inverse) = (0, 0);
+    for line in FIXTURE.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [kind @ ("fwd" | "inv"), "4326", "3857", tol, x, y, ox, oy] = fields[..] else {
+            continue;
+        };
+        let parse = |s: &str| s.parse::<f64>().unwrap();
+        let (x, y) = (parse(x), parse(y));
+        let (ox, oy) = (parse(ox), parse(oy));
+        let err_m = if kind == "fwd" {
+            forward += 1;
+            let (mx, my) = lonlat_deg_to_mercator_checked(x, y).unwrap();
+            (mx - ox).hypot(my - oy)
+        } else {
+            inverse += 1;
+            let (lon, lat) = mercator_to_lonlat_deg(x, y);
+            ((lon - ox) * oy.to_radians().cos()).hypot(lat - oy) * 111_320.0
+        };
+        assert!(err_m <= parse(tol), "{line}: off by {err_m} metres");
+    }
+    assert!(
+        forward >= 144 && inverse >= 144,
+        "compared {forward} forward and {inverse} inverse points"
+    );
+}

@@ -1,0 +1,17 @@
+[package]
+name = "pure-proj-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/moradology/pure-proj"
+description = "Shared raster geometry, tile math and GeoTIFF keys without a CRS engine"
+
+[features]
+default = []
+std = []
+geo-types = ["dep:geo-types"]
+
+[dependencies]
+libm = "0.2"
+geo-types = { version = "0.7", optional = true, default-features = false }

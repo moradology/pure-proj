@@ -9,7 +9,8 @@ description = "Affine, GCP and RPC00B primitives for raster georeferencing"
 
 [features]
 default = []
-std = []
+std = ["pure-proj-core/std"]
 
 [dependencies]
+pure-proj-core = { path = "../core", version = "0.1" }
 libm = "0.2"
