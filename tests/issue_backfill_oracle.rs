@@ -311,7 +311,6 @@ fn issue_83_hom_wkt_validation_must_reject_tampered_parameters() {
 }
 
 #[test]
-#[ignore = "tracks #84: CrsModel::from_user_str unrestricted suffix matching misidentifies malformed CRS strings"]
 fn issue_84_from_user_str_must_reject_malformed_crs84_and_esri_suffixes() {
     for bad in [
         "EPSG:3857:CRS84",
