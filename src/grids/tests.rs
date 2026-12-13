@@ -481,3 +481,32 @@ fn grids_are_bound_to_their_source_datum() {
     assert_eq!(VerticalDatum::Egm2008.as_ref(), "egm2008");
     assert!("invalid".parse::<VerticalDatum>().is_err());
 }
+
+#[test]
+fn inverse_and_nodes_respect_360_wrap_at_edges() {
+    // 0..360° grid covering [190°, 200°] (= [-170°, -160°]) with eastward shift increasing toward
+    // the eastern edge: forward(-160°, 61°) lands at -159.99° just past the eastern boundary.
+    let lat = lattice(190.0, 62.0, 1.0, 1.0, 11, 3, true);
+    assert!(lat.nodes(200.0 + 1e-11, 61.0).is_some());
+    assert!(lat.nodes(-160.0 + 1e-11, 61.0).is_some());
+
+    let dlon: Vec<f64> = (0..33).map(|i| 0.005 + 0.0005 * (i % 11) as f64).collect();
+    let g = ShiftGrid::new(lat, TEST_DATUM, dlon, vec![0.0; 33]).unwrap();
+
+    let (tx, ty) = g.forward(-160.0, 61.0).unwrap();
+    let (bl, bt) = g.inverse(tx, ty).unwrap();
+    assert!((bl - (-160.0)).abs() < 1e-10 && (bt - 61.0).abs() < 1e-10);
+}
+
+#[test]
+fn inverse_seeds_disjoint_subgrid_edge_targets() {
+    // Disjoint regional subgrid attached to a separate parent grid (e.g. Hawaii + CONUS).
+    let parent = flat(-130.0, 50.0, 10.0, 8, 4, (0.001, 0.0));
+    let sub = flat(-161.0, 23.0, 1.0, 8, 6, (0.01, 0.0));
+    let combined = parent.with_subgrids([sub]).unwrap();
+
+    let (tx, ty) = combined.forward(-154.0, 20.0).unwrap();
+    assert!(combined.sample(tx, ty).is_none());
+    let (bl, bt) = combined.inverse(tx, ty).unwrap();
+    assert!((bl - (-154.0)).abs() < 1e-10 && (bt - 20.0).abs() < 1e-10);
+}
