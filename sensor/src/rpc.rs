@@ -43,6 +43,35 @@ pub struct RpcCoeffs {
     pub pixel_is_area: bool,
 }
 
+/// Evaluate `(q(0), dq/dl(0), dq/dp(0))` for a rational RPC polynomial pair `(num, den)`
+/// after normalizing both by the largest denominator coefficient magnitude so uniform
+/// scaling of `(num, den)` preserves exact scaling invariance.
+fn normalized_origin_jet(num: &[f64; 20], den: &[f64; 20]) -> Option<(f64, f64, f64)> {
+    let mut den_scale = 0.0f64;
+    for &c in den {
+        if !c.is_finite() {
+            return None;
+        }
+        den_scale = den_scale.max(c.abs());
+    }
+    if den_scale == 0.0 || !den_scale.is_finite() {
+        return None;
+    }
+    let d0 = den[0] / den_scale;
+    if !d0.is_finite() || d0.abs() < 1e-12 {
+        return None;
+    }
+    let d1 = den[1] / den_scale;
+    let d2 = den[2] / den_scale;
+    let n0 = num[0] / den_scale;
+    let n1 = num[1] / den_scale;
+    let n2 = num[2] / den_scale;
+    let q0 = n0 / d0;
+    let dq_dl = (n1 - q0 * d1) / d0;
+    let dq_dp = (n2 - q0 * d2) / d0;
+    (q0.is_finite() && dq_dl.is_finite() && dq_dp.is_finite()).then_some((q0, dq_dl, dq_dp))
+}
+
 impl RpcCoeffs {
     /// Validate that all coefficients and offsets are finite, all five scales are non-zero,
     /// neither denominator polynomial is identically zero, and the nominal tangent affine is invertible.
@@ -96,18 +125,10 @@ impl RpcCoeffs {
     /// Compute a 1st-order tangent [`Affine2D`] mapping full-resolution pixel-corner `(col, row)` -> `(lon, lat)`
     /// around `(LONG_OFF, LAT_OFF, HEIGHT_OFF)` for ground sample distance estimation.
     pub fn nominal_tangent_affine(&self) -> Option<Affine2D> {
-        let dl0 = self.line_den_coeff[0];
-        let ds0 = self.samp_den_coeff[0];
-        if !dl0.is_finite() || !ds0.is_finite() || dl0.abs() < 1e-12 || ds0.abs() < 1e-12 {
-            return None;
-        }
-        let nl0 = self.line_num_coeff[0];
-        let ns0 = self.samp_num_coeff[0];
-
-        let dcn_dl = (self.samp_num_coeff[1] * ds0 - ns0 * self.samp_den_coeff[1]) / (ds0 * ds0);
-        let dcn_dp = (self.samp_num_coeff[2] * ds0 - ns0 * self.samp_den_coeff[2]) / (ds0 * ds0);
-        let drn_dl = (self.line_num_coeff[1] * dl0 - nl0 * self.line_den_coeff[1]) / (dl0 * dl0);
-        let drn_dp = (self.line_num_coeff[2] * dl0 - nl0 * self.line_den_coeff[2]) / (dl0 * dl0);
+        let (samp_q0, dcn_dl, dcn_dp) =
+            normalized_origin_jet(&self.samp_num_coeff, &self.samp_den_coeff)?;
+        let (line_q0, drn_dl, drn_dp) =
+            normalized_origin_jet(&self.line_num_coeff, &self.line_den_coeff)?;
 
         let ds_dlon = dcn_dl * (self.samp_scale / self.long_scale);
         let ds_dlat = dcn_dp * (self.samp_scale / self.lat_scale);
@@ -124,8 +145,8 @@ impl RpcCoeffs {
         let d = -dl_dlon / det;
         let e = ds_dlon / det;
 
-        let samp0 = self.samp_off + self.samp_scale * (ns0 / ds0);
-        let line0 = self.line_off + self.line_scale * (nl0 / dl0);
+        let samp0 = self.samp_off + self.samp_scale * samp_q0;
+        let line0 = self.line_off + self.line_scale * line_q0;
         let off_shift = if self.pixel_is_area { 0.0 } else { 0.5 };
         let col0 = samp0 + off_shift;
         let row0 = line0 + off_shift;

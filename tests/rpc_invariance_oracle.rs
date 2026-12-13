@@ -5,7 +5,6 @@ use pure_proj::sensor::{RpcCoeffs, RpcModel};
 /// Regression oracle for #92: multiplying numerator and denominator coefficients by any
 /// nonzero constant leaves the rational function and its nominal tangent unchanged.
 #[test]
-#[ignore = "tracks #92: nominal_tangent_affine breaks rational coefficient scaling invariance"]
 fn rpc_nominal_tangent_invariant_under_coefficient_scaling_92() {
     let mut line_num = [0.0; 20];
     line_num[2] = 1.0;
