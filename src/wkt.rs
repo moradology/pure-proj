@@ -1286,7 +1286,7 @@ impl ExpectedEpsgParams {
                     None,
                 ),
                 Projection::HotineObliqueMercator(hom) => proj_basic(
-                    hom.lon0,
+                    hom.lon_c,
                     hom.false_easting,
                     hom.false_northing,
                     hom.unit,
