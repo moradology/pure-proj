@@ -229,3 +229,42 @@ fn rpc_coeffs_rejects_invalid_scales_non_finite_and_singular() {
     assert!(!r.is_valid());
     assert!(r.nominal_tangent_affine().is_none());
 }
+
+#[test]
+fn wgs84_bounds_preserves_narrow_antimeridian_crossing_footprint() {
+    for long_off in [180.0, 179.9, -179.9] {
+        let mut coeffs = sample_linear_rpc(true);
+        coeffs.long_off = long_off;
+        // 1000 x 800 image: samp_off=500, samp_scale=500, long_scale=0.2 => spans long_off +/- 0.2 deg (~0.4 deg wide)
+        coeffs.long_scale = 0.2;
+        coeffs.lat_scale = 0.2;
+        let rpc = RpcModel::new(coeffs).unwrap();
+
+        let bounds = rpc.wgs84_bounds(1000, 800, 100.0);
+        assert!(
+            bounds.crosses_antimeridian(),
+            "long_off={long_off} should cross the antimeridian: {bounds:?}"
+        );
+        assert!(
+            bounds.lon.width() > 0.39 && bounds.lon.width() < 0.45,
+            "long_off={long_off} width should stay narrow (~0.4 deg), got {}",
+            bounds.lon.width()
+        );
+        assert!(
+            bounds.west() > 179.0 && bounds.east() < -179.0,
+            "expected west > 179 and east < -179, got west={} east={}",
+            bounds.west(),
+            bounds.east()
+        );
+        let dateline = crate::LonSpan::from_west_east(180.0, 180.0).unwrap();
+        let greenwich = crate::LonSpan::from_west_east(0.0, 0.0).unwrap();
+        assert!(bounds.lon.intersects(dateline));
+        assert!(!bounds.lon.intersects(greenwich));
+        let mid_diff = crate::wrap_degrees(bounds.lon.midpoint() - long_off).abs();
+        assert!(
+            mid_diff < 1e-3,
+            "expected midpoint near {long_off}, got {}",
+            bounds.lon.midpoint()
+        );
+    }
+}
