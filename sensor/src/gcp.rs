@@ -244,8 +244,7 @@ impl GcpPoly {
             let dcol = (yv * dx - xv * dy) / det * self.u_scale;
             let drow = (xu * dy - yu * dx) / det * self.v_scale;
             let step_px = hypot(dcol, drow);
-            if step_px <= 1e-12
-                || err <= 1e-12 * (x.abs() + y.abs() + self.x_scale + self.y_scale)
+            if step_px <= 1e-12 || err <= 1e-12 * (x.abs() + y.abs() + self.x_scale + self.y_scale)
             {
                 let col = pixel.0 + dcol;
                 let row = pixel.1 + drow;
