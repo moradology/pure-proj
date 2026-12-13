@@ -1044,7 +1044,7 @@ fn datum_from_model(code: u16, model: &CrsModel) -> ExpectedDatum {
                     6277 => ExpectedDatum::Osgb36,
                     6289 => ExpectedDatum::Amersfoort,
                     6149 | 6150 => ExpectedDatum::Ch1903,
-                    6156 => ExpectedDatum::Sjtsk,
+                    6156 | 1052 | 1201 => ExpectedDatum::Sjtsk,
                     6245 => ExpectedDatum::Kertau,
                     6297 => ExpectedDatum::Tananarive,
                     other => ExpectedDatum::ShiftedEpsg(other),
@@ -1555,9 +1555,10 @@ impl<'a> WktNode<'a> {
                     Some(WktArg::Atom(s)) => s.trim().parse::<u16>().ok(),
                     _ => None,
                 };
-                if let Some(c) =
-                    code.filter(|&c| c > 0 && (!exclude_inner || !is_inner_epsg_component(c)))
-                {
+                let is_crs_root = is_crs_root_keyword(self.keyword);
+                if let Some(c) = code.filter(|&c| {
+                    c > 0 && (!exclude_inner || !is_inner_epsg_component(c, is_crs_root))
+                }) {
                     last = Some(c);
                 }
             }
@@ -1959,11 +1960,31 @@ pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> PResult<Option<(CrsMode
     }
 }
 
-fn is_inner_epsg_component(code: u16) -> bool {
+fn is_crs_root_keyword(kw: &str) -> bool {
+    kw.eq_ignore_ascii_case("GEOGCS")
+        || kw.eq_ignore_ascii_case("GEOGCRS")
+        || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
+        || kw.eq_ignore_ascii_case("GEODCRS")
+        || kw.eq_ignore_ascii_case("GEODETICCRS")
+        || kw.eq_ignore_ascii_case("PROJCS")
+        || kw.eq_ignore_ascii_case("PROJCRS")
+        || kw.eq_ignore_ascii_case("PROJECTEDCRS")
+        || kw.eq_ignore_ascii_case("BOUNDCRS")
+        || kw.eq_ignore_ascii_case("COMPOUNDCRS")
+        || kw.eq_ignore_ascii_case("COMPD_CS")
+}
+
+fn is_inner_epsg_component(code: u16, is_crs_root: bool) -> bool {
     // Reject inner-only unit/ellipsoid/datum/prime-meridian codes if passed as a bare fragment
     // (6326=WGS84 datum, 7030=WGS84 ellip, 8901=Greenwich, 9001=metre, 9002=foot,
     // 9003=US survey foot, 9102=degree, 9122=degree).
-    matches!(code, 6326 | 7030 | 8901 | 9001 | 9002 | 9003 | 9102 | 9122)
+    //
+    // EPSG codes are scoped by entity type: 9003 is also the Geographic 2D CRS "IGS97", so
+    // allow 9003 when attached to a top-level CRS node while still rejecting bare UNIT[...].
+    if code == 9003 {
+        return !is_crs_root;
+    }
+    matches!(code, 6326 | 7030 | 8901 | 9001 | 9002 | 9102 | 9122)
 }
 
 struct WktParser<'a> {
@@ -2348,11 +2369,31 @@ impl DeclaredCrs {
             if let Some(pm) = geog.find_child(&["PRIMEM"])
                 && let Some(val) = pm.arg_f64(1)
             {
-                let scale_to_deg = pm
+                let scale_to_deg = if let Some(deg) = pm
                     .find_child(&["ANGLEUNIT", "UNIT"])
                     .and_then(|u| u.unit_factor())
                     .map(|r| r.to_degrees())
-                    .unwrap_or(geog_angle_to_deg);
+                {
+                    deg
+                } else {
+                    // GDAL and ESRI WKT1 (and unitless WKT2 PRIMEM) emit the Paris meridian in
+                    // degrees (2.33722917°) inside grad-based geographic CRSs (EPSG:4807/4810/
+                    // 4811/4816/4821/22300/27561..27574/29701/29702). Match PROJ's WKT1Parser:
+                    // keep ~2.33722917 as degrees instead of multiplying by 0.9 again, while
+                    // still scaling OGC 01-009 grad values (2.5969213) and arbitrary longitudes.
+                    let is_paris = pm
+                        .first_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case("Paris"))
+                        || pm.epsg_code() == Some(8903);
+                    if is_paris
+                        && (geog_angle_to_deg - 0.9).abs() < 1e-6
+                        && (val - 2.337_229_17).abs() < 1e-4
+                    {
+                        1.0
+                    } else {
+                        geog_angle_to_deg
+                    }
+                };
                 out.datum.prime_meridian_deg = Some(val * scale_to_deg);
             }
         }
