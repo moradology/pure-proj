@@ -55,6 +55,48 @@ fn projjson_angle_to_degrees(value: f64, unit: Option<&Value>) -> f64 {
     value * projjson_unit_to_degrees(unit)
 }
 
+/// Clamp a non-finite overflow result to `±f64::MAX` while preserving sign.
+fn saturate_finite(v: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        f64::MAX.copysign(v)
+    }
+}
+
+/// Convert a PROJJSON linear measure (bare number in metres or `{"value", "unit"}` object)
+/// to metres.
+fn projjson_linear_value_to_metres(val: &Value) -> Option<f64> {
+    match val {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
+        Value::Object(obj) => {
+            let raw = obj.get("value")?.as_f64().filter(|v| v.is_finite())?;
+            let factor = match obj.get("unit") {
+                Some(u) => projjson_unit_to_metres(Some(u))?,
+                None => 1.0,
+            };
+            Some(saturate_finite(raw * factor))
+        }
+        _ => None,
+    }
+}
+
+/// Convert a PROJJSON angular measure (bare number in degrees or `{"value", "unit"}` object)
+/// to degrees.
+fn projjson_angle_value_to_degrees(val: &Value) -> Option<f64> {
+    match val {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
+        Value::Object(obj) => {
+            let raw = obj.get("value")?.as_f64().filter(|v| v.is_finite())?;
+            Some(saturate_finite(projjson_angle_to_degrees(
+                raw,
+                obj.get("unit"),
+            )))
+        }
+        _ => None,
+    }
+}
+
 /// Extract a [`DeclaredCrs`] from a PROJJSON object, converting units; `None` when `val` is
 /// not an object.
 pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
@@ -94,40 +136,36 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
                 if let Some(a) = ellip
                     .get("semi_major_axis")
                     .or_else(|| ellip.get("radius"))
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite())
+                    .and_then(projjson_linear_value_to_metres)
                 {
                     let rf = if let Some(rf) = ellip
                         .get("inverse_flattening")
                         .and_then(Value::as_f64)
                         .filter(|v| v.is_finite())
                     {
-                        rf
-                    } else if let Some(b) = ellip
-                        .get("semi_minor_axis")
-                        .and_then(Value::as_f64)
-                        .filter(|v| v.is_finite())
-                    {
-                        let rf = if (a - b).abs() < 1e-9 {
-                            0.0
-                        } else {
-                            a / (a - b)
-                        };
-                        // Guard against overflow for degenerate axes (e.g. `a` huge, `a - b`
-                        // subnormal or `inf`): saturate so the value stays finite.
-                        if rf.is_finite() {
-                            rf
-                        } else {
-                            f64::MAX.copysign(rf)
-                        }
+                        Some(rf)
+                    } else if let Some(b_val) = ellip.get("semi_minor_axis") {
+                        projjson_linear_value_to_metres(b_val).map(|b| {
+                            if (a - b).abs() < 1e-9 {
+                                0.0
+                            } else {
+                                // Guard against overflow for degenerate axes (e.g. `a` huge, `a - b`
+                                // subnormal or `inf`): saturate so the value stays finite.
+                                saturate_finite(a / (a - b))
+                            }
+                        })
                     } else {
-                        0.0
+                        Some(0.0)
                     };
-                    out.datum.ellipsoid = Some((a, rf));
+                    if let Some(rf) = rf {
+                        out.datum.ellipsoid = Some((a, rf));
+                    }
                 }
             }
             if let Some(pm) = datum.get("prime_meridian").and_then(Value::as_object)
-                && let Some(lon) = pm.get("longitude").and_then(Value::as_f64)
+                && let Some(lon) = pm
+                    .get("longitude")
+                    .and_then(projjson_angle_value_to_degrees)
             {
                 out.datum.prime_meridian_deg = Some(lon);
             }
@@ -304,5 +342,66 @@ mod tests {
             None
         );
         assert!(DeclaredCrs::from_projjson(&json!([1, 2])).is_err());
+    }
+
+    #[test]
+    fn ellipsoid_and_prime_meridian_value_and_unit_objects() {
+        let v = json!({
+            "type": "GeographicCRS",
+            "datum": {
+                "name": "Test",
+                "ellipsoid": {
+                    "name": "Clarke 1858",
+                    "semi_major_axis": {
+                        "value": 20_926_348.0,
+                        "unit": {"type": "LinearUnit", "name": "Clarke's foot", "conversion_factor": 0.304_797_265_4}
+                    },
+                    "semi_minor_axis": {
+                        "value": 20_855_233.0,
+                        "unit": {"type": "LinearUnit", "name": "Clarke's foot", "conversion_factor": 0.304_797_265_4}
+                    }
+                },
+                "prime_meridian": {
+                    "name": "Paris",
+                    "longitude": {
+                        "value": 2.596_921_3,
+                        "unit": {"type": "AngularUnit", "name": "grad", "conversion_factor": 0.015_707_963_267_948_9}
+                    }
+                }
+            }
+        });
+        let d = declared(&v);
+        let (a, rf) = d.datum.ellipsoid.expect("ellipsoid");
+        assert!((a - 6_378_293.645_208_759).abs() < 1e-6, "a={a}");
+        assert!((rf - 294.260_676_369_260_64).abs() < 1e-6, "rf={rf}");
+        let pm = d.datum.prime_meridian_deg.expect("prime meridian");
+        assert!((pm - 2.337_229_17).abs() < 1e-6, "pm={pm}");
+
+        // Unrecognized semi_minor_axis unit must not silently misclassify ellipsoid as a sphere.
+        let bad_minor = json!({
+            "type": "GeographicCRS",
+            "datum": {
+                "ellipsoid": {
+                    "semi_major_axis": 6_378_137.0,
+                    "semi_minor_axis": {"value": 6_356_752.0, "unit": "unknown_unit"}
+                }
+            }
+        });
+        assert_eq!(declared(&bad_minor).datum.ellipsoid, None);
+
+        // Overflowing value_and_unit objects stay finite.
+        let overflow = json!({
+            "type": "GeographicCRS",
+            "datum": {
+                "ellipsoid": {
+                    "semi_major_axis": {"value": 1e308, "unit": {"conversion_factor": 1e308}},
+                    "inverse_flattening": 298.257_223_563
+                },
+                "prime_meridian": {
+                    "longitude": {"value": 1e308, "unit": {"conversion_factor": 1e308}}
+                }
+            }
+        });
+        assert!(all_finite(&declared(&overflow)));
     }
 }
