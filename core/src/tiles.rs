@@ -80,14 +80,19 @@ fn tiles_per_axis(z: u8) -> f64 {
 }
 
 /// Web Mercator (`EPSG:3857`) bounding box of an XYZ tile, in metres.
+///
+/// Each edge is computed directly from its canonical grid index (`col` / `col + 1`,
+/// `row` / `row + 1`) so adjacent tiles share bit-identical boundaries.
 #[inline(always)]
 pub fn tile_bounds_3857(tile: TileCoord) -> Bounds {
     let n = tiles_per_axis(tile.z);
     let span = (2.0 * ORIGIN_SHIFT) / n;
-    let min_x = -ORIGIN_SHIFT + f64::from(tile.x) * span;
-    let max_x = min_x + span;
-    let max_y = ORIGIN_SHIFT - f64::from(tile.y) * span;
-    let min_y = max_y - span;
+    let x0 = u64::from(tile.x);
+    let y0 = u64::from(tile.y);
+    let min_x = -ORIGIN_SHIFT + (x0 as f64) * span;
+    let max_x = -ORIGIN_SHIFT + ((x0 + 1) as f64) * span;
+    let max_y = ORIGIN_SHIFT - (y0 as f64) * span;
+    let min_y = ORIGIN_SHIFT - ((y0 + 1) as f64) * span;
     Bounds::new(min_x, min_y, max_x, max_y)
 }
 
