@@ -14,4 +14,4 @@ geo-types = ["dep:geo-types"]
 
 [dependencies]
 libm = "0.2"
-geo-types = { version = "0.7", optional = true, default-features = false }
+geo-types = { version = "0.7.9", optional = true, default-features = false }
