@@ -364,7 +364,9 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
                     ParameterKind::Lon0
                     | ParameterKind::Lat0
                     | ParameterKind::StdParallel1
-                    | ParameterKind::StdParallel2 => {
+                    | ParameterKind::StdParallel2
+                    | ParameterKind::Azimuth
+                    | ParameterKind::RectifiedGridAngle => {
                         let au = match unit_val {
                             Some(u) => projjson_angular_unit(u)?.unwrap_or(AngularUnit::DEGREE),
                             None => AngularUnit::DEGREE,

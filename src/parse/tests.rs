@@ -1144,3 +1144,55 @@ fn proj4_rejects_conflicting_repeated_params_and_accepts_identical_issue_1964() 
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
 }
+
+#[test]
+fn bounded_identifier_grammar_accepts_canonical_and_rejects_malformed_suffixes() {
+    // Valid bounded forms across aliases, URNs, and HTTP(S) URIs.
+    let valid = [
+        ("CRS84", 4326),
+        ("CRS:84", 4326),
+        ("OGC:CRS84", 4326),
+        ("urn:ogc:def:crs:OGC::CRS84", 4326),
+        ("urn:ogc:def:crs:OGC:1.3:CRS84", 4326),
+        ("urn:x-ogc:def:crs:EPSG::4326", 4326),
+        ("http://www.opengis.net/def/crs/OGC/1.3/CRS84", 4326),
+        ("https://opengis.net/def/crs/OGC/1.3/CRS84", 4326),
+        ("urn:ogc:def:crs:ESRI::54009", 54009),
+        ("https://www.opengis.net/def/crs/ESRI/0/54009", 54009),
+        ("urn:ogc:def:crs:ESRI::102100", 3857),
+        ("EPSG: 4326", 4326),
+    ];
+    for (s, expected_code) in valid {
+        let (_, code) = CrsModel::from_user_str(s)
+            .unwrap_or_else(|e| panic!("expected {s:?} to parse, got {e}"));
+        assert_eq!(code, Some(expected_code), "code mismatch for {s:?}");
+    }
+
+    // Malformed suffixes, wrong URN/URI prefixes, extra segments, and signed codes must fail.
+    let invalid = [
+        "EPSG:3857:CRS84",
+        "+proj=utm +zone=10 +datum=OGC:CRS84",
+        "garbage:crs84",
+        "garbage/crs84",
+        "garbage:esri::54009",
+        "garbage/esri/0/54009",
+        "garbage:epsg:4326",
+        "garbage/epsg/0/4326",
+        "urn:garbage:def:crs:EPSG::4326",
+        "urn:ogc:def:crs:EPSG:6.3:3857:extra",
+        "urn:ogc:def:crs:EPSG:bad ver:3857",
+        "http://evil.example/def/crs/EPSG/0/4326",
+        "http://www.opengis.net/def/crs/EPSG/0/4326/extra",
+        "http://www.opengis.net/def/crs/EPSG//4326",
+        "http://www.opengis.net/def/crs/OGC/1.3/CRS84?foo=bar",
+        "EPSG:+4326",
+        "EPSG:-4326",
+        "ESRI:99999",
+    ];
+    for bad in invalid {
+        assert!(
+            matches!(CrsModel::from_user_str(bad), Err(CrsError::Invalid { .. })),
+            "expected malformed CRS string {bad:?} to be rejected"
+        );
+    }
+}
