@@ -404,9 +404,13 @@ impl GeoKeysExt for GeoKeys {
                 // CT_Mercator (1SP / 2SP)
                 7 => {
                     let lon0 = require_finite(lon0.unwrap_or(0.0), "central meridian")?;
+                    let nat_origin_lat = match gk.nat_origin_lat {
+                        Some(v) => Some(require_lat(v, true, "latitude of natural origin")?),
+                        None => None,
+                    };
                     let lat_ts_opt = gk
                         .std_parallel_1
-                        .or_else(|| gk.nat_origin_lat.filter(|v| v.abs() > 1e-9));
+                        .or_else(|| nat_origin_lat.filter(|v| v.abs() > 1e-9));
                     if let Some(lat_ts_raw) = lat_ts_opt {
                         let lat_ts = require_lat(lat_ts_raw, true, "standard parallel")?;
                         build(M::Merc2sp, [lat_ts, lon0, fe, fn_m, 0.0, 0.0, 0.0])
