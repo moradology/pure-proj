@@ -224,6 +224,10 @@ pub(crate) enum ParameterKind {
     FalseNorthing,
     /// Geostationary satellite height (linear).
     SatelliteHeight,
+    /// Azimuth of the initial line at the projection centre (angular).
+    Azimuth,
+    /// Angle from the rectified grid to the skew grid (angular).
+    RectifiedGridAngle,
 }
 
 /// Classify a lower-case, space-separated WKT/PROJJSON parameter name.
@@ -268,6 +272,13 @@ pub(crate) fn classify_parameter_name(normalized_name: &str) -> Option<Parameter
         "satellite height" | "perspective point height" | "height" => {
             Some(ParameterKind::SatelliteHeight)
         }
+        "azimuth"
+        | "azimuth of initial line"
+        | "azimuth at projection centre"
+        | "azimuth at projection center" => Some(ParameterKind::Azimuth),
+        "rectified grid angle" | "angle from rectified to skew grid" => {
+            Some(ParameterKind::RectifiedGridAngle)
+        }
         _ => None,
     }
 }
@@ -309,7 +320,9 @@ impl CrsClaims {
             ParameterKind::Lon0
             | ParameterKind::Lat0
             | ParameterKind::StdParallel1
-            | ParameterKind::StdParallel2 => angle_unit.to_degrees_saturating(raw),
+            | ParameterKind::StdParallel2
+            | ParameterKind::Azimuth
+            | ParameterKind::RectifiedGridAngle => angle_unit.to_degrees_saturating(raw),
             ParameterKind::ScaleFactor => scale_unit.apply_saturating(raw),
             ParameterKind::FalseEasting
             | ParameterKind::FalseNorthing
@@ -327,6 +340,8 @@ impl CrsClaims {
             ParameterKind::FalseEasting => proj.false_easting_m = Some(val),
             ParameterKind::FalseNorthing => proj.false_northing_m = Some(val),
             ParameterKind::SatelliteHeight => proj.satellite_height_m = Some(val),
+            ParameterKind::Azimuth => proj.azimuth_deg = Some(val),
+            ParameterKind::RectifiedGridAngle => proj.rectified_grid_angle_deg = Some(val),
         }
     }
 

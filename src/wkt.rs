@@ -59,6 +59,7 @@ pub struct DeclaredCrs {
 /// Kind of a [`DeclaredCrs`].
 #[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
+#[allow(clippy::large_enum_variant)]
 pub enum DeclaredKind {
     /// Neither geographic nor projected (e.g. vertical, compound, or an unrecognised root).
     #[default]
@@ -98,6 +99,10 @@ pub struct DeclaredProjection {
     /// Geostationary scan sweep axis, when declared by method name, `EXTENSION["PROJ4", ...]`,
     /// or the ESRI `Option` parameter.
     pub sweep_axis: Option<SweepAxis>,
+    /// Azimuth of the initial line at the projection centre in degrees (Hotine Oblique Mercator).
+    pub azimuth_deg: Option<f64>,
+    /// Angle from the rectified grid to the skew grid in degrees (Hotine Oblique Mercator).
+    pub rectified_grid_angle_deg: Option<f64>,
 }
 
 /// Declared geodetic datum of a [`DeclaredCrs`].
@@ -208,6 +213,15 @@ impl DeclaredProjection {
             | "northing at projection center" => self.false_northing_m = lin(raw),
             "satellite height" | "perspective point height" | "height" => {
                 self.satellite_height_m = lin(raw);
+            }
+            "azimuth"
+            | "azimuth of initial line"
+            | "azimuth at projection centre"
+            | "azimuth at projection center" => {
+                self.azimuth_deg = ang(raw);
+            }
+            "rectified grid angle" | "angle from rectified to skew grid" => {
+                self.rectified_grid_angle_deg = ang(raw);
             }
             _ => {}
         }
@@ -401,6 +415,20 @@ pub enum MismatchKind {
         /// Expected axis.
         expected: SweepAxis,
     },
+    /// Different azimuth of the initial line (Hotine Oblique Mercator).
+    Azimuth {
+        /// Declared azimuth in degrees.
+        declared: f64,
+        /// Expected azimuth in degrees.
+        expected: f64,
+    },
+    /// Different angle from the rectified grid to the skew grid (Hotine Oblique Mercator).
+    RectifiedGridAngle {
+        /// Declared angle in degrees.
+        declared: f64,
+        /// Expected angle in degrees.
+        expected: f64,
+    },
     /// Different or invalid geographic angular unit (radians per unit).
     AngularUnit {
         /// Declared radians per unit.
@@ -499,10 +527,7 @@ impl fmt::Display for CrsMismatch {
                 }
             }
             MismatchKind::PrimeMeridian { degrees } => {
-                write!(
-                    f,
-                    "non-Greenwich prime meridian ({degrees}°) contradicts {t}"
-                )
+                write!(f, "prime meridian ({degrees}°) contradicts {t}")
             }
             MismatchKind::Method { declared, expected } => write!(
                 f,
@@ -561,6 +586,14 @@ impl fmt::Display for CrsMismatch {
             MismatchKind::SweepAxis { declared, expected } => write!(
                 f,
                 "geostationary sweep axis {declared:?} contradicts {t} (expected {expected:?})"
+            ),
+            MismatchKind::Azimuth { declared, expected } => write!(
+                f,
+                "azimuth {declared}° contradicts {t} (expected {expected}°)"
+            ),
+            MismatchKind::RectifiedGridAngle { declared, expected } => write!(
+                f,
+                "rectified grid angle {declared}° contradicts {t} (expected {expected}°)"
             ),
             MismatchKind::AngularUnit { declared, expected } => write!(
                 f,
@@ -799,11 +832,15 @@ impl DeclaredCrs {
             return Err(MismatchKind::Towgs84 { towgs84 });
         }
         // 6. Prime meridian
-        if !expected.non_greenwich_pm_allowed
-            && let Some(degrees) = datum.prime_meridian_deg
-            && exceeds_tol(degrees.abs(), 1e-6)
-        {
-            return Err(MismatchKind::PrimeMeridian { degrees });
+        if let Some(degrees) = datum.prime_meridian_deg {
+            let tol = if expected.expected_pm_deg == 0.0 {
+                1e-6
+            } else {
+                1e-4
+            };
+            if exceeds_tol((degrees - expected.expected_pm_deg).abs(), tol) {
+                return Err(MismatchKind::PrimeMeridian { degrees });
+            }
         }
 
         // 6b. Geographic CRS coordinate angular unit: all geographic `CrsModel`s operate in
@@ -851,19 +888,15 @@ impl DeclaredCrs {
             });
         }
 
-        // 9. Central meridian (skipped when a non-Greenwich prime meridian applies)
-        let has_non_zero_pm = datum
-            .prime_meridian_deg
-            .is_some_and(|v| exceeds_tol(v.abs(), 1e-6));
-        if !expected.non_greenwich_pm_allowed
-            && !has_non_zero_pm
-            && let (Some(declared), Some(exp)) = (proj.lon0_deg, expected.lon0_deg)
-            && exceeds_tol(angular_diff_deg(declared, exp), 1e-3)
-        {
-            return Err(MismatchKind::CentralMeridian {
-                declared,
-                expected: exp,
-            });
+        // 9. Central meridian (shifted by expected prime meridian when non-Greenwich)
+        if let (Some(declared), Some(exp)) = (proj.lon0_deg, expected.lon0_deg) {
+            let declared_greenwich = declared + expected.expected_pm_deg;
+            if exceeds_tol(angular_diff_deg(declared_greenwich, exp), 1e-3) {
+                return Err(MismatchKind::CentralMeridian {
+                    declared,
+                    expected: exp - expected.expected_pm_deg,
+                });
+            }
         }
 
         // 10. Latitude of origin
@@ -967,6 +1000,26 @@ impl DeclaredCrs {
             && declared != exp
         {
             return Err(MismatchKind::SweepAxis {
+                declared,
+                expected: exp,
+            });
+        }
+
+        // 15. Hotine Oblique Mercator azimuth & rectified grid angle
+        if let (Some(declared), Some(exp)) = (proj.azimuth_deg, expected.azimuth_deg)
+            && exceeds_tol(angular_diff_deg(declared, exp), 1e-3)
+        {
+            return Err(MismatchKind::Azimuth {
+                declared,
+                expected: exp,
+            });
+        }
+        if let (Some(declared), Some(exp)) = (
+            proj.rectified_grid_angle_deg,
+            expected.rectified_grid_angle_deg,
+        ) && exceeds_tol(angular_diff_deg(declared, exp), 1e-3)
+        {
+            return Err(MismatchKind::RectifiedGridAngle {
                 declared,
                 expected: exp,
             });
@@ -1088,7 +1141,7 @@ struct ExpectedEpsgParams {
     ellipsoid: Option<(f64, f64)>,
     allow_sphere: bool,
     allow_earth_sphere: bool,
-    non_greenwich_pm_allowed: bool,
+    expected_pm_deg: f64,
     method: Option<ExpectedMethod>,
     lon0_deg: Option<f64>,
     lat0_deg: Option<f64>,
@@ -1099,6 +1152,8 @@ struct ExpectedEpsgParams {
     linear_unit_m: Option<f64>,
     satellite_height_m: Option<f64>,
     sweep_axis: Option<SweepAxis>,
+    azimuth_deg: Option<f64>,
+    rectified_grid_angle_deg: Option<f64>,
 }
 
 fn datum_from_model(code: u16, model: &CrsModel) -> ExpectedDatum {
@@ -1149,7 +1204,13 @@ impl ExpectedEpsgParams {
         let model = base.as_ref().unwrap_or(model);
         let is_geographic = model.is_geographic();
         let datum = datum_from_model(code, model);
-        let non_greenwich_pm_allowed = matches!(code, 2065 | 5221 | 29702);
+        let expected_pm_deg = match code {
+            // Ferro prime meridian (-17°40' = -17.666666666666668°): S-JTSK (Ferro).
+            2065 | 5221 => -17.0 - 40.0 / 60.0,
+            // Paris prime meridian (2°20'14.025" = 2.3372291666666667°): Tananarive (Paris).
+            29702 => 2.0 + 20.0 / 60.0 + 14.025 / 3600.0,
+            _ => 0.0,
+        };
 
         let method = match model.projection() {
             Projection::Geographic | Projection::RotatedPole(_) => None,
@@ -1263,13 +1324,17 @@ impl ExpectedEpsgParams {
                     Some(p[6] * u),
                 ),
             };
+            let (azimuth_deg, rectified_grid_angle_deg) = match ext_method {
+                Method::OmercA | Method::OmercB => (Some(p[2]), Some(p[3])),
+                _ => (None, None),
+            };
             return Self {
                 is_geographic,
                 datum,
                 ellipsoid: Some((a, rf)),
                 allow_sphere: false,
                 allow_earth_sphere: false,
-                non_greenwich_pm_allowed,
+                expected_pm_deg,
                 method,
                 lon0_deg,
                 lat0_deg,
@@ -1280,6 +1345,8 @@ impl ExpectedEpsgParams {
                 linear_unit_m,
                 satellite_height_m: None,
                 sweep_axis: None,
+                azimuth_deg,
+                rectified_grid_angle_deg,
             };
         }
 
@@ -1500,17 +1567,24 @@ impl ExpectedEpsgParams {
                 ),
                 Projection::HotineObliqueMercator(hom) => proj_basic(
                     hom.lon_c,
-                    None,
+                    Some(hom.lat_c.to_degrees()),
                     hom.false_easting,
                     hom.false_northing,
                     hom.unit,
-                    None,
+                    Some(hom.k0),
                     None,
                 ),
                 Projection::Geographic | Projection::RotatedPole(_) => {
                     (None, None, None, None, None, None, None, None)
                 }
             };
+        let (azimuth_deg, rectified_grid_angle_deg) = match model.projection() {
+            Projection::HotineObliqueMercator(hom) => (
+                Some(hom.alpha_c.to_degrees()),
+                Some(hom.gamma_c.to_degrees()),
+            ),
+            _ => (None, None),
+        };
 
         Self {
             is_geographic,
@@ -1518,7 +1592,7 @@ impl ExpectedEpsgParams {
             ellipsoid,
             allow_sphere,
             allow_earth_sphere: false,
-            non_greenwich_pm_allowed,
+            expected_pm_deg,
             method,
             lon0_deg,
             lat0_deg,
@@ -1529,6 +1603,8 @@ impl ExpectedEpsgParams {
             linear_unit_m,
             satellite_height_m,
             sweep_axis,
+            azimuth_deg,
+            rectified_grid_angle_deg,
         }
     }
 }
@@ -2753,7 +2829,9 @@ fn apply_wkt_parameter(
         ParameterKind::Lon0
         | ParameterKind::Lat0
         | ParameterKind::StdParallel1
-        | ParameterKind::StdParallel2 => {
+        | ParameterKind::StdParallel2
+        | ParameterKind::Azimuth
+        | ParameterKind::RectifiedGridAngle => {
             let au = param
                 .find_child(&["ANGLEUNIT", "UNIT"])
                 .and_then(extract_wkt_angular_unit)
