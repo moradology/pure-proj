@@ -68,7 +68,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// A transformer from `src` into `dst`.
     #[inline]
     pub fn new(src: S, dst: D) -> Self {
-        let identity = src.borrow() == dst.borrow();
+        let identity = src.borrow().same_transform_as(dst.borrow());
         Self { src, dst, identity }
     }
 
