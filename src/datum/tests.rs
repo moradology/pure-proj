@@ -84,3 +84,31 @@ fn cf_datum_gate_handles_sphere_endpoint_and_zero_towgs84() {
     .unwrap();
     assert!(elided.is_wgs84());
 }
+
+#[test]
+fn datum_class_matches_unspecified_shifted_epsg_wildcard_without_accepting_wgs84() {
+    // Unspecified shifted expected datum (`ShiftedEpsg(0)`) accepts any non-WGS84 shifted datum,
+    // including specific shifted EPSG codes and named historical datums (e.g. regional NAD27).
+    assert!(
+        DatumClass::Known(ExpectedDatum::ShiftedEpsg(6230)).matches(ExpectedDatum::ShiftedEpsg(0))
+    );
+    assert!(DatumClass::Known(ExpectedDatum::Nad27).matches(ExpectedDatum::ShiftedEpsg(0)));
+    assert!(DatumClass::Known(ExpectedDatum::Osgb36).matches(ExpectedDatum::ShiftedEpsg(0)));
+    // Symmetric: an unrecorded shifted base geographic datum matches a specific shifted datum.
+    assert!(
+        DatumClass::Known(ExpectedDatum::ShiftedEpsg(0)).matches(ExpectedDatum::ShiftedEpsg(6230))
+    );
+
+    // WGS84-like declarations must still be rejected against any shifted expected datum.
+    assert!(!DatumClass::Known(ExpectedDatum::Wgs84Like).matches(ExpectedDatum::ShiftedEpsg(0)));
+    assert!(!DatumClass::Known(ExpectedDatum::Wgs84Like).matches(ExpectedDatum::ShiftedEpsg(6230)));
+    assert!(!DatumClass::Known(ExpectedDatum::ShiftedEpsg(0)).matches(ExpectedDatum::Wgs84Like));
+
+    // Distinct specific shifted datums must still be rejected when both codes/names are known.
+    assert!(
+        !DatumClass::Known(ExpectedDatum::ShiftedEpsg(6230))
+            .matches(ExpectedDatum::ShiftedEpsg(6314))
+    );
+    assert!(!DatumClass::Known(ExpectedDatum::Nad27).matches(ExpectedDatum::ShiftedEpsg(6230)));
+    assert!(!DatumClass::Known(ExpectedDatum::ShiftedEpsg(6230)).matches(ExpectedDatum::Nad27));
+}
