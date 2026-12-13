@@ -190,7 +190,6 @@ fn issue_70_wgs84_bounds_gcp_poly_must_handle_antimeridian_crossing() {
 }
 
 #[test]
-#[ignore = "tracks #70: LonSpan::intersects can miss its own shared endpoint"]
 fn issue_70_lon_span_intersects_must_include_own_east_endpoint() {
     let a = LonSpan::from_west_east(0.1, 256.2).unwrap();
     let b = LonSpan::from_west_east(256.2, 256.2).unwrap();
@@ -201,7 +200,6 @@ fn issue_70_lon_span_intersects_must_include_own_east_endpoint() {
 }
 
 #[test]
-#[ignore = "tracks #70: Bounds::center overflows on large finite coordinates"]
 fn issue_70_bounds_center_must_not_overflow_large_finite_coords() {
     let b = Bounds::new(1e308, 0.0, 1.6e308, 2.0);
     let (cx, cy) = b.center();
@@ -326,7 +324,6 @@ fn issue_84_from_user_str_must_reject_malformed_crs84_and_esri_suffixes() {
 }
 
 #[test]
-#[ignore = "tracks #85: adjacent tile_bounds_3857 tiles can fail Bounds::intersects due to edge rounding gap"]
 fn issue_85_adjacent_tile_bounds_3857_must_intersect() {
     let a = tile_bounds_3857(TileCoord::new(3, 3, 3).unwrap());
     let b = tile_bounds_3857(TileCoord::new(3, 4, 3).unwrap());
@@ -337,7 +334,6 @@ fn issue_85_adjacent_tile_bounds_3857_must_intersect() {
 }
 
 #[test]
-#[ignore = "tracks #86: same_basis/pixel_offset_of/matches_grid fail on large origins despite documented origin-independence"]
 fn issue_86_affine_same_basis_must_be_origin_independent_on_large_origins() {
     let a = Affine2D::from_gdal([1e308, 0.5, 0.0, 0.0, 0.0, 1.0]);
     assert!(
