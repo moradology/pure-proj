@@ -112,3 +112,30 @@ fn datum_class_matches_unspecified_shifted_epsg_wildcard_without_accepting_wgs84
     assert!(!DatumClass::Known(ExpectedDatum::Nad27).matches(ExpectedDatum::ShiftedEpsg(6230)));
     assert!(!DatumClass::Known(ExpectedDatum::ShiftedEpsg(6230)).matches(ExpectedDatum::Nad27));
 }
+
+#[test]
+fn helmert_and_cf_datum_reject_singular_or_non_positive_scale() {
+    // ds = -1_000_000 ppm -> scale == 0.0 (singular); ds = -2_000_000 ppm -> scale == -1.0.
+    for bad_ds in [-1_000_000.0, -2_000_000.0, f64::NAN, f64::INFINITY] {
+        assert!(
+            HelmertTransform::try_position_vector(Ellipsoid::WGS84, [0.0; 3], [0.0; 3], bad_ds)
+                .is_none(),
+            "try_position_vector must reject ds_ppm={bad_ds}"
+        );
+        let towgs84 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, bad_ds];
+        let decl = CfDatumDeclaration {
+            towgs84: Some(&towgs84),
+            ..Default::default()
+        };
+        assert!(
+            resolve_cf_datum(Ellipsoid::WGS84, decl).is_err(),
+            "resolve_cf_datum must reject ds_ppm={bad_ds}"
+        );
+    }
+
+    // Valid small scale shift still succeeds.
+    assert!(
+        HelmertTransform::try_position_vector(Ellipsoid::WGS84, [1.0, 2.0, 3.0], [0.0; 3], -20.5)
+            .is_some()
+    );
+}

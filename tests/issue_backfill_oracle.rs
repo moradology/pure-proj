@@ -44,7 +44,6 @@ fn issue_63_geogcs_radian_unit_must_not_be_accepted_as_degrees() {
 
 #[cfg(feature = "epsg-extended")]
 #[test]
-#[ignore = "tracks #64: non-Greenwich EPSG exceptions (2065/5221/29702) disable prime-meridian validation entirely"]
 fn issue_64_epsg_2065_must_reject_tampered_prime_meridian() {
     let tampered = r#"PROJCS["S-JTSK (Ferro) / Krovak",
         GEOGCS["S-JTSK (Ferro)",
@@ -263,7 +262,6 @@ fn issue_79_geostationary_min_limb_angle_must_match_ellipsoidal_tangent() {
 }
 
 #[test]
-#[ignore = "tracks #80: resolve_cf_datum accepts singular scale == 0.0 Helmert towgs84 (ds = -1_000_000 ppm)"]
 fn issue_80_resolve_cf_datum_must_reject_singular_helmert_scale() {
     let towgs84 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1_000_000.0];
     let mut decl = CfDatumDeclaration::default();
@@ -300,7 +298,6 @@ fn issue_81_transformer_bounds_must_clamp_web_mercator_for_box_past_pole() {
 }
 
 #[test]
-#[ignore = "tracks #83: Hotine Oblique Mercator validation accepts tampered latitude_of_center, scale_factor, azimuth, and rectified_grid_angle"]
 fn issue_83_hom_wkt_validation_must_reject_tampered_parameters() {
     let model = CrsModel::from_epsg(3168).unwrap();
     let opts = ValidateOptions::new().with_epsg(3168);
@@ -314,7 +311,6 @@ fn issue_83_hom_wkt_validation_must_reject_tampered_parameters() {
 }
 
 #[test]
-#[ignore = "tracks #84: CrsModel::from_user_str unrestricted suffix matching misidentifies malformed CRS strings"]
 fn issue_84_from_user_str_must_reject_malformed_crs84_and_esri_suffixes() {
     for bad in [
         "EPSG:3857:CRS84",
