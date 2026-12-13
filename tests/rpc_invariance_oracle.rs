@@ -31,7 +31,9 @@ fn rpc_nominal_tangent_invariant_under_coefficient_scaling_92() {
         line_den_coeff: line_den,
         samp_num_coeff: samp_num,
         samp_den_coeff: samp_den,
-        pixel_is_area: true, err_bias: -1.0, err_rand: -1.0,
+        pixel_is_area: true,
+        err_bias: -1.0,
+        err_rand: -1.0,
     };
     let base_aff = base.nominal_tangent_affine().expect("base tangent");
     let base_model = RpcModel::new(base.clone()).expect("base model");
@@ -39,10 +41,18 @@ fn rpc_nominal_tangent_invariant_under_coefficient_scaling_92() {
 
     for factor in [1e-13_f64, 1e-8, 1.0, 1e8, 1e13] {
         let mut scaled = base.clone();
-        for c in &mut scaled.line_num_coeff { *c *= factor; }
-        for c in &mut scaled.line_den_coeff { *c *= factor; }
-        for c in &mut scaled.samp_num_coeff { *c *= factor; }
-        for c in &mut scaled.samp_den_coeff { *c *= factor; }
+        for c in &mut scaled.line_num_coeff {
+            *c *= factor;
+        }
+        for c in &mut scaled.line_den_coeff {
+            *c *= factor;
+        }
+        for c in &mut scaled.samp_num_coeff {
+            *c *= factor;
+        }
+        for c in &mut scaled.samp_den_coeff {
+            *c *= factor;
+        }
 
         let aff = scaled
             .nominal_tangent_affine()

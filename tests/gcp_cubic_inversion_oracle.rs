@@ -265,5 +265,8 @@ fn strictly_monotone_cubic_requires_deeper_backtracking_91() {
     let (x, y) = warp(-1.0, 0.175);
     let (col, row) = poly.crs_to_pixel(x, y);
     let err = col.hypot(row - 587.5);
-    assert!(err < 1e-7, "expected (0, 587.5), got ({col}, {row}), err={err}");
+    assert!(
+        err < 1e-7,
+        "expected (0, 587.5), got ({col}, {row}), err={err}"
+    );
 }
