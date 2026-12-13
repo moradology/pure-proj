@@ -175,12 +175,17 @@ impl DeclaredProjection {
             | "latitude of projection centre"
             | "latitude of projection center"
             | "latitude of center" => self.lat0_deg = ang(raw),
-            "scale factor" | "scale factor at natural origin" | "scale factor on initial line" => {
-                self.k0 = Some(raw)
-            }
+            "scale factor"
+            | "scale factor at natural origin"
+            | "scale factor on initial line"
+            | "scale factor at projection centre"
+            | "scale factor at projection center"
+            | "scale factor on pseudo standard parallel" => self.k0 = Some(raw),
             "standard parallel 1"
             | "latitude of 1st standard parallel"
             | "latitude of standard parallel"
+            | "latitude of pseudo standard parallel"
+            | "pseudo standard parallel 1"
             | "standard parallel" => {
                 self.std_parallel_1_deg = ang(raw);
             }
@@ -838,7 +843,11 @@ impl DeclaredCrs {
         if let Some((p1, p2)) = expected.standard_parallels {
             let symmetric = matches!(
                 expected.method,
-                Some(ExpectedMethod::CylindricalEqualArea | ExpectedMethod::Mercator)
+                Some(
+                    ExpectedMethod::CylindricalEqualArea
+                        | ExpectedMethod::Mercator
+                        | ExpectedMethod::Equirectangular
+                )
             );
             let near = |a: f64, b: f64| {
                 if symmetric {
@@ -1167,9 +1176,9 @@ impl ExpectedEpsgParams {
                 ),
                 Method::Eqc => (
                     Some(p[2]),
-                    Some(p[0]),
+                    Some(p[1]),
                     None,
-                    None,
+                    Some((p[0], p[0])),
                     Some(p[3] * u),
                     Some(p[4] * u),
                 ),
@@ -1227,33 +1236,48 @@ impl ExpectedEpsgParams {
             Projection::WebMercator | Projection::Mollweide(_)
         );
 
-        let proj_basic = |lon0: f64, fe: f64, fn_: f64, unit: f64, k0: Option<f64>| {
+        let proj_basic = |lon0: f64,
+                          lat0_deg: Option<f64>,
+                          fe: f64,
+                          fn_: f64,
+                          unit: f64,
+                          k0: Option<f64>,
+                          standard_parallels: Option<(f64, f64)>| {
             (
                 Some(lon0.to_degrees()),
-                None,
+                lat0_deg,
                 k0,
+                standard_parallels,
                 Some(fe * unit),
                 Some(fn_ * unit),
                 None,
                 None,
             )
         };
-        let (lon0_deg, lat0_deg, k0, fe, fn_, satellite_height_m, sweep_axis) =
+        let (lon0_deg, lat0_deg, k0, standard_parallels, fe, fn_, satellite_height_m, sweep_axis) =
             match model.projection() {
                 Projection::WebMercator | Projection::WorldMercator => (
                     Some(0.0),
                     Some(0.0),
                     Some(1.0),
+                    None,
                     Some(0.0),
                     Some(0.0),
                     None,
                     None,
                 ),
-                Projection::Mollweide(m) => {
-                    proj_basic(m.lon0, m.false_easting, m.false_northing, m.unit, None)
-                }
+                Projection::Mollweide(m) => proj_basic(
+                    m.lon0,
+                    None,
+                    m.false_easting,
+                    m.false_northing,
+                    m.unit,
+                    None,
+                    None,
+                ),
                 Projection::Geostationary(g) => (
                     Some(g.lon0.to_degrees()),
+                    None,
                     None,
                     None,
                     Some(g.false_easting * g.unit),
@@ -1261,41 +1285,159 @@ impl ExpectedEpsgParams {
                     Some(g.h),
                     Some(g.sweep),
                 ),
-                Projection::TransverseMercator(tm) => proj_basic(
-                    tm.lon0,
-                    tm.false_easting,
-                    tm.false_northing,
-                    tm.unit,
-                    Some(tm.k0),
-                ),
-                Projection::Mercator(m) => {
-                    proj_basic(m.lon0, m.false_easting, m.false_northing, m.unit, None)
+                Projection::TransverseMercator(tm) => {
+                    let lat0 = tm
+                        .inverse(tm.false_easting, tm.false_northing)
+                        .1
+                        .to_degrees();
+                    proj_basic(
+                        tm.lon0,
+                        lat0.is_finite().then_some(lat0),
+                        tm.false_easting,
+                        tm.false_northing,
+                        tm.unit,
+                        Some(tm.k0),
+                        None,
+                    )
                 }
+                Projection::Mercator(m) => proj_basic(
+                    m.lon0,
+                    None,
+                    m.false_easting,
+                    m.false_northing,
+                    m.unit,
+                    None,
+                    None,
+                ),
                 Projection::Equirectangular(eq) => {
-                    proj_basic(eq.lon0, eq.false_easting, eq.false_northing, eq.unit, None)
+                    let lat_ts = eq.cos_lat_ts.clamp(-1.0, 1.0).acos().to_degrees();
+                    proj_basic(
+                        eq.lon0,
+                        Some(eq.lat0.to_degrees()),
+                        eq.false_easting,
+                        eq.false_northing,
+                        eq.unit,
+                        None,
+                        Some((lat_ts, lat_ts)),
+                    )
                 }
-                Projection::ObliqueStereographic(os) => proj_basic(
-                    os.lon0,
-                    os.false_easting,
-                    os.false_northing,
-                    os.unit,
-                    Some(os.k0),
+                Projection::ObliqueStereographic(os) => {
+                    let lat0 = os
+                        .inverse(os.false_easting, os.false_northing)
+                        .1
+                        .to_degrees();
+                    proj_basic(
+                        os.lon0,
+                        lat0.is_finite().then_some(lat0),
+                        os.false_easting,
+                        os.false_northing,
+                        os.unit,
+                        Some(os.k0),
+                        None,
+                    )
+                }
+                Projection::SwissObliqueMercator(som) => {
+                    let lat0 = som
+                        .inverse(som.false_easting, som.false_northing)
+                        .1
+                        .to_degrees();
+                    proj_basic(
+                        som.lon0,
+                        lat0.is_finite().then_some(lat0),
+                        som.false_easting,
+                        som.false_northing,
+                        som.unit,
+                        Some(1.0),
+                        None,
+                    )
+                }
+                Projection::Krovak(k) => {
+                    let s0_deg = k.s0.to_degrees();
+                    proj_basic(
+                        k.lon0,
+                        Some(k.lat0.to_degrees()),
+                        k.false_easting,
+                        k.false_northing,
+                        k.unit,
+                        Some(k.k0),
+                        Some((s0_deg, s0_deg)),
+                    )
+                }
+                Projection::Laea(laea) => proj_basic(
+                    laea.lon0,
+                    Some(laea.lat0.to_degrees()),
+                    laea.false_easting,
+                    laea.false_northing,
+                    laea.unit,
+                    None,
+                    None,
                 ),
-                Projection::SwissObliqueMercator(som) => proj_basic(
-                    som.lon0,
-                    som.false_easting,
-                    som.false_northing,
-                    som.unit,
+                Projection::PolarStereographic(ps) => proj_basic(
+                    ps.lon0,
+                    Some(if ps.south { -90.0 } else { 90.0 }),
+                    ps.false_easting,
+                    ps.false_northing,
+                    ps.unit,
+                    None,
+                    None,
+                ),
+                Projection::Albers(a) => proj_basic(
+                    a.lon0,
+                    None,
+                    a.false_easting,
+                    a.false_northing,
+                    a.unit,
+                    None,
+                    None,
+                ),
+                Projection::LambertConformalConic(lcc) => proj_basic(
+                    lcc.lon0,
+                    None,
+                    lcc.false_easting,
+                    lcc.false_northing,
+                    lcc.unit,
+                    None,
+                    None,
+                ),
+                Projection::Sinusoidal(s) => proj_basic(
+                    s.lon0,
+                    None,
+                    s.false_easting,
+                    s.false_northing,
+                    s.unit,
+                    None,
+                    None,
+                ),
+                Projection::EqualEarth(ee) => proj_basic(
+                    ee.lon0,
+                    None,
+                    ee.false_easting,
+                    ee.false_northing,
+                    ee.unit,
+                    None,
+                    None,
+                ),
+                Projection::CylindricalEqualArea(cea) => proj_basic(
+                    cea.lon0,
+                    None,
+                    cea.false_easting,
+                    cea.false_northing,
+                    cea.unit,
+                    None,
                     None,
                 ),
                 Projection::HotineObliqueMercator(hom) => proj_basic(
                     hom.lon_c,
+                    None,
                     hom.false_easting,
                     hom.false_northing,
                     hom.unit,
                     None,
+                    None,
                 ),
-                _ => (None, None, None, None, None, None, None),
+                Projection::Geographic | Projection::RotatedPole(_) => {
+                    (None, None, None, None, None, None, None, None)
+                }
             };
 
         Self {
@@ -1309,7 +1451,7 @@ impl ExpectedEpsgParams {
             lon0_deg,
             lat0_deg,
             k0,
-            standard_parallels: None,
+            standard_parallels,
             false_easting_m: fe,
             false_northing_m: fn_,
             linear_unit_m,
