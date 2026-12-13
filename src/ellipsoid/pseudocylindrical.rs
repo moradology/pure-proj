@@ -51,6 +51,9 @@ impl Sinusoidal {
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dlon = wrap_dlon(lon_rad - self.lon0);
         let (s, c) = lat_rad.sin_cos();
         let mu = eval_sin2_series(lat_rad, &self.to_mu);
@@ -69,6 +72,9 @@ impl Sinusoidal {
     /// or for non-finite inputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let x = (easting - self.false_easting) * self.unit;
         let y = (northing - self.false_northing) * self.unit;
         let mu = y / self.rect_a;
@@ -164,6 +170,9 @@ impl EqualEarth {
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dlon = wrap_dlon(lon_rad - self.lon0);
         let sin_b = (authalic_q(self.e, self.e2, lat_rad.sin()) / self.qp).clamp(-1.0, 1.0);
         let theta = (Self::M * sin_b).asin();
