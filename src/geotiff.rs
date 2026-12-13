@@ -512,6 +512,12 @@ impl GeoKeysExt for GeoKeys {
 
         // 3. Geographic CRS in degrees.
         if gk.model_type == Some(2) || (gk.model_type.is_none() && gk.geographic_type.is_some()) {
+            if let Some(code) = gk.geographic_type
+                && !matches!(code, 4326 | 4979 | 32767)
+                && WGS84_LIKE_GCS.binary_search(&code).is_ok()
+            {
+                return Ok(CrsModel::wgs84_like_geographic(code));
+            }
             return Ok(CrsModel::WGS84);
         }
 
