@@ -223,3 +223,95 @@ fn crs_model_rejects_non_finite_inputs() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn geodesic_direct_domain_and_longitude_wrapping_oracle() {
+    use pure_proj::geodesic::{geodesic_direct, geodesic_inverse};
+
+    // 1. Any non-finite argument or |lat1| > 90 must yield all-NaN (lon_deg, lat_deg, azi2_deg).
+    let bad_inputs = [
+        (f64::NAN, 0.0, 45.0, 1000.0),
+        (0.0, f64::NAN, 45.0, 1000.0),
+        (0.0, 0.0, f64::NAN, 1000.0),
+        (0.0, 0.0, 45.0, f64::NAN),
+        (0.0, 90.0001, 45.0, 1000.0),
+        (0.0, -90.0001, 45.0, 1000.0),
+        (f64::INFINITY, 0.0, 45.0, 1000.0),
+        (0.0, 0.0, f64::NEG_INFINITY, 1000.0),
+        (0.0, 0.0, 45.0, f64::INFINITY),
+    ];
+    for (lon1, lat1, azi1, s12) in bad_inputs {
+        let out = geodesic_direct(lon1, lat1, azi1, s12);
+        assert!(
+            out.lon_deg.is_nan() && out.lat_deg.is_nan() && out.azi2_deg.is_nan(),
+            "geodesic_direct({lon1}, {lat1}, {azi1}, {s12}) -> {out:?}, expected all-NaN"
+        );
+    }
+
+    // 2. Multi-turn longitude wrapping in `geodesic_inverse` must match normalized longitudes.
+    let reference = geodesic_inverse(10.0, 35.0, -25.0, 42.0);
+    for turns in [-360_000.0_f64, -720.0, -360.0, 360.0, 720.0, 360_000.0] {
+        let got = geodesic_inverse(10.0 + turns, 35.0, -25.0 - turns, 42.0);
+        assert!(
+            (got.distance_m - reference.distance_m).abs() < 1e-6
+                && (got.azi1_deg - reference.azi1_deg).abs() < 1e-9
+                && (got.azi2_deg - reference.azi2_deg).abs() < 1e-9,
+            "turns={turns}: got {got:?} vs ref {reference:?}"
+        );
+    }
+}
+
+#[test]
+fn web_mercator_scalar_and_batch_inverse_parity_oracle() {
+    let crs_3857 = CrsModel::from_epsg(3857).unwrap();
+    let crs_4326 = CrsModel::from_epsg(4326).unwrap();
+    let tf = crs_3857.transformer_to(&crs_4326);
+
+    let xs = [
+        -20_037_508.342_789_244_f64,
+        -10_000_000.0,
+        -1.0,
+        0.0,
+        1.0,
+        12_345_678.9,
+        20_037_508.342_789_244,
+    ];
+    let ys = [
+        -15_000_000.0_f64,
+        -5_000_000.0,
+        -1.0,
+        0.0,
+        1.0,
+        6_789_012.3,
+        15_000_000.0,
+    ];
+    let mut bx = xs;
+    let mut by = ys;
+    assert_eq!(tf.points_soa(&mut bx, &mut by), xs.len());
+
+    for i in 0..xs.len() {
+        let (slon, slat) = crs_3857.to_lonlat_deg(xs[i], ys[i]);
+        assert!(
+            slon.is_finite() && slat.is_finite(),
+            "expected finite inverse at ({}, {}), got ({slon}, {slat})",
+            xs[i],
+            ys[i]
+        );
+        assert_eq!(
+            bx[i].to_bits(),
+            slon.to_bits(),
+            "Web Mercator inverse lon mismatch at x={}: batch={} scalar={}",
+            xs[i],
+            bx[i],
+            slon
+        );
+        assert_eq!(
+            by[i].to_bits(),
+            slat.to_bits(),
+            "Web Mercator inverse lat mismatch at y={}: batch={} scalar={}",
+            ys[i],
+            by[i],
+            slat
+        );
+    }
+}
