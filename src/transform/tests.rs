@@ -1162,3 +1162,29 @@ fn web_mercator_antimeridian_boundary_scalar_and_batch_parity() {
     assert!(tr_3395.point(ORIGIN_SHIFT, 0.0).unwrap().0 > 20_000_000.0);
     assert!(tr_3395.point(-ORIGIN_SHIFT, 0.0).unwrap().0 < -20_000_000.0);
 }
+
+#[test]
+fn bounds_rotated_pole_seam_and_web_mercator_past_poles() {
+    let rp = CrsModel::new(Projection::RotatedPole(crate::ellipsoid::RotatedPole::new(
+        90.0, 0.0, 0.0,
+    )));
+    let tr_rp = Transformer::new(CrsModel::WGS84, rp);
+    let rp_out = tr_rp.bounds(Bounds::new(-1.0, -1.0, 2.0, 1.0)).unwrap();
+    assert_eq!(rp_out.min_x, -180.0);
+    assert_eq!(rp_out.max_x, 180.0);
+
+    let tr_merc = Transformer::from_epsg(4326, 3857).unwrap();
+    let north = tr_merc
+        .bounds(Bounds::new(-10.0, 0.0, 10.0, 1000.0))
+        .unwrap();
+    assert!((north.max_y - ORIGIN_SHIFT).abs() < 1.0, "{north:?}");
+    let south = tr_merc
+        .bounds(Bounds::new(-10.0, -1000.0, 10.0, 0.0))
+        .unwrap();
+    assert!((south.min_y + ORIGIN_SHIFT).abs() < 1.0, "{south:?}");
+    let both = tr_merc
+        .bounds(Bounds::new(-10.0, -10000.0, 10.0, 10500.0))
+        .unwrap();
+    assert!((both.min_y + ORIGIN_SHIFT).abs() < 1.0, "{both:?}");
+    assert!((both.max_y - ORIGIN_SHIFT).abs() < 1.0, "{both:?}");
+}
