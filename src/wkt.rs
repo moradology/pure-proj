@@ -1018,7 +1018,7 @@ fn datum_from_model(code: u16, model: &CrsModel) -> ExpectedDatum {
                     6277 => ExpectedDatum::Osgb36,
                     6289 => ExpectedDatum::Amersfoort,
                     6149 | 6150 => ExpectedDatum::Ch1903,
-                    6156 => ExpectedDatum::Sjtsk,
+                    6156 | 1052 | 1201 => ExpectedDatum::Sjtsk,
                     6245 => ExpectedDatum::Kertau,
                     6297 => ExpectedDatum::Tananarive,
                     other => ExpectedDatum::ShiftedEpsg(other),
@@ -1511,9 +1511,10 @@ impl<'a> WktNode<'a> {
                     Some(WktArg::Atom(s)) => s.trim().parse::<u16>().ok(),
                     _ => None,
                 };
-                if let Some(c) =
-                    code.filter(|&c| c > 0 && (!exclude_inner || !is_inner_epsg_component(c)))
-                {
+                let is_crs_root = is_crs_root_keyword(self.keyword);
+                if let Some(c) = code.filter(|&c| {
+                    c > 0 && (!exclude_inner || !is_inner_epsg_component(c, is_crs_root))
+                }) {
                     last = Some(c);
                 }
             }
@@ -1915,11 +1916,31 @@ pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> PResult<Option<(CrsMode
     }
 }
 
-fn is_inner_epsg_component(code: u16) -> bool {
+fn is_crs_root_keyword(kw: &str) -> bool {
+    kw.eq_ignore_ascii_case("GEOGCS")
+        || kw.eq_ignore_ascii_case("GEOGCRS")
+        || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
+        || kw.eq_ignore_ascii_case("GEODCRS")
+        || kw.eq_ignore_ascii_case("GEODETICCRS")
+        || kw.eq_ignore_ascii_case("PROJCS")
+        || kw.eq_ignore_ascii_case("PROJCRS")
+        || kw.eq_ignore_ascii_case("PROJECTEDCRS")
+        || kw.eq_ignore_ascii_case("BOUNDCRS")
+        || kw.eq_ignore_ascii_case("COMPOUNDCRS")
+        || kw.eq_ignore_ascii_case("COMPD_CS")
+}
+
+fn is_inner_epsg_component(code: u16, is_crs_root: bool) -> bool {
     // Reject inner-only unit/ellipsoid/datum/prime-meridian codes if passed as a bare fragment
     // (6326=WGS84 datum, 7030=WGS84 ellip, 8901=Greenwich, 9001=metre, 9002=foot,
     // 9003=US survey foot, 9102=degree, 9122=degree).
-    matches!(code, 6326 | 7030 | 8901 | 9001 | 9002 | 9003 | 9102 | 9122)
+    //
+    // EPSG codes are scoped by entity type: 9003 is also the Geographic 2D CRS "IGS97", so
+    // allow 9003 when attached to a top-level CRS node while still rejecting bare UNIT[...].
+    if code == 9003 {
+        return !is_crs_root;
+    }
+    matches!(code, 6326 | 7030 | 8901 | 9001 | 9002 | 9102 | 9122)
 }
 
 struct WktParser<'a> {
