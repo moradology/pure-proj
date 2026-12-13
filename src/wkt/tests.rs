@@ -1738,6 +1738,36 @@ fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
 }
 
 #[test]
+fn wkt1_paris_primem_in_grad_geogcs_preserves_degree_longitude() {
+    // GDAL/ESRI WKT1 emits Paris as 2.33722917 degrees even when GEOGCS uses grad.
+    let gdal_wkt1 = r#"GEOGCS["Tananarive (Paris)",DATUM["Tananarive_1925_Paris",SPHEROID["International 1924",6378388,297]],PRIMEM["Paris",2.33722917,AUTHORITY["EPSG","8903"]],UNIT["grad",0.0157079632679489,AUTHORITY["EPSG","9105"]],AUTHORITY["EPSG","4810"]]"#;
+    let pm = DeclaredCrs::from_wkt(gdal_wkt1)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm - 2.337_229_17).abs() < 1e-6, "got {pm}");
+
+    // Strict OGC 01-009 grad value (2.5969213 grad) still scales to 2.33722917°.
+    let ogc_wkt1 = gdal_wkt1.replace("2.33722917", "2.5969213");
+    let pm_ogc = DeclaredCrs::from_wkt(&ogc_wkt1)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm_ogc - 2.337_229_17).abs() < 1e-6, "got {pm_ogc}");
+
+    // Arbitrary Paris longitude is not silently rewritten.
+    let tampered = gdal_wkt1.replace("2.33722917", "90.0");
+    let pm_tampered = DeclaredCrs::from_wkt(&tampered)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm_tampered - 81.0).abs() < 1e-6, "got {pm_tampered}");
+}
+
+#[test]
 fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
     // Non-horizontal WKT1/WKT2 roots carrying a valid horizontal EPSG code must be rejected.
     for wkt in [
