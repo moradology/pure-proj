@@ -611,6 +611,10 @@ fn helmert_checked(out: (f64, f64), lon: f64, lat: f64) -> Result<(f64, f64), Tr
 pub struct CrsModel {
     proj: Projection,
     datum: DatumBridge,
+    /// Source EPSG code for non-WGS84 geographic CRSs in `WGS84_LIKE_GCS` (e.g. NAD83 `4269`,
+    /// GDA94 `4283`, GDA2020 `7844`) so their datum identity survives the zero-shift WGS84
+    /// approximation fast path. `None` for WGS84 (`4326`/`4979`) and all other CRSs.
+    source_gcs: Option<u16>,
 }
 
 #[inline]
@@ -642,7 +646,31 @@ impl CrsModel {
         Self {
             proj,
             datum: DatumBridge::Wgs84,
+            source_gcs: None,
         }
+    }
+
+    /// Geographic CRS in `WGS84_LIKE_GCS` using the zero-shift WGS84 approximation while
+    /// retaining its source EPSG/datum identity for [`Self::epsg`], [`Self::datum_code`], and
+    /// [`Self::with_shift_grid`].
+    #[inline]
+    pub(crate) const fn wgs84_like_geographic(code: u16) -> Self {
+        Self {
+            proj: Projection::Geographic,
+            datum: DatumBridge::Wgs84,
+            source_gcs: if matches!(code, 4326 | 4979) {
+                None
+            } else {
+                Some(code)
+            },
+        }
+    }
+
+    /// Whether two CRS models perform the exact same coordinate transform (ignoring distinct
+    /// source geographic EPSG tags when both use the zero-shift WGS84 approximation).
+    #[inline]
+    pub(crate) fn same_transform_as(&self, other: &Self) -> bool {
+        self.proj == other.proj && self.datum == other.datum
     }
 
     /// Bridge this CRS's datum to WGS84 with a Helmert shift, replacing any existing bridge.
@@ -651,6 +679,7 @@ impl CrsModel {
         Self {
             proj: self.proj,
             datum: DatumBridge::Helmert(helmert),
+            source_gcs: None,
         }
     }
 
@@ -719,6 +748,9 @@ impl CrsModel {
     /// Fast-paths `4326`, `3857`, `3395`, and the 120 WGS84 UTM zones, then checks the special
     /// datum-shifted codes and the built-in projected tables. `None` for custom projections.
     pub fn epsg(&self) -> Option<u32> {
+        if let Some(code) = self.source_gcs {
+            return Some(u32::from(code));
+        }
         let helmert = self.datum.helmert();
         let code = match (&self.proj, helmert) {
             (Projection::Geographic, None) => Some(4326),
@@ -780,6 +812,7 @@ impl CrsModel {
         Ok(Self {
             proj: self.proj,
             datum: DatumBridge::Grid { grid, outside },
+            source_gcs: self.source_gcs,
         })
     }
 
@@ -798,6 +831,7 @@ impl CrsModel {
         Self {
             proj: self.proj,
             datum,
+            source_gcs: self.source_gcs,
         }
     }
 
@@ -816,12 +850,14 @@ impl CrsModel {
         let Ok(code16) = u16::try_from(code) else {
             return Err(unsupported);
         };
-        if matches!(code16, 4326 | 4979)
-            || crate::geotiff::WGS84_LIKE_GCS
-                .binary_search(&code16)
-                .is_ok()
-        {
+        if matches!(code16, 4326 | 4979) {
             return Ok(Self::WGS84);
+        }
+        if crate::geotiff::WGS84_LIKE_GCS
+            .binary_search(&code16)
+            .is_ok()
+        {
+            return Ok(Self::wgs84_like_geographic(code16));
         }
         if matches!(code16, 3857 | 3785) {
             return Ok(Self::WEB_MERCATOR);
@@ -859,6 +895,7 @@ impl CrsModel {
         Self {
             proj: self.proj.with_linear_unit(unit),
             datum: self.datum,
+            source_gcs: self.source_gcs,
         }
     }
 

@@ -481,3 +481,105 @@ fn grids_are_bound_to_their_source_datum() {
     assert_eq!(VerticalDatum::Egm2008.as_ref(), "egm2008");
     assert!("invalid".parse::<VerticalDatum>().is_err());
 }
+
+#[test]
+fn wgs84_like_geographic_crs_preserves_datum_for_shift_grids() {
+    let make_grid = |datum: DatumCode, dlon: f64, dlat: f64| {
+        Arc::new(
+            ShiftGrid::new(
+                lattice(140.0, -30.0, 1.0, 1.0, 4, 4, true),
+                datum,
+                vec![dlon; 16],
+                vec![dlat; 16],
+            )
+            .unwrap(),
+        )
+    };
+
+    // Source datum identity is preserved for NAD83, GDA94, and GDA2020.
+    let cases = [
+        (4269u32, DatumCode::NAD83),
+        (4283u32, DatumCode::new(6283)),
+        (7844u32, DatumCode::new(1168)),
+    ];
+    for (epsg, expected_datum) in cases {
+        let model = CrsModel::from_epsg(epsg).unwrap();
+        assert_eq!(model.epsg(), Some(epsg), "EPSG:{epsg}");
+        assert_eq!(model.datum_code(), Some(expected_datum), "EPSG:{epsg}");
+        assert!(model.is_wgs84_degrees(), "EPSG:{epsg}");
+
+        // Without a grid, transforming to WGS84 uses the zero-shift identity fast path,
+        // while metadata compatibility distinguishes distinct geographic datums.
+        assert!(model.same_transform_as(&CrsModel::WGS84), "EPSG:{epsg}");
+        assert_eq!(
+            model
+                .transformer_to(&CrsModel::WGS84)
+                .point(141.5, -31.5)
+                .unwrap(),
+            (141.5, -31.5)
+        );
+        assert!(
+            !model.compatible_for_metadata(&CrsModel::WGS84),
+            "EPSG:{epsg}"
+        );
+
+        // Independently tagged grid on the matching datum attaches without retagging.
+        let matching_grid = make_grid(expected_datum, 1e-4, -2e-4);
+        let shifted = model
+            .clone()
+            .with_shift_grid(Arc::clone(&matching_grid), GridFallback::Identity)
+            .unwrap();
+        assert!(!shifted.is_wgs84_degrees());
+        assert_eq!(shifted.epsg(), Some(epsg));
+        assert_eq!(shifted.datum_code(), Some(expected_datum));
+        assert!(!shifted.same_transform_as(&CrsModel::WGS84), "EPSG:{epsg}");
+        let (x, y) = shifted
+            .transformer_to(&CrsModel::WGS84)
+            .point(141.5, -31.5)
+            .unwrap();
+        assert!((x - (141.5 + 1e-4)).abs() < 1e-12);
+        assert!((y - (-31.5 - 2e-4)).abs() < 1e-12);
+
+        // Removing the grid preserves source datum identity.
+        let detached = shifted.without_shift_grid();
+        assert_eq!(detached.datum_code(), Some(expected_datum));
+        assert_eq!(detached.epsg(), Some(epsg));
+
+        // Attaching and detaching with a Helmert fallback keeps epsg() and datum_code() consistent.
+        let with_helmert_fb = model
+            .clone()
+            .with_shift_grid(
+                matching_grid,
+                GridFallback::Helmert(crate::HelmertTransform::NAD27_TO_WGS84),
+            )
+            .unwrap();
+        assert_eq!(with_helmert_fb.epsg(), Some(epsg));
+        assert_eq!(with_helmert_fb.datum_code(), Some(expected_datum));
+        let detached_fb = with_helmert_fb.without_shift_grid();
+        assert_eq!(detached_fb.epsg(), Some(epsg));
+        assert_eq!(detached_fb.datum_code(), Some(expected_datum));
+
+        // A WGS84-tagged grid must NOT attach to NAD83/GDA94/GDA2020.
+        let wgs_grid = make_grid(DatumCode::WGS84, 1e-4, 0.0);
+        let err = model
+            .with_shift_grid(wgs_grid, GridFallback::Identity)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CrsError::DatumMismatch {
+                    grid: DatumCode::WGS84,
+                    crs: Some(d)
+                } if d == expected_datum
+            ),
+            "EPSG:{epsg} rejected WGS84 grid with unexpected error: {err:?}"
+        );
+    }
+
+    // WGS84 (4326 and 4979) still canonicalize to CrsModel::WGS84 with DatumCode::WGS84.
+    for epsg in [4326u32, 4979] {
+        let model = CrsModel::from_epsg(epsg).unwrap();
+        assert_eq!(model, CrsModel::WGS84);
+        assert_eq!(model.datum_code(), Some(DatumCode::WGS84));
+    }
+}
