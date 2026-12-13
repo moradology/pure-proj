@@ -1398,3 +1398,21 @@ fn extract_params_propagates_malformed_proj4_extension() {
     assert!(err.contains("sweep"), "{err}");
     assert!(validate_wkt_against_model_with_ellipsoid(wkt, &CrsModel::WGS84, None).is_err());
 }
+
+#[test]
+fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
+    let model = CrsModel::from_epsg(3168).unwrap();
+    let wkt = r#"PROJCS["Kertau (RSO) / RSO Malaya (m)",GEOGCS["Kertau (RSO)",DATUM["Kertau_RSO",SPHEROID["Everest 1830 (RSO 1969)",6377295.664,300.8017]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Hotine_Oblique_Mercator"],PARAMETER["latitude_of_center",4],PARAMETER["longitude_of_center",102.25],PARAMETER["azimuth",323.0257905],PARAMETER["rectified_grid_angle",323.130102361111],PARAMETER["scale_factor",0.99984],PARAMETER["false_easting",804670.24],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","3168"]]"#;
+    assert_eq!(extract_epsg(wkt), Some(3168));
+    assert_eq!(
+        CrsModel::from_wkt(wkt).unwrap(),
+        (model.clone(), Some(3168))
+    );
+
+    let wrong = wkt.replace("102.25", "105.23644288274969");
+    let err = DeclaredCrs::from_wkt(&wrong)
+        .unwrap()
+        .validate_against(&model)
+        .unwrap_err();
+    assert!(matches!(err.kind(), MismatchKind::CentralMeridian { .. }));
+}
