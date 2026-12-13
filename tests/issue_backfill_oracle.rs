@@ -85,7 +85,6 @@ fn issue_65_laea_near_antipode_must_produce_finite_forward() {
 }
 
 #[test]
-#[ignore = "tracks #66: fixed step h >= 1.0 breaks radian-unit Geostationary local_frame"]
 fn issue_66_local_frame_must_succeed_for_radian_geostationary() {
     let h = 35_786_023.0;
     let geos = Geostationary::new(Ellipsoid::WGS84, h, -75.0, SweepAxis::X, 0.0, 0.0);
@@ -254,7 +253,6 @@ fn issue_78_shift_grid_inverse_must_fallback_to_shifted_subgrid() {
 }
 
 #[test]
-#[ignore = "tracks #79: Geostationary::min_limb_angle_rad uses asin(b/H) instead of ellipsoidal tangent atan2(b, sqrt(H^2 - a^2))"]
 fn issue_79_geostationary_min_limb_angle_must_match_ellipsoidal_tangent() {
     let h = 35_785_831.0;
     let geos = Geostationary::new(Ellipsoid::WGS84, h, 0.0, SweepAxis::X, 0.0, 0.0);

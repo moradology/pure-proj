@@ -28,9 +28,11 @@ pub struct LocalFrame {
 impl CrsModel {
     /// Local frame at grid point `(x, y)` (CRS native units).
     ///
-    /// The step is relative (`1e-7 * max(1, |x|, |y|)`), so it suits degree and metre CRSes alike;
-    /// longitude differences are wrapped across the antimeridian. Returns `None` if the point or
-    /// a neighbour fails to project, or the Jacobian is degenerate (for example at a pole).
+    /// Uses a `1e-5°` central step for degree-based CRSes (`Geographic` and `RotatedPole`), and
+    /// `max(1e-6 * max(|x|, |y|), 1 m / linear_unit)` for projected CRSes so both metre and
+    /// radian-unit projections (such as GOES-R Geostationary) use a ~1 m floor; longitude
+    /// differences are wrapped across the antimeridian. Returns `None` if the point or a neighbour
+    /// fails to project, or the Jacobian is degenerate (for example at a pole).
     pub fn local_frame(&self, x: f64, y: f64) -> Option<LocalFrame> {
         if !x.is_finite() || !y.is_finite() {
             return None;
@@ -40,11 +42,15 @@ impl CrsModel {
             (lon.is_finite() && lat.is_finite() && lat.abs() <= 90.0).then_some((lon, lat))
         };
         let (lon, lat) = ll(x, y)?;
-        let h = if self.is_geographic() {
+        let h = if self.has_latitude_axis() {
             1e-5_f64
         } else {
-            (1e-6 * x.abs().max(y.abs())).max(1.0)
+            let floor = 1.0 / self.linear_unit().metres();
+            (1e-6 * x.abs().max(y.abs())).max(floor)
         };
+        if !h.is_finite() || h == 0.0 {
+            return None;
+        }
         let diff = |a: (f64, f64), b: (f64, f64)| {
             (
                 wrap_delta_lon_deg(a.0 - b.0) / (2.0 * h),
@@ -175,5 +181,30 @@ mod tests {
                 "3031 {lon}"
             );
         }
+    }
+
+    #[test]
+    fn radian_geostationary_and_rotated_pole_local_frames() {
+        use crate::projections::{Geostationary, RotatedPole, SweepAxis};
+        use crate::{LinearUnit, Projection};
+
+        let h = 35_786_023.0;
+        let geos = Geostationary::new(Ellipsoid::WGS84, h, -75.0, SweepAxis::X, 0.0, 0.0);
+        let crs_m = CrsModel::new(Projection::Geostationary(geos));
+        let crs_rad = crs_m.clone().with_linear_unit(LinearUnit::new(h).unwrap());
+
+        let fm = crs_m.local_frame(0.0, 0.0).unwrap();
+        let fr = crs_rad.local_frame(0.0, 0.0).unwrap();
+        assert!((fr.lon_deg - fm.lon_deg).abs() < 1e-9);
+        assert!((fr.lat_deg - fm.lat_deg).abs() < 1e-9);
+        assert!((fr.meters_per_unit_x / (fm.meters_per_unit_x * h) - 1.0).abs() < 1e-6);
+        assert!((fr.meters_per_unit_y / (fm.meters_per_unit_y * h) - 1.0).abs() < 1e-6);
+
+        // RotatedPole near a rotated pole (within 1° of ±90°) must succeed with degree-scale step.
+        let rp = CrsModel::new(Projection::RotatedPole(RotatedPole::new(
+            39.25, -162.0, 0.0,
+        )));
+        let frp = rp.local_frame(0.0, 89.5).unwrap();
+        assert!(frp.meters_per_unit_x.is_finite() && frp.meters_per_unit_y.is_finite());
     }
 }

@@ -862,3 +862,17 @@ fn albers_inverse_guards_cone_apex_overshoot() {
     assert!((lon.to_degrees() - 10.0).abs() < 1e-9);
     assert!((lat.to_degrees() - 90.0).abs() < 1e-6);
 }
+
+#[test]
+fn geostationary_min_limb_angle_matches_limb_half_span_at_zero_offset() {
+    let h = 35_785_831.0;
+    for sweep in [SweepAxis::X, SweepAxis::Y] {
+        let geos = Geostationary::new(Ellipsoid::WGS84, h, 0.0, sweep, 0.0, 0.0);
+        let polar_span_rad = geos.limb_half_span(0.0, 1.0, geos.ab2) / h;
+        assert!(
+            (geos.min_limb_angle_rad() - polar_span_rad).abs() < 1e-15,
+            "{sweep:?}: min_limb={} vs limb_half_span={polar_span_rad}",
+            geos.min_limb_angle_rad()
+        );
+    }
+}
