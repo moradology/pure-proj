@@ -23,7 +23,10 @@
 
 use std::fmt;
 
-use crate::CrsError;
+use crate::claims::{
+    AngularUnit, ClaimsMeta, CrsClaims, CrsClaimsRef, ParameterKind, ScaleUnit,
+    classify_parameter_name, linear_to_metres_saturating,
+};
 use crate::crs::{CrsModel, Projection};
 use crate::datum::{
     DatumClass, ExpectedDatum, classify_datum_epsg, classify_datum_name, classify_geog_epsg,
@@ -31,6 +34,7 @@ use crate::datum::{
 };
 use crate::ellipsoid::{Ellipsoid, HelmertTransform, SweepAxis};
 use crate::epsg_def::{Method, unit_metres};
+use crate::{CrsError, LinearUnit};
 
 pub use crate::datum::{CfDatumDeclaration, resolve_cf_datum};
 
@@ -48,6 +52,8 @@ pub struct DeclaredCrs {
     pub kind: DeclaredKind,
     /// Datum, ellipsoid, `TOWGS84`, and prime meridian.
     pub datum: DeclaredDatum,
+    /// Internal normalized validation metadata (geographic angular unit, unit overflow).
+    pub(crate) claims: ClaimsMeta,
 }
 
 /// Kind of a [`DeclaredCrs`].
@@ -395,6 +401,15 @@ pub enum MismatchKind {
         /// Expected axis.
         expected: SweepAxis,
     },
+    /// Different or invalid geographic angular unit (radians per unit).
+    AngularUnit {
+        /// Declared radians per unit.
+        declared: f64,
+        /// Expected radians per unit (degrees = `π / 180`).
+        expected: f64,
+    },
+    /// A declared unit conversion overflowed finite floating-point range.
+    UnitOverflow,
 }
 
 impl CrsMismatch {
@@ -547,18 +562,31 @@ impl fmt::Display for CrsMismatch {
                 f,
                 "geostationary sweep axis {declared:?} contradicts {t} (expected {expected:?})"
             ),
+            MismatchKind::AngularUnit { declared, expected } => write!(
+                f,
+                "angular unit {declared} rad contradicts {t} (expected {expected} rad)"
+            ),
+            MismatchKind::UnitOverflow => {
+                write!(f, "unit conversion overflowed finite range for {t}")
+            }
         }
     }
 }
 
 impl std::error::Error for CrsMismatch {}
 
+/// `true` when `diff` is non-finite (`NaN`/`±inf`) or strictly exceeds `tol`.
+#[inline]
+fn exceeds_tol(diff: f64, tol: f64) -> bool {
+    !diff.is_finite() || diff > tol
+}
+
 fn towgs84_translation_is_large(t: &[f64; 7]) -> bool {
-    t[0].abs() > 10.0 || t[1].abs() > 10.0 || t[2].abs() > 10.0
+    exceeds_tol(t[0].abs(), 10.0) || exceeds_tol(t[1].abs(), 10.0) || exceeds_tol(t[2].abs(), 10.0)
 }
 
 fn towgs84_rotation_is_nonzero(t: &[f64; 7]) -> bool {
-    t[3..].iter().any(|v| v.abs() > 1e-6)
+    t[3..].iter().any(|v| exceeds_tol(v.abs(), 1e-6))
 }
 
 impl DeclaredCrs {
@@ -596,13 +624,14 @@ impl DeclaredCrs {
     ///
     /// # Errors
     ///
-    /// [`CrsError::Invalid`] when `value` is not a JSON object.
+    /// [`CrsError::Invalid`] when `value` is not a JSON object or contains malformed numeric
+    /// fields or unit conversion factors.
     #[cfg(feature = "projjson")]
     #[cfg_attr(docsrs, doc(cfg(feature = "projjson")))]
     pub fn from_projjson(value: &serde_json::Value) -> Result<Self, CrsError> {
-        crate::projjson::declared_from_projjson(value).ok_or_else(|| CrsError::Invalid {
+        crate::projjson::declared_from_projjson(value).map_err(|reason| CrsError::Invalid {
             input: crate::parse::truncate_for_error(&value.to_string()),
-            reason: "PROJJSON CRS must be a JSON object".into(),
+            reason,
         })
     }
 
@@ -614,12 +643,9 @@ impl DeclaredCrs {
         }
     }
 
+    #[cfg(test)]
     fn is_geographic(&self) -> Option<bool> {
-        match self.kind {
-            DeclaredKind::Unknown => None,
-            DeclaredKind::Geographic => Some(true),
-            DeclaredKind::Projected(_) => Some(false),
-        }
+        CrsClaimsRef::from_declared(self).is_geographic()
     }
 
     /// Check that every explicitly declared parameter agrees with `model`.
@@ -675,8 +701,9 @@ impl DeclaredCrs {
     }
 
     fn validate_expected(&self, expected: &ExpectedEpsgParams) -> Result<(), MismatchKind> {
-        let datum = &self.datum;
-        let proj = self.projection();
+        let claims = CrsClaimsRef::from_declared(self);
+        let datum = claims.datum;
+        let proj = claims.projection();
 
         // 0. Declared linear unit factor must be finite and strictly positive.
         if let Some(unit) = proj.and_then(|p| p.linear_unit_m)
@@ -686,7 +713,7 @@ impl DeclaredCrs {
         }
 
         // 1. Geographic vs projected CRS kind
-        if let Some(declared_geographic) = self.is_geographic()
+        if let Some(declared_geographic) = claims.is_geographic()
             && declared_geographic != expected.is_geographic
         {
             return Err(MismatchKind::Kind {
@@ -741,17 +768,18 @@ impl DeclaredCrs {
         if let (Some((wkt_a, wkt_rf)), Some((exp_a, exp_rf))) =
             (datum.ellipsoid, expected.ellipsoid)
         {
-            let sphere_ok =
-                (expected.allow_sphere && wkt_rf == 0.0 && (wkt_a - exp_a).abs() <= 1.0)
+            let sphere_ok = wkt_a.is_finite()
+                && wkt_rf.is_finite()
+                && ((expected.allow_sphere && wkt_rf == 0.0 && (wkt_a - exp_a).abs() <= 1.0)
                     || (expected.allow_earth_sphere
                         && wkt_rf == 0.0
-                        && Ellipsoid::is_earth_sphere_radius(wkt_a));
+                        && Ellipsoid::is_earth_sphere_radius(wkt_a)));
             if !sphere_ok {
-                let a_mismatch = (wkt_a - exp_a).abs() > 1.0;
+                let a_mismatch = exceeds_tol((wkt_a - exp_a).abs(), 1.0);
                 let rf_mismatch = if exp_rf == 0.0 {
                     wkt_rf != 0.0
                 } else {
-                    wkt_rf == 0.0 || (wkt_rf - exp_rf).abs() > 0.01
+                    wkt_rf == 0.0 || exceeds_tol((wkt_rf - exp_rf).abs(), 0.01)
                 };
                 if a_mismatch || rf_mismatch {
                     return Err(MismatchKind::Ellipsoid {
@@ -773,12 +801,32 @@ impl DeclaredCrs {
         // 6. Prime meridian
         if !expected.non_greenwich_pm_allowed
             && let Some(degrees) = datum.prime_meridian_deg
-            && degrees.abs() > 1e-6
+            && exceeds_tol(degrees.abs(), 1e-6)
         {
             return Err(MismatchKind::PrimeMeridian { degrees });
         }
 
+        // 6b. Geographic CRS coordinate angular unit: all geographic `CrsModel`s operate in
+        // degrees, so non-degree or overflowing geographic angular units (e.g. radians, grads,
+        // `1e308`) contradict a degree-based geographic target.
+        if expected.is_geographic
+            && let Some(rad_per_unit) = claims.meta.geographic_angular_unit_rad
+        {
+            let exp_rad = AngularUnit::DEGREE.radians();
+            let ok =
+                AngularUnit::from_radians(rad_per_unit).is_some_and(AngularUnit::matches_degrees);
+            if !ok {
+                return Err(MismatchKind::AngularUnit {
+                    declared: rad_per_unit,
+                    expected: exp_rad,
+                });
+            }
+        }
+
         let Some(proj) = proj else {
+            if claims.meta.unit_overflow {
+                return Err(MismatchKind::UnitOverflow);
+            }
             return Ok(());
         };
 
@@ -795,7 +843,7 @@ impl DeclaredCrs {
 
         // 8. Linear unit
         if let (Some(declared), Some(exp)) = (proj.linear_unit_m, expected.linear_unit_m)
-            && (declared - exp).abs() / exp > 1e-6
+            && exceeds_tol((declared - exp).abs() / exp, 1e-6)
         {
             return Err(MismatchKind::LinearUnit {
                 declared,
@@ -804,11 +852,13 @@ impl DeclaredCrs {
         }
 
         // 9. Central meridian (skipped when a non-Greenwich prime meridian applies)
-        let has_non_zero_pm = datum.prime_meridian_deg.is_some_and(|v| v.abs() > 1e-6);
+        let has_non_zero_pm = datum
+            .prime_meridian_deg
+            .is_some_and(|v| exceeds_tol(v.abs(), 1e-6));
         if !expected.non_greenwich_pm_allowed
             && !has_non_zero_pm
             && let (Some(declared), Some(exp)) = (proj.lon0_deg, expected.lon0_deg)
-            && angular_diff_deg(declared, exp) > 1e-3
+            && exceeds_tol(angular_diff_deg(declared, exp), 1e-3)
         {
             return Err(MismatchKind::CentralMeridian {
                 declared,
@@ -821,22 +871,22 @@ impl DeclaredCrs {
             if expected.method == Some(ExpectedMethod::PolarStereographic) {
                 // Polar Stereographic WKT1 often writes lat_ts (e.g. ±71°) in latitude_of_origin
                 // instead of ±90°; check hemisphere first, then validate against ±90° or lat_ts.
-                if (declared >= 0.0) != (exp >= 0.0) {
+                if !declared.is_finite() || (declared >= 0.0) != (exp >= 0.0) {
                     return Err(MismatchKind::Hemisphere {
                         declared,
                         expected_north: exp >= 0.0,
                     });
                 }
                 if let Some((lat_ts, _)) = expected.standard_parallels
-                    && (declared - exp).abs() > 1e-3
-                    && (declared - lat_ts).abs() > 1e-3
+                    && exceeds_tol((declared - exp).abs(), 1e-3)
+                    && exceeds_tol((declared - lat_ts).abs(), 1e-3)
                 {
                     return Err(MismatchKind::LatitudeOfOrigin {
                         declared,
                         expected: exp,
                     });
                 }
-            } else if (declared - exp).abs() > 1e-3 {
+            } else if exceeds_tol((declared - exp).abs(), 1e-3) {
                 return Err(MismatchKind::LatitudeOfOrigin {
                     declared,
                     expected: exp,
@@ -846,7 +896,7 @@ impl DeclaredCrs {
 
         // 11. Scale factor
         if let (Some(declared), Some(exp)) = (proj.k0, expected.k0)
-            && (declared - exp).abs() > 1e-5
+            && exceeds_tol((declared - exp).abs(), 1e-5)
         {
             return Err(MismatchKind::ScaleFactor {
                 declared,
@@ -888,7 +938,7 @@ impl DeclaredCrs {
 
         // 13. False easting & false northing (compared in metres)
         if let (Some(declared), Some(exp)) = (proj.false_easting_m, expected.false_easting_m)
-            && (declared - exp).abs() > 1.0
+            && exceeds_tol((declared - exp).abs(), 1.0)
         {
             return Err(MismatchKind::FalseEasting {
                 declared,
@@ -896,7 +946,7 @@ impl DeclaredCrs {
             });
         }
         if let (Some(declared), Some(exp)) = (proj.false_northing_m, expected.false_northing_m)
-            && (declared - exp).abs() > 1.0
+            && exceeds_tol((declared - exp).abs(), 1.0)
         {
             return Err(MismatchKind::FalseNorthing {
                 declared,
@@ -906,7 +956,7 @@ impl DeclaredCrs {
 
         // 14. Geostationary satellite height & sweep axis
         if let (Some(declared), Some(exp)) = (proj.satellite_height_m, expected.satellite_height_m)
-            && (declared - exp).abs() > 1.0
+            && exceeds_tol((declared - exp).abs(), 1.0)
         {
             return Err(MismatchKind::SatelliteHeight {
                 declared,
@@ -920,6 +970,10 @@ impl DeclaredCrs {
                 declared,
                 expected: exp,
             });
+        }
+
+        if claims.meta.unit_overflow {
+            return Err(MismatchKind::UnitOverflow);
         }
 
         Ok(())
@@ -953,6 +1007,9 @@ fn declared_base_geog_datum(code: u32) -> Option<DatumClass> {
 }
 
 fn angular_diff_deg(a: f64, b: f64) -> f64 {
+    if !a.is_finite() || !b.is_finite() || a.abs() > 1e12 || b.abs() > 1e12 {
+        return f64::INFINITY;
+    }
     let mut d = (a - b) % 360.0;
     if d > 180.0 {
         d -= 360.0;
@@ -2440,11 +2497,29 @@ pub(crate) fn parse_wkt_typed(wkt: &str) -> PResult<WktNode<'_>> {
     Ok(root)
 }
 
+fn extract_wkt_angular_unit(node: &WktNode<'_>) -> Option<AngularUnit> {
+    node.unit_factor()
+        .and_then(AngularUnit::from_radians)
+        .or_else(|| node.first_str().and_then(AngularUnit::from_name))
+}
+
+fn extract_wkt_linear_unit(node: &WktNode<'_>) -> Option<LinearUnit> {
+    node.unit_factor()
+        .and_then(LinearUnit::new)
+        .or_else(|| node.first_str().and_then(LinearUnit::from_name))
+}
+
+fn extract_wkt_scale_unit(node: &WktNode<'_>) -> Option<ScaleUnit> {
+    node.unit_factor()
+        .and_then(ScaleUnit::from_factor)
+        .or_else(|| node.first_str().and_then(ScaleUnit::from_name))
+}
+
 impl DeclaredCrs {
     pub(crate) fn from_wkt_node(root: &WktNode<'_>) -> PResult<Self> {
-        let mut out = Self {
+        let mut claims = CrsClaims {
             epsg: root.top_level_epsg_code().map(u32::from),
-            ..Self::default()
+            ..CrsClaims::default()
         };
 
         let (is_proj, is_geog) = match classify_wkt_root_keyword(root.keyword) {
@@ -2459,7 +2534,7 @@ impl DeclaredCrs {
             Some(WktRootKind::OtherCrs) | None => (false, false),
         };
         if !is_proj && !is_geog {
-            return Ok(out);
+            return Ok(claims.into_declared());
         }
         let mut proj = DeclaredProjection::default();
 
@@ -2476,33 +2551,61 @@ impl DeclaredCrs {
             ])
         };
 
-        let mut geog_angle_to_deg = 1.0_f64;
+        let mut geog_angle_unit = AngularUnit::DEGREE;
 
         if let Some(geog) = geog_node {
             if is_proj {
                 proj.base_geog_epsg = geog.epsg_code().map(u32::from);
             }
-            if let Some(u) = geog.find_child(&["UNIT", "ANGLEUNIT"])
-                && let Some(rad_per_unit) = u.unit_factor()
-                && rad_per_unit > 0.0
-            {
-                geog_angle_to_deg = rad_per_unit.to_degrees();
+            let declared_geog_unit = geog
+                .find_child(&["UNIT", "ANGLEUNIT"])
+                .and_then(extract_wkt_angular_unit)
+                .or_else(|| {
+                    // WKT2: ANGLEUNIT may live on CS[...] or AXIS[...] children.
+                    // Prefer any non-degree axis unit if axes disagree, otherwise the first found.
+                    let mut found: Option<AngularUnit> = None;
+                    for child in geog.children() {
+                        if (child.keyword.eq_ignore_ascii_case("CS")
+                            || child.keyword.eq_ignore_ascii_case("AXIS"))
+                            && let Some(u) = child
+                                .find_child(&["ANGLEUNIT"])
+                                .and_then(extract_wkt_angular_unit)
+                        {
+                            if !u.matches_degrees() {
+                                return Some(u);
+                            }
+                            if found.is_none() {
+                                found = Some(u);
+                            }
+                        }
+                    }
+                    found
+                });
+            if let Some(u) = declared_geog_unit {
+                geog_angle_unit = u;
+                if is_geog {
+                    claims.meta.geographic_angular_unit_rad = Some(u.radians());
+                }
             }
             if let Some(datum) = geog.find_child(&["DATUM", "ENSEMBLE", "TRF"]) {
                 if let Some(name) = datum.first_str() {
-                    out.datum.name = Some(name.to_string());
+                    claims.datum.name = Some(name.to_string());
                 }
-                out.datum.epsg = datum.epsg_code().map(u32::from);
+                claims.datum.epsg = datum.epsg_code().map(u32::from);
                 if let Some(ellip) = datum.find_child(&["SPHEROID", "ELLIPSOID"]) {
                     if let Some(ename) = ellip.first_str() {
-                        out.datum.ellipsoid_name = Some(ename.to_string());
+                        claims.datum.ellipsoid_name = Some(ename.to_string());
                     }
                     if let (Some(a), Some(rf)) = (ellip.arg_f64(1), ellip.arg_f64(2)) {
-                        let a_scale = ellip
+                        let a_unit = ellip
                             .find_child(&["LENGTHUNIT", "UNIT"])
-                            .and_then(|u| u.unit_factor())
-                            .unwrap_or(1.0);
-                        out.datum.ellipsoid = Some((a * a_scale, rf));
+                            .and_then(extract_wkt_linear_unit)
+                            .unwrap_or(LinearUnit::METRE);
+                        let (a_m, ov) = linear_to_metres_saturating(a, a_unit);
+                        if ov {
+                            claims.meta.unit_overflow = true;
+                        }
+                        claims.datum.ellipsoid = Some((a_m, rf));
                     }
                 }
                 if let Some(tw) = datum.find_child(&["TOWGS84"])
@@ -2510,18 +2613,17 @@ impl DeclaredCrs {
                         (tw.arg_f64(0), tw.arg_f64(1), tw.arg_f64(2))
                 {
                     let r = |i| tw.arg_f64(i).unwrap_or(0.0);
-                    out.datum.towgs84 = Some([dx, dy, dz, r(3), r(4), r(5), r(6)]);
+                    claims.datum.towgs84 = Some([dx, dy, dz, r(3), r(4), r(5), r(6)]);
                 }
             }
             if let Some(pm) = geog.find_child(&["PRIMEM"])
                 && let Some(val) = pm.arg_f64(1)
             {
-                let scale_to_deg = if let Some(deg) = pm
+                let pm_unit = if let Some(u) = pm
                     .find_child(&["ANGLEUNIT", "UNIT"])
-                    .and_then(|u| u.unit_factor())
-                    .map(|r| r.to_degrees())
+                    .and_then(extract_wkt_angular_unit)
                 {
-                    deg
+                    u
                 } else {
                     // GDAL and ESRI WKT1 (and unitless WKT2 PRIMEM) emit the Paris meridian in
                     // degrees (2.33722917°) inside grad-based geographic CRSs (EPSG:4807/4810/
@@ -2532,22 +2634,23 @@ impl DeclaredCrs {
                         .first_str()
                         .is_some_and(|n| n.eq_ignore_ascii_case("Paris"))
                         || pm.epsg_code() == Some(8903);
-                    if is_paris
-                        && (geog_angle_to_deg - 0.9).abs() < 1e-6
-                        && (val - 2.337_229_17).abs() < 1e-4
-                    {
-                        1.0
+                    if is_paris && geog_angle_unit.is_grad() && (val - 2.337_229_17).abs() < 1e-4 {
+                        AngularUnit::DEGREE
                     } else {
-                        geog_angle_to_deg
+                        geog_angle_unit
                     }
                 };
-                out.datum.prime_meridian_deg = Some(val * scale_to_deg);
+                let (pm_deg, ov) = pm_unit.to_degrees_saturating(val);
+                if ov {
+                    claims.meta.unit_overflow = true;
+                }
+                claims.datum.prime_meridian_deg = Some(pm_deg);
             }
         }
 
         if !is_proj {
-            out.kind = DeclaredKind::Geographic;
-            return Ok(out);
+            claims.kind = DeclaredKind::Geographic;
+            return Ok(claims.into_declared());
         }
 
         // Projected linear unit: direct UNIT/LENGTHUNIT child of PROJCS/PROJCRS, or AXIS/CS
@@ -2567,7 +2670,10 @@ impl DeclaredCrs {
                     })
             });
 
-        let crs_unit_m = proj.linear_unit_m.unwrap_or(1.0);
+        let crs_unit = proj
+            .linear_unit_m
+            .and_then(LinearUnit::new)
+            .unwrap_or(LinearUnit::METRE);
 
         // WKT1: direct PROJECTION[...] and PARAMETER[...] children of PROJCS.
         if let Some(p) = root.find_child(&["PROJECTION"])
@@ -2577,7 +2683,13 @@ impl DeclaredCrs {
         }
         for child in root.children() {
             if child.keyword.eq_ignore_ascii_case("PARAMETER") {
-                apply_wkt_parameter(child, geog_angle_to_deg, crs_unit_m, &mut proj);
+                apply_wkt_parameter(
+                    child,
+                    geog_angle_unit,
+                    crs_unit,
+                    &mut proj,
+                    &mut claims.meta,
+                );
             }
         }
 
@@ -2590,7 +2702,13 @@ impl DeclaredCrs {
             }
             for child in conv.children() {
                 if child.keyword.eq_ignore_ascii_case("PARAMETER") {
-                    apply_wkt_parameter(child, 1.0, crs_unit_m, &mut proj);
+                    apply_wkt_parameter(
+                        child,
+                        AngularUnit::DEGREE,
+                        crs_unit,
+                        &mut proj,
+                        &mut claims.meta,
+                    );
                 }
             }
         }
@@ -2609,16 +2727,17 @@ impl DeclaredCrs {
             };
         proj.sweep_axis = method_sweep.or(ext_sweep).or(opt_sweep);
 
-        out.kind = DeclaredKind::Projected(proj);
-        Ok(out)
+        claims.kind = DeclaredKind::Projected(proj);
+        Ok(claims.into_declared())
     }
 }
 
 fn apply_wkt_parameter(
     param: &WktNode<'_>,
-    default_angle_to_deg: f64,
-    default_len_to_m: f64,
+    default_angle_unit: AngularUnit,
+    default_len_unit: LinearUnit,
     out: &mut DeclaredProjection,
+    meta: &mut ClaimsMeta,
 ) {
     let Some(name) = param.first_str() else {
         return;
@@ -2627,20 +2746,46 @@ fn apply_wkt_parameter(
         return;
     };
     let norm = normalize_label(name);
-    let angle_scale = param
-        .find_child(&["ANGLEUNIT", "UNIT"])
-        .and_then(|u| u.unit_factor())
-        .map(|r| r.to_degrees())
-        .unwrap_or(default_angle_to_deg);
-    let len_scale = param
-        .find_child(&["LENGTHUNIT", "UNIT"])
-        .and_then(|u| u.unit_factor())
-        .unwrap_or(default_len_to_m);
-    let scale = param
-        .find_child(&["SCALEUNIT"])
-        .and_then(|u| u.unit_factor())
-        .unwrap_or(1.0);
-    out.apply_named_parameter(&norm, raw_val * scale, angle_scale, len_scale);
+    let Some(kind) = classify_parameter_name(&norm) else {
+        return;
+    };
+    let (angle_unit, linear_unit, scale_unit) = match kind {
+        ParameterKind::Lon0
+        | ParameterKind::Lat0
+        | ParameterKind::StdParallel1
+        | ParameterKind::StdParallel2 => {
+            let au = param
+                .find_child(&["ANGLEUNIT", "UNIT"])
+                .and_then(extract_wkt_angular_unit)
+                .unwrap_or(default_angle_unit);
+            (au, default_len_unit, ScaleUnit::UNITY)
+        }
+        ParameterKind::ScaleFactor => {
+            let su = param
+                .find_child(&["SCALEUNIT", "UNIT"])
+                .and_then(extract_wkt_scale_unit)
+                .unwrap_or(ScaleUnit::UNITY);
+            (default_angle_unit, default_len_unit, su)
+        }
+        ParameterKind::FalseEasting
+        | ParameterKind::FalseNorthing
+        | ParameterKind::SatelliteHeight => {
+            let lu = param
+                .find_child(&["LENGTHUNIT", "UNIT"])
+                .and_then(extract_wkt_linear_unit)
+                .unwrap_or(default_len_unit);
+            (default_angle_unit, lu, ScaleUnit::UNITY)
+        }
+    };
+    CrsClaims::apply_parameter(
+        out,
+        meta,
+        kind,
+        raw_val,
+        angle_unit,
+        linear_unit,
+        scale_unit,
+    );
 }
 
 /// String-error shims over the typed API, kept so the validation tests read like the cases
