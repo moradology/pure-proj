@@ -322,6 +322,9 @@ impl LambertConformalConic {
     /// Returns `(f64::NAN, f64::NAN)` at the opposite pole singularity or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         // Reject the opposite pole where tan(pi/4 - lat/2) overflows to ~1e16 in f64 instead of inf.
         if (self.n > 0.0 && lat_rad <= -std::f64::consts::FRAC_PI_2 + 1e-12)
             || (self.n < 0.0 && lat_rad >= std::f64::consts::FRAC_PI_2 - 1e-12)
@@ -353,6 +356,9 @@ impl LambertConformalConic {
     /// Returns `(f64::NAN, f64::NAN)` outside the cone's angular domain or for non-finite inputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
         let sign = if self.n >= 0.0 { 1.0 } else { -1.0 };
@@ -469,6 +475,9 @@ impl PolarStereographic {
     /// Returns `(f64::NAN, f64::NAN)` at the opposite pole singularity or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let sign = if self.south { -1.0 } else { 1.0 };
         let phi = sign * lat_rad;
         // Reject the opposite pole where tan(pi/4 - phi/2) overflows to ~1e16 in f64 instead of inf.
@@ -489,6 +498,9 @@ impl PolarStereographic {
     /// Non-finite inputs produce non-finite outputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dx = (easting - self.false_easting) * self.unit;
         let dy = (northing - self.false_northing) * self.unit;
         let rho = (dx * dx + dy * dy).sqrt();
@@ -590,16 +602,22 @@ impl Mercator {
     /// Returns non-finite coordinates at the poles or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 
     /// Inverse ellipsoidal Mercator projection: `(x, y)` in CRS linear units -> geodetic
     /// `(lon, lat)` in **radians**.
     ///
-    /// Returns `(f64::NAN, f64::NAN)` outside `|Δlon| <= π` or for non-finite `x`; infinite `y`
-    /// clamps latitude to `±π/2` via `inverse_isometric_lat`.
+    /// Returns `(f64::NAN, f64::NAN)` outside `|Δlon| <= π`, for non-finite `x`, or for `NaN` `y`;
+    /// infinite `y` with finite `x` clamps latitude to `±π/2` via `inverse_isometric_lat`.
     #[inline(always)]
     pub fn inverse(&self, x: f64, y: f64) -> (f64, f64) {
+        if !x.is_finite() || y.is_nan() {
+            return (f64::NAN, f64::NAN);
+        }
         let dlon = (x - self.false_easting) * self.unit / self.ak;
         if dlon.abs() > std::f64::consts::PI + 1e-9 {
             return (f64::NAN, f64::NAN);

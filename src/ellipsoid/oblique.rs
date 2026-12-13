@@ -130,6 +130,9 @@ impl ObliqueStereographic {
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
     pub fn inverse(&self, x: f64, y: f64) -> (f64, f64) {
+        if !x.is_finite() || !y.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dx = (x - self.false_easting) * self.unit;
         let dy = (y - self.false_northing) * self.unit;
         let rho = dx.hypot(dy);
@@ -226,7 +229,10 @@ impl SwissObliqueMercator {
     /// Returns `(f64::NAN, f64::NAN)` at the poles or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
-        if lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9
+        {
             return (f64::NAN, f64::NAN);
         }
         let sin_lat = lat_rad.sin();
@@ -257,6 +263,9 @@ impl SwissObliqueMercator {
     /// Returns `(f64::NAN, f64::NAN)` outside `|l_rot| <= π` or for non-finite inputs.
     #[inline(always)]
     pub fn inverse(&self, x: f64, y: f64) -> (f64, f64) {
+        if !x.is_finite() || !y.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let l_rot = (x - self.false_easting) * self.unit / self.r;
         if l_rot.abs() > std::f64::consts::PI + 1e-9 {
             return (f64::NAN, f64::NAN);

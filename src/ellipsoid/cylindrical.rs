@@ -104,6 +104,9 @@ impl Equirectangular {
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 

@@ -790,3 +790,37 @@ fn oblique_stereographic_forward_handles_poles_and_near_poles() {
     let (_, rlat) = rd.inverse(nx, ny);
     assert!((rlat.to_degrees() - 90.0).abs() < 1e-6);
 }
+
+#[test]
+fn non_finite_inputs_never_produce_finite_coordinates() {
+    let w = Ellipsoid::WGS84;
+    let aea = AlbersEqualArea::new(w, 29.5, 45.5, 23.0, -96.0, 0.0, 0.0);
+    let (x, y) = aea.forward(0.0, f64::NAN);
+    assert!(x.is_nan() && y.is_nan());
+
+    let laea_pol = LambertAzimuthalEqualArea::new(w, 90.0, 0.0, 0.0, 0.0);
+    let (x, y) = laea_pol.forward(0.0, f64::NAN);
+    assert!(x.is_nan() && y.is_nan());
+
+    let lcc = LambertConformalConic::new_2sp(w, 33.0, 45.0, 39.0, -96.0, 0.0, 0.0);
+    let (x, y) = lcc.forward(0.0, f64::INFINITY);
+    assert!(x.is_nan() && y.is_nan());
+
+    let ps = PolarStereographic::new(w, 70.0, -45.0, 0.0, 0.0);
+    let (lo, la) = ps.inverse(f64::INFINITY, 0.0);
+    assert!(lo.is_nan() && la.is_nan());
+
+    let sinu = Sinusoidal::new(w, 0.0, 0.0, 0.0);
+    let (_, pole_y) = sinu.forward(0.0, std::f64::consts::FRAC_PI_2);
+    let (lo, la) = sinu.inverse(f64::NAN, pole_y);
+    assert!(lo.is_nan() && la.is_nan());
+
+    let sterea =
+        ObliqueStereographic::new(w, 52.156_16, 5.387_64, 0.999_907_9, 155_000.0, 463_000.0);
+    let (lo, la) = sterea.inverse(f64::INFINITY, 0.0);
+    assert!(lo.is_nan() && la.is_nan());
+
+    let som = SwissObliqueMercator::new(w, 46.952_41, 7.439_58, 2_600_000.0, 1_200_000.0);
+    let (lo, la) = som.inverse(0.0, f64::INFINITY);
+    assert!(lo.is_nan() && la.is_nan());
+}

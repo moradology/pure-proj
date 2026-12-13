@@ -82,6 +82,9 @@ impl AlbersEqualArea {
     /// domain.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let q = authalic_q(self.e, self.e2, lat_rad.sin());
         let rho = self.a * (self.c - self.n * q).max(0.0).sqrt() / self.n;
         let theta = self.n * wrap_dlon(lon_rad - self.lon0);
@@ -207,6 +210,9 @@ impl LambertAzimuthalEqualArea {
     /// Returns `(f64::NAN, f64::NAN)` at the antipodal point or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dlon = wrap_dlon(lon_rad - self.lon0);
         let (sin_l, cos_l) = dlon.sin_cos();
         let (x, y) = match self.pole {
@@ -259,6 +265,9 @@ impl LambertAzimuthalEqualArea {
     /// non-finite inputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let x = (easting - self.false_easting) * self.unit / self.a;
         let y = (northing - self.false_northing) * self.unit / self.a;
         if self.pole != 0 {
@@ -284,10 +293,10 @@ impl LambertAzimuthalEqualArea {
             return (self.lon0, self.lat0);
         }
         let half = 0.5 * rho / self.rq;
-        if half > 1.0 {
+        if !half.is_finite() || half > 1.0 + 1e-12 {
             return (f64::NAN, f64::NAN);
         }
-        let ce = 2.0 * half.asin();
+        let ce = 2.0 * half.min(1.0).asin();
         let (sin_ce, cos_ce) = ce.sin_cos();
         let sin_b = cos_ce * self.sin_b1 + yd * sin_ce * self.cos_b1 / rho;
         let lon = (xd * sin_ce).atan2(rho * self.cos_b1 * cos_ce - yd * self.sin_b1 * sin_ce);
@@ -369,6 +378,9 @@ impl CylindricalEqualArea {
     /// Non-finite inputs produce non-finite outputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
+        if !lon_rad.is_finite() || !lat_rad.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         (self.forward_x(lon_rad), self.forward_y(lat_rad))
     }
 
@@ -379,6 +391,9 @@ impl CylindricalEqualArea {
     /// inputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let x = (easting - self.false_easting) * self.unit;
         let y = (northing - self.false_northing) * self.unit;
         let dlon = x / (self.a * self.k0);
