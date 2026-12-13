@@ -222,8 +222,8 @@ fn seeded_200_cubic_gcp_inversion_sweep() {
         let (x, y) = poly.pixel_to_crs(col, row);
         let (pc, pr) = poly.crs_to_pixel(x, y);
         let err_px = (pc - col).hypot(pr - row);
-        let max_err = err_px.max(fit.residual_px());
-        if !(max_err.is_finite() && max_err < 1e-9) {
+        let residual_px = fit.residual_px();
+        if !(err_px.is_finite() && err_px < 1e-9 && residual_px.is_finite() && residual_px < 1e-9) {
             failures.push(format!(
                 "case {i}: col={col:.2}, row={row:.2}, c8_y={c8_y:.3}, err_px={err_px:.3e}, fit_residual_px={:.3e}",
                 fit.residual_px()
@@ -242,4 +242,28 @@ fn seeded_200_cubic_gcp_inversion_sweep() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// Regression oracle for #91: strictly invertible cubic warp (`det(J) >= 0.00049975 > 0`
+/// everywhere on `[-1, 1]^2`) where 8 backtracking trials (`1 .. 1/128`) fail with a 160 px
+/// error while trial 9 (`1/256`) converges to machine precision.
+#[test]
+#[ignore = "tracks #91: 8 Newton backtracking trials fail on strictly invertible cubic"]
+fn strictly_monotone_cubic_requires_deeper_backtracking_91() {
+    let warp = |u: f64, v: f64| {
+        (
+            1000.0 * u,
+            1000.0 * (v + 2.0 * u * v * v + 1.334 * v * v * v),
+        )
+    };
+    let tps = build_grid_tiepoints(warp);
+    let fit = fit_gcps(&tps, false).expect("invertible cubic fit");
+    let poly = fit.poly().expect("cubic warp must select GcpPoly");
+    assert_eq!(poly.order(), 3);
+    assert!(fit.residual_px() < 1e-7);
+
+    let (x, y) = warp(-1.0, 0.175);
+    let (col, row) = poly.crs_to_pixel(x, y);
+    let err = col.hypot(row - 587.5);
+    assert!(err < 1e-7, "expected (0, 587.5), got ({col}, {row}), err={err}");
 }
