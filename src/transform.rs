@@ -224,7 +224,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         } else {
             16
         };
-        let jump_threshold = if dst.is_geographic() {
+        let jump_threshold = if dst.has_latitude_axis() {
             180.0
         } else if dst.is_web_mercator() {
             ORIGIN_SHIFT
@@ -292,7 +292,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         }
 
         if acc.crosses_seam {
-            if dst.is_geographic() {
+            if dst.has_latitude_axis() {
                 acc.min_x = -180.0;
                 acc.max_x = 180.0;
             } else if dst.is_web_mercator() {
@@ -343,15 +343,22 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             }
         }
 
-        // A geographic bbox touching a pole (`±90°`) has pole-edge samples rejected by
-        // `Transformer::point` when targeting Web Mercator; ensure the vertical extent still
-        // reaches at least the WebMercatorQuad tile edge (`±ORIGIN_SHIFT`).
-        if src.is_geographic() && dst.is_web_mercator() && acc.is_valid() {
-            if y1 == 90.0 {
-                acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
+        // A geographic bbox touching or extending past a pole (`±90°`) has pole-edge and
+        // out-of-range samples rejected by `Transformer::point` when targeting Web Mercator;
+        // ensure the vertical extent still reaches at least the WebMercatorQuad tile edge
+        // (`±ORIGIN_SHIFT`).
+        if src.is_geographic() && dst.is_web_mercator() {
+            if !acc.is_valid() && y0 <= -90.0 && y1 >= 90.0 {
+                acc.push_point(self.point(x0, 0.0).ok());
+                acc.push_point(self.point(x1, 0.0).ok());
             }
-            if y0 == -90.0 {
-                acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
+            if acc.is_valid() {
+                if y1 >= 90.0 {
+                    acc.max_y = acc.max_y.max(ORIGIN_SHIFT);
+                }
+                if y0 <= -90.0 {
+                    acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
+                }
             }
         }
 

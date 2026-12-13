@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::edge_bounds::{EdgeBoundsAcc, walk_edge_bounds};
+use crate::edge_bounds::{EdgeBoundsAcc, GeoBoundsAcc, PolylineBoundsAcc};
 use crate::ellipsoid::{
     AlbersEqualArea, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular, Geostationary,
     HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams, InverseFailure, Krovak,
@@ -1113,17 +1113,12 @@ impl CrsModel {
         let Some(poly) = gcp_poly else {
             return self.wgs84_bounds_affine(pixel_to_crs, width, height);
         };
-        let acc = walk_edge_bounds(
-            f64::from(width),
-            f64::from(height),
-            16,
-            f64::INFINITY,
-            |col, row| {
-                let (sx, sy) = poly.pixel_to_crs(col, row);
-                Some(self.to_lonlat_deg(sx, sy))
-            },
-        );
-        match GeoBounds::from_acc(&acc) {
+        let mut acc = GeoBoundsAcc::new();
+        acc.walk_edges(f64::from(width), f64::from(height), 16, |col, row| {
+            let (sx, sy) = poly.pixel_to_crs(col, row);
+            Some(self.to_lonlat_deg(sx, sy))
+        });
+        match acc.finish() {
             Some(b) => b,
             None => self.wgs84_bounds_affine(pixel_to_crs, width, height),
         }
@@ -1181,23 +1176,14 @@ impl CrsModel {
             8
         };
 
-        // Center shifted samples on the raster so crossing either side of the
-        // antimeridian keeps the footprint contiguous, even with datum drift.
         let domain = self.lon_domain(pixel_to_crs, width);
-        let recenter = self.is_geographic() && domain != LonDomain::Unwrapped;
-        let lon_center = recenter
-            .then(|| 0.5 * (pixel_to_crs.forward(0.0, 0.0).0 + pixel_to_crs.forward(w, 0.0).0));
         let sample_pt = |col: f64, row: f64| -> Option<(f64, f64)> {
             let (sx, sy) = pixel_to_crs.forward(col, row);
-            let (lon, lat) = self.to_lonlat_deg(sx, sy);
-            let lon = match lon_center {
-                Some(c) if lon.is_finite() => c + (lon - c + 180.0).rem_euclid(360.0) - 180.0,
-                _ => lon,
-            };
-            Some((lon, lat))
+            Some(self.to_lonlat_deg(sx, sy))
         };
 
-        let mut acc = walk_edge_bounds(w, h, steps, 180.0, sample_pt);
+        let mut acc = GeoBoundsAcc::new();
+        acc.walk_edges(w, h, steps, sample_pt);
 
         // For rotated/sheared lobe-bounded projections, intersect the 4-corner CRS bbox and
         // symmetry axes with the projection footprint and filter samples back to the raster.
@@ -1229,24 +1215,18 @@ impl CrsModel {
             });
         }
 
-        if acc.crosses_seam {
-            acc.min_x = -180.0;
-            acc.max_x = 180.0;
-        }
-
         // A raster enclosing a pole spans all longitudes for polar/azimuthal projections; for
         // cylindrical/pseudocylindrical ones the pole is a line, so only latitude extends.
         let (north_pole, south_pole) = self.poles_inside_raster(pixel_to_crs, w, h, true);
         if north_pole || south_pole {
             if !self.has_line_poles() {
-                acc.min_x = -180.0;
-                acc.max_x = 180.0;
+                acc.force_globe_lon();
             }
             if north_pole {
-                acc.max_y = 90.0;
+                acc.include_lat(90.0);
             }
             if south_pole {
-                acc.min_y = -90.0;
+                acc.include_lat(-90.0);
             }
         }
 
@@ -1258,10 +1238,10 @@ impl CrsModel {
                 }
             }
         }
-        let Some(mut out) = GeoBounds::from_acc(&acc) else {
+        let Some(mut out) = acc.finish() else {
             return GeoBounds::WORLD;
         };
-        if self.is_geographic() && domain.is_global() && acc.max_x - acc.min_x >= 359.0 {
+        if self.is_geographic() && domain.is_global() && out.lon.width() >= 359.0 {
             out.lon = LonSpan::GLOBE;
         }
         out
@@ -1313,7 +1293,7 @@ impl CrsModel {
     /// Clip horizontal and vertical sections of a symmetric projection footprint to the box.
     pub(crate) fn sample_lobe_bounds(
         &self,
-        acc: &mut EdgeBoundsAcc,
+        acc: &mut impl PolylineBoundsAcc,
         bounds: [f64; 4],
         project: impl Fn(f64, f64) -> Option<(f64, f64)>,
     ) {
@@ -1724,7 +1704,7 @@ impl EpsgDef {
 }
 
 fn sample_lobe_sections(
-    acc: &mut EdgeBoundsAcc,
+    acc: &mut impl PolylineBoundsAcc,
     [x0, y0, x1, y1]: [f64; 4],
     (cx, cy): (f64, f64),
     half_width: impl Fn(f64) -> f64,
@@ -1748,12 +1728,12 @@ fn sample_lobe_sections(
     };
     for y in [y0, cy.clamp(y0, y1), y1] {
         if let Some(xs) = clip(x0, x1, cx, half_width(y - cy)) {
-            acc.walk_polyline(xs.map(|x| (x, y)), &project);
+            acc.walk_polyline_with(xs.map(|x| (x, y)), &project);
         }
     }
     for x in [x0, cx.clamp(x0, x1), x1] {
         if let Some(ys) = clip(y0, y1, cy, half_height(x - cx)) {
-            acc.walk_polyline(ys.map(|y| (x, y)), &project);
+            acc.walk_polyline_with(ys.map(|y| (x, y)), &project);
         }
     }
 }

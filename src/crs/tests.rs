@@ -1447,3 +1447,47 @@ fn nad27_utm_stops_at_zone_22n_rejecting_nonexistent_epsg_26723() {
         Some(26923)
     );
 }
+
+#[test]
+fn wgs84_bounds_gcp_poly_preserves_antimeridian_crossing_span() {
+    // 3×3 grid of slightly curved GCPs spanning 170°E..170°W (170°..190°).
+    let gcps = [
+        0.0, 0.0, 0.0, 170.0, 10.0, 0.0, //
+        5.0, 0.0, 0.0, 180.0, 10.5, 0.0, //
+        10.0, 0.0, 0.0, 190.0, 10.0, 0.0, //
+        0.0, 5.0, 0.0, 170.0, 5.0, 0.0, //
+        5.0, 5.0, 0.0, 180.0, 5.5, 0.0, //
+        10.0, 5.0, 0.0, 190.0, 5.0, 0.0, //
+        0.0, 10.0, 0.0, 170.0, 0.0, 0.0, //
+        5.0, 10.0, 0.0, 180.0, 0.5, 0.0, //
+        10.0, 10.0, 0.0, 190.0, 0.0, 0.0, //
+    ];
+    let fit = crate::sensor::fit_gcps(&gcps, false).unwrap();
+    let poly = fit
+        .poly()
+        .expect("3x3 curved GCPs must fit order-2 GcpPoly");
+    let dummy_affine = Affine2D::from_gdal([170.0, 2.0, 0.0, 10.0, 0.0, -1.0]);
+    let gb = CrsModel::WGS84.wgs84_bounds(&dummy_affine, Some(poly), 10, 10);
+    assert!(gb.crosses_antimeridian(), "got {gb:?}");
+    assert!((gb.west() - 170.0).abs() < 1e-6, "west={}", gb.west());
+    assert!((gb.east() - (-170.0)).abs() < 1e-6, "east={}", gb.east());
+    assert!(
+        (gb.lon.width() - 20.0).abs() < 1e-6,
+        "width={}",
+        gb.lon.width()
+    );
+    assert!((gb.south - 0.0).abs() < 1e-6, "south={}", gb.south);
+    assert!((gb.north - 10.5).abs() < 1e-6, "north={}", gb.north);
+}
+
+#[test]
+fn wgs84_bounds_affine_preserves_narrow_utm_antimeridian_crossing() {
+    let utm60 = CrsModel::from_epsg(32660).unwrap();
+    let (x0, y0) = utm60.from_lonlat_deg(178.0, 10.0);
+    let (x1, y1) = utm60.from_lonlat_deg(-178.0, 0.0);
+    let p2c = Affine2D::from_gdal([x0, (x1 - x0) / 100.0, 0.0, y0, 0.0, (y1 - y0) / 100.0]);
+    let gb = utm60.wgs84_bounds(&p2c, None, 100, 100);
+    assert!(gb.crosses_antimeridian(), "got {gb:?}");
+    assert!(gb.lon.width() < 10.0, "expected narrow span, got {gb:?}");
+    assert!(gb.west() > 177.0 && gb.east() < -177.0, "got {gb:?}");
+}
