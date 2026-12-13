@@ -233,14 +233,14 @@ impl GridLattice {
             return if r >= w { 0.0 } else { r };
         }
         let last = (self.width - 1) as f64;
-        if c < 0.0 {
-            let w = at(lon + 360.0);
-            if w <= last {
-                return w;
-            }
-        } else if c > last {
-            let w = at(lon - 360.0);
-            if w >= 0.0 {
+        if (0.0..=last).contains(&c) {
+            return c;
+        }
+        let mid_lon = self.west + (0.5 * last + self.half()) * self.step_lon;
+        let k = ((mid_lon - lon) / 360.0).round();
+        if k != 0.0 && k.is_finite() {
+            let w = at(lon + k * 360.0);
+            if w.is_finite() {
                 return w;
             }
         }
@@ -583,11 +583,23 @@ impl ShiftGrid {
         if !lon_deg.is_finite() || !lat_deg.is_finite() {
             return None;
         }
-        let first = self
-            .grid
-            .sample(lon_deg, lat_deg)
-            .map_or(&self.grid.lat, |(_, l)| l);
-        let (mut lon, mut lat) = first.clamp(lon_deg, lat_deg);
+        let (mut lon, mut lat) = if self.grid.sample(lon_deg, lat_deg).is_some() {
+            (lon_deg, lat_deg)
+        } else {
+            self.grid
+                .subgrids
+                .iter()
+                .chain(std::iter::once(&self.grid))
+                .filter_map(|g| {
+                    let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
+                    g.sample_own(clon, clat)?;
+                    let dl = clon - lon_deg;
+                    let dt = clat - lat_deg;
+                    Some((dl * dl + dt * dt, (clon, clat)))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))?
+                .1
+        };
         for _ in 0..Self::MAX_INVERSE_ITERS {
             let ([dlon, dlat], lattice) = self.grid.sample(lon, lat)?;
             // A candidate some grid covers is kept as is, so iterates can cross from a child
