@@ -217,7 +217,6 @@ fn issue_70_bounds_center_must_not_overflow_large_finite_coords() {
 }
 
 #[test]
-#[ignore = "tracks #77: LccInversePre::unproject_dx_dy lacks scalar cone-apex guard (rho_abs <= 1e-6)"]
 fn issue_77_lcc_batch_inverse_must_match_scalar_near_cone_apex() {
     let tr = Transformer::from_epsg(2154, 4326).unwrap();
     let (apex_x, apex_y) = Transformer::from_epsg(4326, 2154)
@@ -236,7 +235,6 @@ fn issue_77_lcc_batch_inverse_must_match_scalar_near_cone_apex() {
 }
 
 #[test]
-#[ignore = "tracks #78: ShiftGrid::inverse can return None when nearest lattice fails but shifted subgrid succeeds"]
 fn issue_78_shift_grid_inverse_must_fallback_to_shifted_subgrid() {
     let parent_lat = GridLattice::new(1.00075, 1.0, 1.0, 1.0, 3, 2, true).unwrap();
     let parent =

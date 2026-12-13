@@ -379,10 +379,13 @@ impl LccInversePre {
 
     #[inline(always)]
     fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
-        let rho = self.sign * (dx * dx + dy * dy).sqrt();
-        if rho == 0.0 {
+        let rho_abs = (dx * dx + dy * dy).sqrt();
+        // Within 1 µm of the cone apex, `atan2(dx, dy)` is numerically indeterminate (a 1-ULP
+        // rounding past `rho0` flips `theta` to ±π and makes `|theta / n| > π` for `|n| < 1`).
+        if rho_abs <= 1e-6 {
             return Some((self.lon0, self.sign * FRAC_PI_2));
         }
+        let rho = self.sign * rho_abs;
         let theta = (self.sign * dx).atan2(self.sign * dy);
         let dlon = theta * self.inv_n;
         if dlon.abs() <= PI + 1e-9 {
