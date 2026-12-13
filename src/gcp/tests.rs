@@ -242,3 +242,30 @@ fn fitted_cubic_inverts_off_center_uv2_term() {
     assert!((col - 80.0).abs() < 1e-9, "got col={col}");
     assert!((row - 85.0).abs() < 1e-9, "got row={row}");
 }
+
+#[test]
+fn fitted_cubic_damped_newton_converges_when_unit_step_overshoots() {
+    let mut tiepoints = Vec::new();
+    for iy in 0..5 {
+        for ix in 0..5 {
+            let col = ix as f64 * 250.0;
+            let row = iy as f64 * 250.0;
+            let u = (col - 500.0) / 500.0;
+            let v = (row - 500.0) / 500.0;
+            let x = 1000.0 * (u + 0.5 * u * v * v);
+            let y = 1000.0 * (v + 2.0 * u * v * v + 1.5 * v * v * v);
+            tiepoints.extend_from_slice(&[col, row, 0.0, x, y, 0.0]);
+        }
+    }
+    let fit = fit_gcps(&tiepoints, false).unwrap();
+    let poly = fit.poly().expect("order-3 polynomial fit");
+    assert_eq!(poly.order(), 3);
+    assert!(
+        fit.residual_px() < 1e-9,
+        "residual_px={}",
+        fit.residual_px()
+    );
+    let (x, y) = poly.pixel_to_crs(0.0, 722.2);
+    let (col, row) = poly.crs_to_pixel(x, y);
+    assert!((col - 0.0).hypot(row - 722.2) < 1e-9, "({col}, {row})");
+}

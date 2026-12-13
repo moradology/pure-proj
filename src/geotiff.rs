@@ -84,7 +84,15 @@ impl GeoKeysExt for GeoKeys {
             coord_trans: gk.proj_coord_trans,
         };
 
-        if matches!(gk.geog_angular_units, Some(u) if u != 9102) {
+        // EPSG:29702 (Tananarive (Paris) / Laborde Grid approximation) is defined over
+        // EPSG:4810 whose geographic angular unit is grad (9105), so GDAL GeoTIFF 1.0
+        // writes `GeogAngularUnitsGeoKey = 9105` alongside `ProjectedCSTypeGeoKey = 29702`.
+        let angular_unit_ok = match gk.geog_angular_units {
+            None | Some(9102) => true,
+            Some(9105) => gk.projected_cs_type == Some(29702),
+            Some(_) => false,
+        };
+        if !angular_unit_ok {
             return Err(unsupported("angular units other than degrees"));
         }
         let pm_ok = match gk.projected_cs_type {
@@ -97,11 +105,18 @@ impl GeoKeysExt for GeoKeys {
                     )
             }
             Some(29702) => {
+                // `GeogPrimeMeridianLongGeoKey` (2061) is in `GeogAngularUnitsGeoKey`:
+                // Paris is 2.33722917° = 2.5969213 grads (1 grad = 0.9°).
+                let to_deg = if gk.geog_angular_units == Some(9105) {
+                    0.9
+                } else {
+                    1.0
+                };
                 matches!(gk.prime_meridian, None | Some(8901 | 8903 | 32767))
                     && !matches!(
                         gk.prime_meridian_long,
                         Some(lon) if !lon.is_finite()
-                            || (lon.abs() > 1e-9 && (lon - 2.337_229_17).abs() > 1e-4)
+                            || (lon.abs() > 1e-9 && (lon * to_deg - 2.337_229_17).abs() > 1e-4)
                     )
             }
             _ => {

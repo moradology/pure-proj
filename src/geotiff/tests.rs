@@ -97,3 +97,26 @@ fn ct_mercator_validates_nat_origin_lat_before_filtering() {
         "x_1sp={x_1sp}, x_2sp={x_2sp}"
     );
 }
+
+#[test]
+fn epsg_29702_accepts_grad_angular_units_and_paris_pm_in_grads() {
+    let mut keys = GeoKeys::default();
+    keys.model_type = Some(1);
+    keys.projected_cs_type = Some(29702);
+    keys.proj_linear_units = Some(9001);
+    keys.geog_angular_units = Some(9105); // grad (EPSG:4810 base CRS)
+    keys.prime_meridian = Some(8903); // Paris
+    keys.prime_meridian_long = Some(2.596_921_3); // Paris in grads
+    assert_eq!(CrsModel::from_geokeys(&keys).unwrap().epsg(), Some(29702));
+
+    // Degree-valued PM longitude under grad angular units must be rejected.
+    keys.prime_meridian_long = Some(2.337_229_17);
+    assert!(CrsModel::from_geokeys(&keys).is_err());
+
+    // Grad angular units on a degree-based CRS must remain rejected.
+    let mut utm = GeoKeys::default();
+    utm.model_type = Some(1);
+    utm.projected_cs_type = Some(32610);
+    utm.geog_angular_units = Some(9105);
+    assert!(CrsModel::from_geokeys(&utm).is_err());
+}
