@@ -1837,3 +1837,30 @@ fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
         "expected Mismatch for GEODETICCRS with projected EPSG, got {err:?}"
     );
 }
+
+#[test]
+fn validate_rejects_mutated_params_on_special_and_eqc_projections() {
+    // 1. Hardcoded EPSG:27700 (Transverse Mercator, lat0 = 49°): mutated lat0 must fail.
+    let bng_bad_lat0 = r#"PROJCRS["OSGB36 / British National Grid",BASEGEOGCRS["OSGB36",DATUM["OSGB 1936",ELLIPSOID["Airy 1830",6377563.396,299.3249646,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["British National Grid",METHOD["Transverse Mercator"],PARAMETER["Latitude of natural origin",54,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",-2,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor at natural origin",0.9996012717,SCALEUNIT["unity",1]],PARAMETER["False easting",400000,LENGTHUNIT["metre",1]],PARAMETER["False northing",-100000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",27700]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(bng_bad_lat0),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 2. Hardcoded EPSG:5514 (Krovak): mutated false easting, lat0, k0, and pseudo std parallel must fail.
+    let krovak_bad_fe = r#"PROJCRS["S-JTSK / Krovak East North",BASEGEOGCRS["S-JTSK",DATUM["System of the Unified Trigonometrical Cadastral Network",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["Krovak East North",METHOD["Krovak (North Orientated)"],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of origin",24.8333333333333,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1]],PARAMETER["False easting",500,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",5514]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(krovak_bad_fe),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 3. Table-driven EPSG:4087 (Equidistant Cylindrical, lat_ts = 0°): mutated lat_ts must fail.
+    #[cfg(feature = "epsg-extended")]
+    {
+        let eqc_bad_lat_ts = r#"PROJCRS["WGS 84 / World Equidistant Cylindrical",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["World Equidistant Cylindrical",METHOD["Equidistant Cylindrical"],PARAMETER["Latitude of 1st standard parallel",5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",4087]]"#;
+        assert!(matches!(
+            CrsModel::from_wkt(eqc_bad_lat_ts),
+            Err(crate::CrsError::Mismatch(_))
+        ));
+    }
+}
