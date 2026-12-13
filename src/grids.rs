@@ -39,7 +39,7 @@ impl DatumCode {
     pub fn of_crs_epsg(crs_code: u32) -> Option<Self> {
         let code = u16::try_from(crs_code).ok()?;
         let known = match code {
-            4267 | 26701..=26723 => Some(6267),
+            4267 | 26701..=26722 => Some(6267),
             4277 | 27700 => Some(6277),
             4149 | 21781 => Some(6149),
             4150 | 2056 => Some(6150),

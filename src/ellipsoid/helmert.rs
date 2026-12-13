@@ -75,7 +75,7 @@ impl HelmertTransform {
         0.0,
     );
 
-    /// NAD27 CONUS (Clarke 1866) → WGS84 (EPSG:1173, `EPSG:4267` & NAD27 UTM `EPSG:26701..=26723`).
+    /// NAD27 CONUS (Clarke 1866) → WGS84 (EPSG:1173, `EPSG:4267` & NAD27 UTM `EPSG:26701..=26722`).
     pub const NAD27_TO_WGS84: Self = Self::position_vector(
         Ellipsoid::CLARKE_1866,
         [-8.0, 160.0, 176.0],

@@ -1413,8 +1413,8 @@ pub(crate) fn well_known_special_projected_epsg(code: u16) -> Option<CrsModel> {
             )),
             HelmertTransform::CH1903_TO_WGS84,
         )),
-        // NAD27 / UTM zones 1N–23N
-        26701..=26723 => {
+        // NAD27 / UTM zones 1N–22N
+        26701..=26722 => {
             let zone = (code - 26700) as u8;
             Some(shifted(
                 Projection::TransverseMercator(TransverseMercator::utm(
@@ -1876,7 +1876,7 @@ fn lookup_epsg_table(proj: &Projection) -> Option<u16> {
     None
 }
 
-/// Special projected EPSG codes outside the generated tables (plus NAD27 UTM `26701..=26723`).
+/// Special projected EPSG codes outside the generated tables (plus NAD27 UTM `26701..=26722`).
 const SPECIAL_PROJECTED: &[u16] = &[
     27700, 28992, 2056, 21781, 5514, 5221, 5513, 2065, 3168, 29702,
 ];
@@ -1902,7 +1902,7 @@ fn lookup_special_epsg(proj: &Projection, helmert: Option<&HelmertTransform>) ->
             return Some(code);
         }
     }
-    (26701..=26723)
+    (26701..=26722)
         .find(|&code| well_known_special_projected_epsg(code).is_some_and(|m| matches(&m)))
 }
 
