@@ -178,7 +178,10 @@ impl DeclaredProjection {
             "scale factor" | "scale factor at natural origin" | "scale factor on initial line" => {
                 self.k0 = Some(raw)
             }
-            "standard parallel 1" | "latitude of 1st standard parallel" => {
+            "standard parallel 1"
+            | "latitude of 1st standard parallel"
+            | "latitude of standard parallel"
+            | "standard parallel" => {
                 self.std_parallel_1_deg = ang(raw);
             }
             "standard parallel 2" | "latitude of 2nd standard parallel" => {
@@ -797,11 +800,20 @@ impl DeclaredCrs {
         if let (Some(declared), Some(exp)) = (proj.lat0_deg, expected.lat0_deg) {
             if expected.method == Some(ExpectedMethod::PolarStereographic) {
                 // Polar Stereographic WKT1 often writes lat_ts (e.g. ±71°) in latitude_of_origin
-                // instead of ±90°; check the hemisphere only.
+                // instead of ±90°; check hemisphere first, then validate against ±90° or lat_ts.
                 if (declared >= 0.0) != (exp >= 0.0) {
                     return Err(MismatchKind::Hemisphere {
                         declared,
                         expected_north: exp >= 0.0,
+                    });
+                }
+                if let Some((lat_ts, _)) = expected.standard_parallels
+                    && (declared - exp).abs() > 1e-3
+                    && (declared - lat_ts).abs() > 1e-3
+                {
+                    return Err(MismatchKind::LatitudeOfOrigin {
+                        declared,
+                        expected: exp,
                     });
                 }
             } else if (declared - exp).abs() > 1e-3 {
@@ -822,9 +834,19 @@ impl DeclaredCrs {
             });
         }
 
-        // 12. Standard parallels (unordered pair comparison)
+        // 12. Standard parallels (unordered pair comparison; Cea and Merc2sp depend only on |lat_ts|)
         if let Some((p1, p2)) = expected.standard_parallels {
-            let near = |a: f64, b: f64| (a - b).abs() <= 1e-3;
+            let symmetric = matches!(
+                expected.method,
+                Some(ExpectedMethod::CylindricalEqualArea | ExpectedMethod::Mercator)
+            );
+            let near = |a: f64, b: f64| {
+                if symmetric {
+                    (a.abs() - b.abs()).abs() <= 1e-3
+                } else {
+                    (a - b).abs() <= 1e-3
+                }
+            };
             let ok = match (proj.std_parallel_1_deg, proj.std_parallel_2_deg) {
                 (Some(w1), Some(w2)) => {
                     (near(w1, p1) && near(w2, p2)) || (near(w1, p2) && near(w2, p1))
@@ -887,6 +909,9 @@ pub fn extract_epsg(wkt: &str) -> Option<u32> {
     let code = u32::from(root.top_level_epsg_code()?);
     if let Ok(model) = CrsModel::from_epsg(code) {
         let declared = DeclaredCrs::from_wkt_node(&root).ok()?;
+        if matches!(declared.kind, DeclaredKind::Unknown) {
+            return None;
+        }
         declared
             .validate_against_with(&model, &ValidateOptions::new().with_epsg(code))
             .ok()?;
@@ -1101,7 +1126,7 @@ impl ExpectedEpsgParams {
                     Some(p[1]),
                     Some(if p[0] >= 0.0 { 90.0 } else { -90.0 }),
                     None,
-                    None,
+                    Some((p[0], p[0])),
                     Some(p[2] * u),
                     Some(p[3] * u),
                 ),
@@ -1124,9 +1149,14 @@ impl ExpectedEpsgParams {
                 Method::Sinusoidal | Method::EqualEarth => {
                     (Some(p[0]), None, None, None, Some(p[1] * u), Some(p[2] * u))
                 }
-                Method::Cea | Method::Merc2sp => {
-                    (Some(p[1]), None, None, None, Some(p[2] * u), Some(p[3] * u))
-                }
+                Method::Cea | Method::Merc2sp => (
+                    Some(p[1]),
+                    None,
+                    None,
+                    Some((p[0], p[0])),
+                    Some(p[2] * u),
+                    Some(p[3] * u),
+                ),
                 Method::Merc1sp => (
                     Some(p[0]),
                     None,
@@ -1455,6 +1485,10 @@ enum WktArg<'a> {
 }
 
 impl<'a> WktNode<'a> {
+    pub(crate) fn keyword(&self) -> &'a str {
+        self.keyword
+    }
+
     fn first_str(&self) -> Option<&str> {
         self.args.first().and_then(|a| match a {
             WktArg::Str(s) => Some(s.as_str()),
@@ -2091,23 +2125,39 @@ impl<'a> WktParser<'a> {
     }
 }
 
-fn is_valid_wkt_crs_root_keyword(kw: &str) -> bool {
-    const VALID_ROOTS: &[&str] = &[
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WktRootKind {
+    Projected,
+    Geographic,
+    /// WKT2 `GEODCRS` / `GEODETICCRS`: geographic when ellipsoidal (or no `CS` is present),
+    /// geocentric (not a horizontal 2D CRS) when `CS[Cartesian,...]` / `CS[spherical,...]`.
+    Geodetic,
+    /// Syntactically valid WKT CRS root that is not a standalone horizontal CRS
+    /// (vertical, geocentric, compound, bound, engineering, local, fitted, parametric, time).
+    OtherCrs,
+}
+
+fn classify_wkt_root_keyword(kw: &str) -> Option<WktRootKind> {
+    if kw.eq_ignore_ascii_case("PROJCS")
+        || kw.eq_ignore_ascii_case("PROJCRS")
+        || kw.eq_ignore_ascii_case("PROJECTEDCRS")
+    {
+        Some(WktRootKind::Projected)
+    } else if kw.eq_ignore_ascii_case("GEOGCS")
+        || kw.eq_ignore_ascii_case("GEOGCRS")
+        || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
+    {
+        Some(WktRootKind::Geographic)
+    } else if kw.eq_ignore_ascii_case("GEODCRS") || kw.eq_ignore_ascii_case("GEODETICCRS") {
+        Some(WktRootKind::Geodetic)
+    } else if [
         // WKT1
-        "PROJCS",
-        "GEOGCS",
         "GEOCCS",
         "VERT_CS",
         "COMPD_CS",
         "LOCAL_CS",
         "FITTED_CS",
         // WKT2 (ISO 19162:2015 / 2019)
-        "PROJCRS",
-        "PROJECTEDCRS",
-        "GEOGCRS",
-        "GEOGRAPHICCRS",
-        "GEODCRS",
-        "GEODETICCRS",
         "VERTCRS",
         "VERTICALCRS",
         "COMPOUNDCRS",
@@ -2116,8 +2166,27 @@ fn is_valid_wkt_crs_root_keyword(kw: &str) -> bool {
         "ENGINEERINGCRS",
         "PARAMETRICCRS",
         "TIMECRS",
-    ];
-    VALID_ROOTS.iter().any(|&v| kw.eq_ignore_ascii_case(v))
+    ]
+    .iter()
+    .any(|&v| kw.eq_ignore_ascii_case(v))
+    {
+        Some(WktRootKind::OtherCrs)
+    } else {
+        None
+    }
+}
+
+fn cs_is_ellipsoidal(cs: &WktNode<'_>) -> bool {
+    let is_ellip = match cs.args.first() {
+        Some(WktArg::Atom(s)) => s.eq_ignore_ascii_case("ellipsoidal"),
+        Some(WktArg::Str(s)) => s.eq_ignore_ascii_case("ellipsoidal"),
+        _ => false,
+    };
+    let valid_dim = cs.args.get(1).is_some_and(|a| match a {
+        WktArg::Atom(s) => matches!(s.trim(), "2" | "3"),
+        _ => false,
+    });
+    is_ellip && valid_dim
 }
 
 /// `true` for WKT1/WKT2 unit keywords whose second argument is a conversion factor.
@@ -2183,7 +2252,7 @@ pub(crate) fn parse_wkt_typed(wkt: &str) -> PResult<WktNode<'_>> {
             "unexpected trailing characters after WKT root node".to_string(),
         ));
     }
-    if !is_valid_wkt_crs_root_keyword(root.keyword) {
+    if classify_wkt_root_keyword(root.keyword).is_none() {
         return Err(WktParseError::Invalid(format!(
             "unsupported or unrecognized WKT root keyword '{}'",
             root.keyword
@@ -2200,14 +2269,17 @@ impl DeclaredCrs {
             ..Self::default()
         };
 
-        let kw = root.keyword;
-        let is_proj = kw.eq_ignore_ascii_case("PROJCS")
-            || kw.eq_ignore_ascii_case("PROJCRS")
-            || kw.eq_ignore_ascii_case("PROJECTEDCRS");
-        let is_geog = kw.eq_ignore_ascii_case("GEOGCS")
-            || kw.eq_ignore_ascii_case("GEOGCRS")
-            || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
-            || kw.eq_ignore_ascii_case("GEODCRS");
+        let (is_proj, is_geog) = match classify_wkt_root_keyword(root.keyword) {
+            Some(WktRootKind::Projected) => (true, false),
+            Some(WktRootKind::Geographic) => (false, true),
+            Some(WktRootKind::Geodetic) => {
+                // In WKT2, GEODCRS/GEODETICCRS is geographic only when ellipsoidal (2D/3D) or CS
+                // is omitted; Cartesian/spherical CS denotes a 3D geocentric CRS.
+                let is_ellipsoidal = root.find_child(&["CS"]).is_none_or(cs_is_ellipsoidal);
+                (false, is_ellipsoidal)
+            }
+            Some(WktRootKind::OtherCrs) | None => (false, false),
+        };
         if !is_proj && !is_geog {
             return Ok(out);
         }
@@ -2217,7 +2289,13 @@ impl DeclaredCrs {
         let geog_node = if is_geog {
             Some(root)
         } else {
-            root.find_child(&["GEOGCS", "BASEGEOGCRS", "BASEGEOGCS", "BASEGEODCRS"])
+            root.find_child(&[
+                "GEOGCS",
+                "BASEGEOGCRS",
+                "BASEGEOGCS",
+                "BASEGEODCRS",
+                "BASEGEODETICCRS",
+            ])
         };
 
         let mut geog_angle_to_deg = 1.0_f64;

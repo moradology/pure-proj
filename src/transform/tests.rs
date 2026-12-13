@@ -1108,3 +1108,57 @@ fn geo_types_coords_batch_matches_points_and_handles_failures() {
     assert_eq!((id_coords[0].x, id_coords[0].y), (10.0, 45.0));
     assert!(id_coords[1].x.is_nan() && id_coords[1].y.is_nan());
 }
+
+#[test]
+fn web_mercator_antimeridian_boundary_scalar_and_batch_parity() {
+    use crate::tiles::ORIGIN_SHIFT;
+
+    let web_merc = CrsModel::WEB_MERCATOR;
+    let world_merc = CrsModel::WORLD_MERCATOR;
+    let wgs84 = CrsModel::WGS84;
+    let tr_3395 = web_merc.transformer_to(&world_merc);
+    let tr_4326 = web_merc.transformer_to(&wgs84);
+
+    // Exact +-ORIGIN_SHIFT and adjacent ULPs (plus a multi-turn offset) across scalar, AoS, SoA.
+    let xs = [
+        (-ORIGIN_SHIFT).next_down(),
+        -ORIGIN_SHIFT,
+        (-ORIGIN_SHIFT).next_up(),
+        ORIGIN_SHIFT.next_down(),
+        ORIGIN_SHIFT,
+        ORIGIN_SHIFT.next_up(),
+        -2.0 * ORIGIN_SHIFT,
+        2.0 * ORIGIN_SHIFT,
+    ];
+    let mut pts: Vec<[f64; 2]> = Vec::new();
+    for &x in &xs {
+        for y in [-5_000_000.0, 0.0, 5_000_000.0] {
+            pts.push([x, y]);
+        }
+    }
+    // Pad past CHUNK (64) so both full vectorized chunks and tail chunks are exercised.
+    for i in 0..64 {
+        pts.push([
+            -ORIGIN_SHIFT + (i as f64) * (ORIGIN_SHIFT / 32.0),
+            (i as f64 - 32.0) * 100_000.0,
+        ]);
+    }
+
+    assert_batch_parity("3857->3395 antimeridian", &tr_3395, &pts, 1e-7);
+    assert_batch_parity("3857->4326 antimeridian", &tr_4326, &pts, 1e-12);
+    // Interior-only batch exercises `chunk_3857_to_4326`'s fast path directly near +-ORIGIN_SHIFT.
+    let interior_pts = [
+        [(-ORIGIN_SHIFT).next_up(), 0.0],
+        [ORIGIN_SHIFT.next_down(), 0.0],
+        [(-ORIGIN_SHIFT).next_up(), 5_000_000.0],
+        [ORIGIN_SHIFT.next_down(), -5_000_000.0],
+    ];
+    assert_batch_parity("3857->4326 fast-path edges", &tr_4326, &interior_pts, 1e-12);
+
+    // Exact endpoint check: +ORIGIN_SHIFT stays at +180 deg (+ORIGIN_SHIFT in 3395),
+    // and -ORIGIN_SHIFT stays at -180 deg (-ORIGIN_SHIFT in 3395).
+    assert_eq!(tr_4326.point(ORIGIN_SHIFT, 0.0).unwrap().0, 180.0);
+    assert_eq!(tr_4326.point(-ORIGIN_SHIFT, 0.0).unwrap().0, -180.0);
+    assert!(tr_3395.point(ORIGIN_SHIFT, 0.0).unwrap().0 > 20_000_000.0);
+    assert!(tr_3395.point(-ORIGIN_SHIFT, 0.0).unwrap().0 < -20_000_000.0);
+}

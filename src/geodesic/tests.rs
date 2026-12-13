@@ -414,13 +414,48 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
         );
     }
 
-    // Direct solver with zero, sub-epsilon, and non-finite distances returns start point
-    for dist in [0.0, 1e-13, -1e-13, f64::NAN, f64::INFINITY] {
-        let dir = geodesic_direct(370.0, 95.0, 42.0, dist);
+    // Direct solver with zero or sub-epsilon distance returns the wrapped start point.
+    for dist in [0.0, 1e-13, -1e-13] {
+        let dir = geodesic_direct(370.0, 90.0, 42.0, dist);
         assert!((dir.lon_deg - 10.0).abs() < 1e-12);
         assert_eq!(dir.lat_deg, 90.0);
         assert_eq!(dir.azi2_deg, 42.0);
     }
+
+    // Direct solver rejects non-finite inputs and out-of-range latitudes with all-NaN output,
+    // matching geodesic_inverse.
+    for (lon1, lat1, azi1, dist) in [
+        (0.0, 0.0, 45.0, f64::NAN),
+        (0.0, 0.0, 45.0, f64::INFINITY),
+        (0.0, 0.0, 45.0, f64::NEG_INFINITY),
+        (f64::NAN, 0.0, 45.0, 1000.0),
+        (f64::INFINITY, 0.0, 45.0, 0.0),
+        (0.0, f64::NAN, 45.0, 1000.0),
+        (0.0, 95.0, 45.0, 0.0),
+        (0.0, -95.0, 45.0, 1000.0),
+        (0.0, 0.0, f64::NAN, 0.0),
+        (0.0, 0.0, f64::INFINITY, 1000.0),
+    ] {
+        let dir = geodesic_direct(lon1, lat1, azi1, dist);
+        assert!(
+            dir.lon_deg.is_nan() && dir.lat_deg.is_nan() && dir.azi2_deg.is_nan(),
+            "expected all-NaN for ({lon1}, {lat1}, {azi1}, {dist}), got {dir:?}"
+        );
+    }
+
+    // Large finite longitudes reduce modulo 360° before subtraction without losing the smaller operand.
+    assert_eq!(geodesic_distance_m(1e20, 0.0, 280.0, 0.0), 0.0);
+    assert_eq!(geodesic_distance_m(-1e20, 0.0, 80.0, 0.0), 0.0);
+    let one_deg_eq = geodesic_distance_m(1e20, 0.0, 281.0, 0.0);
+    assert!(
+        (one_deg_eq - 111_319.490_793).abs() < 1e-3,
+        "expected ~1° equatorial arc, got {one_deg_eq}"
+    );
+    let huge_span = geodesic_distance_m(-f64::MAX, 0.0, f64::MAX, 0.0);
+    assert!(
+        huge_span.is_finite(),
+        "huge longitude span should stay finite"
+    );
 
     // unwrap_lon_near keeps longitude within [-180, 180] of reference
     assert!((unwrap_lon_near(-179.0, 179.0) - 181.0).abs() < 1e-12);
