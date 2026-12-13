@@ -42,7 +42,7 @@ pub use crate::datum::{CfDatumDeclaration, resolve_cf_datum};
 /// and (for projected CRSs) projection parameters, normalised to metres and degrees.
 ///
 /// Only parameters the definition states explicitly are `Some`; validation skips the rest.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone)]
 #[non_exhaustive]
 pub struct DeclaredCrs {
     /// Top-level EPSG authority code (`AUTHORITY["EPSG", ...]`, `ID["EPSG", ...]`, or PROJJSON
@@ -54,6 +54,12 @@ pub struct DeclaredCrs {
     pub datum: DeclaredDatum,
     /// Internal normalized validation metadata (geographic angular unit, unit overflow).
     pub(crate) claims: ClaimsMeta,
+}
+
+impl PartialEq for DeclaredCrs {
+    fn eq(&self, other: &Self) -> bool {
+        self.epsg == other.epsg && self.kind == other.kind && self.datum == other.datum
+    }
 }
 
 /// Kind of a [`DeclaredCrs`].
