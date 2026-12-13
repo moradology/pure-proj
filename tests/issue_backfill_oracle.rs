@@ -65,7 +65,6 @@ fn issue_64_epsg_2065_must_reject_tampered_prime_meridian() {
 }
 
 #[test]
-#[ignore = "tracks #65: near-polar LAEA origins produce Inf/NaN"]
 fn issue_65_laea_near_polar_origin_must_produce_finite_forward() {
     let p = LambertAzimuthalEqualArea::new(Ellipsoid::WGS84, 89.9999999, 0.0, 0.0, 0.0);
     let (x, y) = p.forward(0.0, 0.0);
@@ -76,7 +75,6 @@ fn issue_65_laea_near_polar_origin_must_produce_finite_forward() {
 }
 
 #[test]
-#[ignore = "tracks #65: LAEA rejects valid points ~5m from antipode"]
 fn issue_65_laea_near_antipode_must_produce_finite_forward() {
     let p = LambertAzimuthalEqualArea::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0, 0.0);
     let (x, y) = p.forward(179.99995_f64.to_radians(), 0.0);

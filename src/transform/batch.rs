@@ -283,23 +283,30 @@ impl AlbersInversePre {
     #[inline(always)]
     fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
         let rho = (dx * dx + dy * dy).sqrt();
-        let theta = (self.sign * dx).atan2(self.sign * dy);
-        let dlon = theta * self.inv_n;
         let rn = rho * self.n_over_a;
         let q = (self.c - rn * rn) * self.inv_n;
-        if dlon.abs() <= PI + 1e-9 && q.abs() <= self.qp_lim {
-            let lat = lat_from_authalic_q_with_coeffs(
-                self.e,
-                self.e2,
-                q,
-                self.qp,
-                self.inv_qp,
-                &self.beta_coeffs,
-            );
-            Some((self.lon0 + dlon, lat))
-        } else {
-            None
+        if q.abs() > self.qp_lim {
+            return None;
         }
+        let dlon = if rho <= 1e-6 {
+            0.0
+        } else {
+            let theta = (self.sign * dx).atan2(self.sign * dy);
+            let dlon = theta * self.inv_n;
+            if dlon.abs() > PI + 1e-9 {
+                return None;
+            }
+            dlon
+        };
+        let lat = lat_from_authalic_q_with_coeffs(
+            self.e,
+            self.e2,
+            q,
+            self.qp,
+            self.inv_qp,
+            &self.beta_coeffs,
+        );
+        Some((self.lon0 + dlon, lat))
     }
 }
 
