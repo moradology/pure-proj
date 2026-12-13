@@ -1731,3 +1731,74 @@ fn krovak_wkt_validates_origin_scale_and_false_origins() {
         .unwrap_err();
     assert!(matches!(err.kind(), MismatchKind::CentralMeridian { .. }));
 }
+
+#[test]
+fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
+    // Non-horizontal WKT1/WKT2 roots carrying a valid horizontal EPSG code must be rejected.
+    for wkt in [
+        r#"VERTCRS["Example",ID["EPSG",4326]]"#,
+        r#"VERTICALCRS["Example",ID["EPSG",4326]]"#,
+        r#"VERT_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"GEOCCS["WGS 84 (geocentric)",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],AUTHORITY["EPSG","4326"]]"#,
+        r#"COMPOUNDCRS["Example",ID["EPSG",4326]]"#,
+        r#"COMPD_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"ENGCRS["Example",ID["EPSG",4326]]"#,
+        r#"LOCAL_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"BOUNDCRS[SOURCECRS[GEOGCRS["WGS 84",ID["EPSG",4326]]],TARGETCRS[GEOGCRS["WGS 84",ID["EPSG",4326]]],ID["EPSG",4326]]"#,
+    ] {
+        let err = CrsModel::from_wkt(wkt).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Invalid { .. }),
+            "expected Invalid for {wkt}, got {err:?}"
+        );
+        assert_eq!(
+            crate::wkt::extract_epsg(wkt),
+            None,
+            "extract_epsg must reject horizontal EPSG on non-horizontal root: {wkt}"
+        );
+    }
+
+    // GEODCRS / GEODETICCRS with Cartesian, spherical, or malformed CS are not horizontal geographic.
+    for wkt in [
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",4326]]"#,
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",32632]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[spherical,3],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,0],ID["EPSG",4326]]"#,
+    ] {
+        let declared = DeclaredCrs::from_wkt(wkt).unwrap();
+        assert_eq!(declared.kind, DeclaredKind::Unknown, "{wkt}");
+        let err = CrsModel::from_wkt(wkt).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Invalid { .. }),
+            "expected Invalid for geocentric/malformed {wkt}, got {err:?}"
+        );
+        assert_eq!(
+            crate::wkt::extract_epsg(wkt),
+            None,
+            "extract_epsg must reject geocentric/malformed {wkt}"
+        );
+    }
+
+    // Ellipsoidal GEODETICCRS and GEODCRS are classified as Geographic and validated normally.
+    for wkt in [
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",4326]]"#,
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],ID["EPSG",4326]]"#,
+    ] {
+        let declared = DeclaredCrs::from_wkt(wkt).unwrap();
+        assert_eq!(declared.kind, DeclaredKind::Geographic, "{wkt}");
+        let (model, code) = CrsModel::from_wkt(wkt).unwrap();
+        assert_eq!(code, Some(4326));
+        assert!(model.is_geographic());
+    }
+
+    // Ellipsoidal GEODETICCRS carrying a projected EPSG code must fail kind validation.
+    let mismatch_geod = r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",32632]]"#;
+    let err = CrsModel::from_wkt(mismatch_geod).unwrap_err();
+    assert!(
+        matches!(err, crate::CrsError::Mismatch(_)),
+        "expected Mismatch for GEODETICCRS with projected EPSG, got {err:?}"
+    );
+}

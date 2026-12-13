@@ -910,6 +910,9 @@ pub fn extract_epsg(wkt: &str) -> Option<u32> {
     let code = u32::from(root.top_level_epsg_code()?);
     if let Ok(model) = CrsModel::from_epsg(code) {
         let declared = DeclaredCrs::from_wkt_node(&root).ok()?;
+        if matches!(declared.kind, DeclaredKind::Unknown) {
+            return None;
+        }
         declared
             .validate_against_with(&model, &ValidateOptions::new().with_epsg(code))
             .ok()?;
@@ -1492,6 +1495,10 @@ enum WktArg<'a> {
 }
 
 impl<'a> WktNode<'a> {
+    pub(crate) fn keyword(&self) -> &'a str {
+        self.keyword
+    }
+
     fn first_str(&self) -> Option<&str> {
         self.args.first().and_then(|a| match a {
             WktArg::Str(s) => Some(s.as_str()),
@@ -2128,23 +2135,39 @@ impl<'a> WktParser<'a> {
     }
 }
 
-fn is_valid_wkt_crs_root_keyword(kw: &str) -> bool {
-    const VALID_ROOTS: &[&str] = &[
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WktRootKind {
+    Projected,
+    Geographic,
+    /// WKT2 `GEODCRS` / `GEODETICCRS`: geographic when ellipsoidal (or no `CS` is present),
+    /// geocentric (not a horizontal 2D CRS) when `CS[Cartesian,...]` / `CS[spherical,...]`.
+    Geodetic,
+    /// Syntactically valid WKT CRS root that is not a standalone horizontal CRS
+    /// (vertical, geocentric, compound, bound, engineering, local, fitted, parametric, time).
+    OtherCrs,
+}
+
+fn classify_wkt_root_keyword(kw: &str) -> Option<WktRootKind> {
+    if kw.eq_ignore_ascii_case("PROJCS")
+        || kw.eq_ignore_ascii_case("PROJCRS")
+        || kw.eq_ignore_ascii_case("PROJECTEDCRS")
+    {
+        Some(WktRootKind::Projected)
+    } else if kw.eq_ignore_ascii_case("GEOGCS")
+        || kw.eq_ignore_ascii_case("GEOGCRS")
+        || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
+    {
+        Some(WktRootKind::Geographic)
+    } else if kw.eq_ignore_ascii_case("GEODCRS") || kw.eq_ignore_ascii_case("GEODETICCRS") {
+        Some(WktRootKind::Geodetic)
+    } else if [
         // WKT1
-        "PROJCS",
-        "GEOGCS",
         "GEOCCS",
         "VERT_CS",
         "COMPD_CS",
         "LOCAL_CS",
         "FITTED_CS",
         // WKT2 (ISO 19162:2015 / 2019)
-        "PROJCRS",
-        "PROJECTEDCRS",
-        "GEOGCRS",
-        "GEOGRAPHICCRS",
-        "GEODCRS",
-        "GEODETICCRS",
         "VERTCRS",
         "VERTICALCRS",
         "COMPOUNDCRS",
@@ -2153,8 +2176,27 @@ fn is_valid_wkt_crs_root_keyword(kw: &str) -> bool {
         "ENGINEERINGCRS",
         "PARAMETRICCRS",
         "TIMECRS",
-    ];
-    VALID_ROOTS.iter().any(|&v| kw.eq_ignore_ascii_case(v))
+    ]
+    .iter()
+    .any(|&v| kw.eq_ignore_ascii_case(v))
+    {
+        Some(WktRootKind::OtherCrs)
+    } else {
+        None
+    }
+}
+
+fn cs_is_ellipsoidal(cs: &WktNode<'_>) -> bool {
+    let is_ellip = match cs.args.first() {
+        Some(WktArg::Atom(s)) => s.eq_ignore_ascii_case("ellipsoidal"),
+        Some(WktArg::Str(s)) => s.eq_ignore_ascii_case("ellipsoidal"),
+        _ => false,
+    };
+    let valid_dim = cs.args.get(1).is_some_and(|a| match a {
+        WktArg::Atom(s) => matches!(s.trim(), "2" | "3"),
+        _ => false,
+    });
+    is_ellip && valid_dim
 }
 
 /// `true` for WKT1/WKT2 unit keywords whose second argument is a conversion factor.
@@ -2220,7 +2262,7 @@ pub(crate) fn parse_wkt_typed(wkt: &str) -> PResult<WktNode<'_>> {
             "unexpected trailing characters after WKT root node".to_string(),
         ));
     }
-    if !is_valid_wkt_crs_root_keyword(root.keyword) {
+    if classify_wkt_root_keyword(root.keyword).is_none() {
         return Err(WktParseError::Invalid(format!(
             "unsupported or unrecognized WKT root keyword '{}'",
             root.keyword
@@ -2237,14 +2279,17 @@ impl DeclaredCrs {
             ..Self::default()
         };
 
-        let kw = root.keyword;
-        let is_proj = kw.eq_ignore_ascii_case("PROJCS")
-            || kw.eq_ignore_ascii_case("PROJCRS")
-            || kw.eq_ignore_ascii_case("PROJECTEDCRS");
-        let is_geog = kw.eq_ignore_ascii_case("GEOGCS")
-            || kw.eq_ignore_ascii_case("GEOGCRS")
-            || kw.eq_ignore_ascii_case("GEOGRAPHICCRS")
-            || kw.eq_ignore_ascii_case("GEODCRS");
+        let (is_proj, is_geog) = match classify_wkt_root_keyword(root.keyword) {
+            Some(WktRootKind::Projected) => (true, false),
+            Some(WktRootKind::Geographic) => (false, true),
+            Some(WktRootKind::Geodetic) => {
+                // In WKT2, GEODCRS/GEODETICCRS is geographic only when ellipsoidal (2D/3D) or CS
+                // is omitted; Cartesian/spherical CS denotes a 3D geocentric CRS.
+                let is_ellipsoidal = root.find_child(&["CS"]).is_none_or(cs_is_ellipsoidal);
+                (false, is_ellipsoidal)
+            }
+            Some(WktRootKind::OtherCrs) | None => (false, false),
+        };
         if !is_proj && !is_geog {
             return Ok(out);
         }
@@ -2254,7 +2299,13 @@ impl DeclaredCrs {
         let geog_node = if is_geog {
             Some(root)
         } else {
-            root.find_child(&["GEOGCS", "BASEGEOGCRS", "BASEGEOGCS", "BASEGEODCRS"])
+            root.find_child(&[
+                "GEOGCS",
+                "BASEGEOGCRS",
+                "BASEGEOGCS",
+                "BASEGEODCRS",
+                "BASEGEODETICCRS",
+            ])
         };
 
         let mut geog_angle_to_deg = 1.0_f64;
