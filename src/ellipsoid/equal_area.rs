@@ -102,24 +102,54 @@ impl AlbersEqualArea {
     /// inputs.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
+        if !easting.is_finite() || !northing.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
         let sign = if self.n >= 0.0 { 1.0 } else { -1.0 };
-        let rho = (dx * dx + dy * dy).sqrt();
-        let theta = (sign * dx).atan2(sign * dy);
-        let dlon = theta / self.n;
-        if !dlon.is_finite() || dlon.abs() > std::f64::consts::PI + 1e-9 {
+        let rho = dx.hypot(dy);
+        if !rho.is_finite() {
             return (f64::NAN, f64::NAN);
         }
-        let lon = self.lon0 + dlon;
         let q = (self.c - (rho * self.n / self.a).powi(2)) / self.n;
         let qp = authalic_q(self.e, self.e2, 1.0);
         if !q.is_finite() || q.abs() > qp + 1e-12 {
             return (f64::NAN, f64::NAN);
         }
+        // Within 1 µm of the cone apex (when a standard parallel is at ±90° so the pole maps to
+        // rho = 0), `atan2(dx, dy)` is numerically indeterminate (a 1-ULP overshoot past `rho0`
+        // flips `theta` to ±π and makes `|theta / n| > π` for `|n| < 1`).
+        let dlon = if rho <= 1e-6 {
+            0.0
+        } else {
+            let theta = (sign * dx).atan2(sign * dy);
+            let dlon = theta / self.n;
+            if !dlon.is_finite() || dlon.abs() > std::f64::consts::PI + 1e-9 {
+                return (f64::NAN, f64::NAN);
+            }
+            dlon
+        };
+        let lon = self.lon0 + dlon;
         let lat = lat_from_authalic_q(self.e, self.e2, q, qp);
         (lon, lat)
     }
+}
+
+/// Cancellation-free `(sin β, cos β)` of the authalic latitude `β` for geodetic `lat_rad`.
+///
+/// Near `±π/2`, `1 - sin²β` cancels to zero while `cos(lat)` is still non-zero; computing
+/// `1 - |sin β| = (qp - q(|lat|)) / qp` via [`authalic_qp_minus_q`] preserves full precision.
+#[inline(always)]
+fn authalic_sin_cos(e: f64, e2: f64, qp: f64, lat_rad: f64) -> (f64, f64) {
+    let sin_b = (authalic_q(e, e2, lat_rad.sin()) / qp).clamp(-1.0, 1.0);
+    let cos_b = if lat_rad.abs() > 1.0 {
+        let one_minus_abs = authalic_qp_minus_q(e, e2, lat_rad.abs()) / qp;
+        (one_minus_abs * (1.0 + sin_b.abs())).max(0.0).sqrt()
+    } else {
+        (1.0 - sin_b * sin_b).max(0.0).sqrt()
+    };
+    (sin_b, cos_b)
 }
 
 /// Lambert Azimuthal Equal-Area, ellipsoidal or spherical, in its oblique,
@@ -179,9 +209,8 @@ impl LambertAzimuthalEqualArea {
         let qp = authalic_q(ellip.e, ellip.e2, 1.0);
         let rq = (0.5 * qp).sqrt();
         let (sin0, cos0) = lat0.sin_cos();
-        let sin_b1 = authalic_q(ellip.e, ellip.e2, sin0) / qp;
-        let cos_b1 = (1.0 - sin_b1 * sin_b1).max(0.0).sqrt();
-        let d = if pole != 0 {
+        let (sin_b1, cos_b1) = authalic_sin_cos(ellip.e, ellip.e2, qp, lat0);
+        let d = if pole != 0 || cos_b1 == 0.0 {
             1.0
         } else {
             cos0 / ((1.0 - ellip.e2 * sin0 * sin0).sqrt() * rq * cos_b1)
@@ -237,19 +266,31 @@ impl LambertAzimuthalEqualArea {
                 (rho * sin_l, rho * cos_l)
             }
             _ => {
-                let q = authalic_q(self.e, self.e2, lat_rad.sin());
-                let sin_b = (q / self.qp).clamp(-1.0, 1.0);
-                let cos_b = (1.0 - sin_b * sin_b).sqrt();
-                let denom = 1.0 + self.sin_b1 * sin_b + self.cos_b1 * cos_b * cos_l;
+                let (sin_b, cos_b) = authalic_sin_cos(self.e, self.e2, self.qp, lat_rad);
+                let denom_raw = 1.0 + self.sin_b1 * sin_b + self.cos_b1 * cos_b * cos_l;
+                // Near the antipode (β ≈ -β1, Δλ ≈ ±π), both `1 + sin β1 sin β + cos β1 cos β cos Δλ`
+                // and `cos β1 sin β - sin β1 cos β cos Δλ` suffer catastrophic cancellation. Switch
+                // to the exact half-angle forms:
+                //   denom = 2 sin²((β1 + β)/2) + 2 cos β1 cos β cos²(Δλ/2)
+                //   y_num = sin(β1 + β) - 2 sin β1 cos β cos²(Δλ/2)
+                let (denom, y_num) = if denom_raw < 1e-4 {
+                    let beta = sin_b.atan2(cos_b);
+                    let beta1 = self.sin_b1.atan2(self.cos_b1);
+                    let sin_half_sum = (0.5 * (beta1 + beta)).sin();
+                    let cos_half_dlon = (0.5 * dlon).cos();
+                    let c2 = cos_half_dlon * cos_half_dlon;
+                    let denom = 2.0 * (sin_half_sum * sin_half_sum + self.cos_b1 * cos_b * c2);
+                    let y_num = (beta1 + beta).sin() - 2.0 * self.sin_b1 * cos_b * c2;
+                    (denom, y_num)
+                } else {
+                    (denom_raw, self.cos_b1 * sin_b - self.sin_b1 * cos_b * cos_l)
+                };
                 // The antipode of the projection centre has no image.
-                if denom < 1e-12 {
+                if denom <= 1e-24 {
                     return (f64::NAN, f64::NAN);
                 }
                 let b = self.a * self.rq * (2.0 / denom).sqrt();
-                (
-                    b * self.d * cos_b * sin_l,
-                    (b / self.d) * (self.cos_b1 * sin_b - self.sin_b1 * cos_b * cos_l),
-                )
+                (b * self.d * cos_b * sin_l, (b / self.d) * y_num)
             }
         };
         (

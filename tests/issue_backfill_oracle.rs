@@ -63,7 +63,6 @@ fn issue_64_epsg_2065_must_reject_tampered_prime_meridian() {
 }
 
 #[test]
-#[ignore = "tracks #65: near-polar LAEA origins produce Inf/NaN"]
 fn issue_65_laea_near_polar_origin_must_produce_finite_forward() {
     let p = LambertAzimuthalEqualArea::new(Ellipsoid::WGS84, 89.9999999, 0.0, 0.0, 0.0);
     let (x, y) = p.forward(0.0, 0.0);
@@ -74,7 +73,6 @@ fn issue_65_laea_near_polar_origin_must_produce_finite_forward() {
 }
 
 #[test]
-#[ignore = "tracks #65: LAEA rejects valid points ~5m from antipode"]
 fn issue_65_laea_near_antipode_must_produce_finite_forward() {
     let p = LambertAzimuthalEqualArea::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0, 0.0);
     let (x, y) = p.forward(179.99995_f64.to_radians(), 0.0);
@@ -85,7 +83,6 @@ fn issue_65_laea_near_antipode_must_produce_finite_forward() {
 }
 
 #[test]
-#[ignore = "tracks #66: fixed step h >= 1.0 breaks radian-unit Geostationary local_frame"]
 fn issue_66_local_frame_must_succeed_for_radian_geostationary() {
     let h = 35_786_023.0;
     let geos = Geostationary::new(Ellipsoid::WGS84, h, -75.0, SweepAxis::X, 0.0, 0.0);
@@ -216,7 +213,6 @@ fn issue_70_bounds_center_must_not_overflow_large_finite_coords() {
 }
 
 #[test]
-#[ignore = "tracks #77: LccInversePre::unproject_dx_dy lacks scalar cone-apex guard (rho_abs <= 1e-6)"]
 fn issue_77_lcc_batch_inverse_must_match_scalar_near_cone_apex() {
     let tr = Transformer::from_epsg(2154, 4326).unwrap();
     let (apex_x, apex_y) = Transformer::from_epsg(4326, 2154)
@@ -235,7 +231,6 @@ fn issue_77_lcc_batch_inverse_must_match_scalar_near_cone_apex() {
 }
 
 #[test]
-#[ignore = "tracks #78: ShiftGrid::inverse can return None when nearest lattice fails but shifted subgrid succeeds"]
 fn issue_78_shift_grid_inverse_must_fallback_to_shifted_subgrid() {
     let parent_lat = GridLattice::new(1.00075, 1.0, 1.0, 1.0, 3, 2, true).unwrap();
     let parent =
@@ -252,7 +247,6 @@ fn issue_78_shift_grid_inverse_must_fallback_to_shifted_subgrid() {
 }
 
 #[test]
-#[ignore = "tracks #79: Geostationary::min_limb_angle_rad uses asin(b/H) instead of ellipsoidal tangent atan2(b, sqrt(H^2 - a^2))"]
 fn issue_79_geostationary_min_limb_angle_must_match_ellipsoidal_tangent() {
     let h = 35_785_831.0;
     let geos = Geostationary::new(Ellipsoid::WGS84, h, 0.0, SweepAxis::X, 0.0, 0.0);
