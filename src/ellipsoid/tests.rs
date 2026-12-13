@@ -760,3 +760,33 @@ fn mollweide_forward_inverse_proj_reference_and_edges() {
         "near-pole (180°, 89.9999999°) lost precision: ({px}, {py})"
     );
 }
+
+#[test]
+fn lcc_inverse_survives_one_ulp_past_cone_apex() {
+    let lcc = LambertConformalConic::new_2sp(Ellipsoid::WGS84, 33.0, 45.0, 39.0, -96.0, 0.0, 0.0);
+    let (ax, ay) = lcc.forward((-96.0_f64).to_radians(), 90.0_f64.to_radians());
+    // 1e-9 m past the cone apex (where `dy < 0`) previously flipped `theta` to π and returned NaN.
+    let (lon, lat) = lcc.inverse(ax, ay + 1e-9);
+    assert!((lon.to_degrees() - (-96.0)).abs() < 1e-9);
+    assert!((lat.to_degrees() - 90.0).abs() < 1e-9);
+}
+
+#[test]
+fn oblique_stereographic_forward_handles_poles_and_near_poles() {
+    let rd = ObliqueStereographic::new(
+        Ellipsoid::BESSEL_1841,
+        52.156_160_555_555_6,
+        5.387_638_888_888_89,
+        0.999_907_9,
+        155_000.0,
+        463_000.0,
+    );
+    let (nx, ny) = rd.forward(0.0, 90.0_f64.to_radians());
+    assert!((nx - 155_000.0).abs() < 1e-6);
+    assert!((ny - 4_842_954.188_317_8).abs() < 1e-4);
+    let (sx, sy) = rd.forward(0.0, (-90.0_f64).to_radians());
+    assert!((sx - 155_000.0).abs() < 1e-6);
+    assert!((sy - (-36_734_327.960_018_1)).abs() < 1e-4);
+    let (_, rlat) = rd.inverse(nx, ny);
+    assert!((rlat.to_degrees() - 90.0).abs() < 1e-6);
+}

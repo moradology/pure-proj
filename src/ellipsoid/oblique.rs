@@ -83,19 +83,35 @@ impl ObliqueStereographic {
     /// Forward Oblique Stereographic double projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(x, y)` in CRS linear units.
     ///
-    /// Returns `(f64::NAN, f64::NAN)` at the poles, the antipode, or for non-finite inputs.
+    /// Returns `(f64::NAN, f64::NAN)` at the antipode, for latitudes outside `[-π/2, π/2]`,
+    /// or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
-        if lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9 {
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() > std::f64::consts::FRAC_PI_2 + 1e-12
+        {
             return (f64::NAN, f64::NAN);
         }
-        let sin_lat = lat_rad.sin();
-        let sa = (1.0 + sin_lat) / (1.0 - sin_lat);
-        let sb = (1.0 - self.e * sin_lat) / (1.0 + self.e * sin_lat);
-        let w = self.c * (sa * sb.powf(self.e)).powf(self.n);
-        let chi = 2.0 * w.sqrt().atan() - std::f64::consts::FRAC_PI_2;
+        let lat_clamped = lat_rad.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        let half_colat = 0.5 * (std::f64::consts::FRAC_PI_2 - lat_clamped.abs());
+        let (sin_chi, cos_chi) = if half_colat == 0.0 {
+            (lat_clamped.signum(), 0.0)
+        } else {
+            // Cancellation-free half-angle form of `sqrt((1 + sin φ) / (1 - sin φ))` near ±π/2.
+            let tan_half = half_colat.tan();
+            let sin_lat = lat_clamped.sin();
+            let sb = ((1.0 - self.e * sin_lat) / (1.0 + self.e * sin_lat)).powf(0.5 * self.e);
+            let base = if lat_clamped >= 0.0 {
+                sb / tan_half
+            } else {
+                tan_half * sb
+            };
+            let w_sqrt = self.c.sqrt() * base.powf(self.n);
+            let chi = 2.0 * w_sqrt.atan() - std::f64::consts::FRAC_PI_2;
+            chi.sin_cos()
+        };
         let lam = self.n * wrap_dlon(lon_rad - self.lon0);
-        let (sin_chi, cos_chi) = chi.sin_cos();
         let (sin_lam, cos_lam) = lam.sin_cos();
         let b = 1.0 + sin_chi * self.sin_chi0 + cos_chi * self.cos_chi0 * cos_lam;
         if b < 1e-12 {
