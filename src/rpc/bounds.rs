@@ -91,11 +91,14 @@ impl RpcModel {
         }
         let bounds = Bounds::from_array(acc.bounds());
         let bounds = bounds.expand(margin(bounds.width()), margin(bounds.height()));
-        let mut west = crate::wrap_degrees(bounds.min_x + self.coeffs.long_off);
-        let mut east = crate::wrap_degrees(bounds.max_x + self.coeffs.long_off);
-        if west > east || bounds.width() >= 360.0 {
-            (west, east) = (-180.0, 180.0);
-        }
+        let (west, east) = if bounds.width() >= 360.0 {
+            (-180.0, 180.0)
+        } else {
+            (
+                bounds.min_x + self.coeffs.long_off,
+                bounds.max_x + self.coeffs.long_off,
+            )
+        };
         GeoBounds::from_west_east(west, bounds.min_y.max(-90.0), east, bounds.max_y.min(90.0))
             .unwrap_or(GeoBounds::WORLD)
     }
