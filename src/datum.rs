@@ -169,6 +169,8 @@ pub(crate) enum DatumClass {
 impl DatumClass {
     pub(crate) fn matches(&self, expected: ExpectedDatum) -> bool {
         match (self, expected) {
+            (Self::Known(d), ExpectedDatum::ShiftedEpsg(0)) => *d != ExpectedDatum::Wgs84Like,
+            (Self::Known(ExpectedDatum::ShiftedEpsg(0)), ExpectedDatum::ShiftedEpsg(_)) => true,
             (Self::Known(d), exp) => *d == exp,
             (Self::OtherNonWgs84 { epsg: Some(d), .. }, ExpectedDatum::ShiftedEpsg(exp)) => {
                 exp == 0 || *d == exp
