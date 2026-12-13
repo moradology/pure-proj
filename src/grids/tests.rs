@@ -406,7 +406,8 @@ fn strict_grid_model_has_no_fallback() {
 #[test]
 fn datum_codes_from_epsg_definitions() {
     let d = |code| DatumCode::of_crs_epsg(code).map(DatumCode::epsg);
-    assert_eq!(d(26723), Some(6267)); // NAD27 UTM 23N
+    assert_eq!(d(26722), Some(6267)); // NAD27 UTM 22N
+    assert_eq!(d(26723), None); // EPSG:26723 does not exist in the EPSG registry
     assert_eq!(d(32118), None); // NAD83 New York Long Island: never NAD27
     assert_eq!(d(28355), Some(6283));
     assert_eq!(d(21781), Some(6149));
