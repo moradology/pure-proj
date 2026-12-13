@@ -70,20 +70,10 @@ impl Affine2D {
         )
     }
 
-    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
-    ///
-    /// Returns `None` if any coefficient is non-finite, the transform is singular
-    /// or the inverse has non-finite coefficients. In the normalized module the cutoff
-    /// is 1e-12 after dividing the matrix by its largest absolute entry.
-    /// Otherwise the cutoff is 1e-30 on the original determinant.
+    /// Invert only the 2×2 linear basis `(a, b, d, e)`, independent of the origin `(c, f)`.
     #[inline]
-    pub fn invert(&self) -> Option<Self> {
-        if !self.a.is_finite()
-            || !self.b.is_finite()
-            || !self.c.is_finite()
-            || !self.d.is_finite()
-            || !self.e.is_finite()
-            || !self.f.is_finite()
+    fn invert_linear(&self) -> Option<(f64, f64, f64, f64)> {
+        if !self.a.is_finite() || !self.b.is_finite() || !self.d.is_finite() || !self.e.is_finite()
         {
             return None;
         }
@@ -123,15 +113,27 @@ impl Affine2D {
             let e = self.a * inv;
             (a, b, d, e)
         };
+        if !a.is_finite() || !b.is_finite() || !d.is_finite() || !e.is_finite() {
+            return None;
+        }
+        Some((a, b, d, e))
+    }
+
+    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
+    ///
+    /// Returns `None` if any coefficient is non-finite, the transform is singular
+    /// or the inverse has non-finite coefficients. In the normalized module the cutoff
+    /// is 1e-12 after dividing the matrix by its largest absolute entry.
+    /// Otherwise the cutoff is 1e-30 on the original determinant.
+    #[inline]
+    pub fn invert(&self) -> Option<Self> {
+        if !self.c.is_finite() || !self.f.is_finite() {
+            return None;
+        }
+        let (a, b, d, e) = self.invert_linear()?;
         let c = -(a * self.c + b * self.f);
         let f = -(d * self.c + e * self.f);
-        if !a.is_finite()
-            || !b.is_finite()
-            || !c.is_finite()
-            || !d.is_finite()
-            || !e.is_finite()
-            || !f.is_finite()
-        {
+        if !c.is_finite() || !f.is_finite() {
             return None;
         }
         Some(Self { a, b, c, d, e, f })
@@ -144,11 +146,11 @@ impl Affine2D {
     }
 
     #[inline]
-    fn same_basis_with_inv(inv: &Self, other: &Self, tol: f64) -> bool {
-        let m00 = inv.a * other.a + inv.b * other.d;
-        let m01 = inv.a * other.b + inv.b * other.e;
-        let m10 = inv.d * other.a + inv.e * other.d;
-        let m11 = inv.d * other.b + inv.e * other.e;
+    fn same_basis_with_inv((ia, ib, id, ie): (f64, f64, f64, f64), other: &Self, tol: f64) -> bool {
+        let m00 = ia * other.a + ib * other.d;
+        let m01 = ia * other.b + ib * other.e;
+        let m10 = id * other.a + ie * other.d;
+        let m11 = id * other.b + ie * other.e;
         m00.is_finite()
             && m01.is_finite()
             && m10.is_finite()
@@ -160,14 +162,22 @@ impl Affine2D {
     }
 
     #[inline]
-    fn pixel_offset_with_inv(&self, inv: &Self, other: &Self) -> Option<(f64, f64)> {
-        if !other.c.is_finite() || !other.f.is_finite() {
+    fn pixel_offset_with_inv(
+        &self,
+        (ia, ib, id, ie): (f64, f64, f64, f64),
+        other: &Self,
+    ) -> Option<(f64, f64)> {
+        if !self.c.is_finite()
+            || !self.f.is_finite()
+            || !other.c.is_finite()
+            || !other.f.is_finite()
+        {
             return None;
         }
         let dx = other.c - self.c;
         let dy = other.f - self.f;
-        let col = inv.a * dx + inv.b * dy;
-        let row = inv.d * dx + inv.e * dy;
+        let col = ia * dx + ib * dy;
+        let row = id * dx + ie * dy;
         (col.is_finite() && row.is_finite()).then_some((col, row))
     }
 
@@ -189,10 +199,10 @@ impl Affine2D {
         {
             return false;
         }
-        let Some(inv) = self.invert() else {
+        let Some(inv) = self.invert_linear() else {
             return false;
         };
-        Self::same_basis_with_inv(&inv, other, tol)
+        Self::same_basis_with_inv(inv, other, tol)
     }
 
     /// Express `other`'s upper-left origin `(other.c, other.f)` in `self`'s pixel coordinates
@@ -202,11 +212,15 @@ impl Affine2D {
     /// basis so precision is independent of large CRS origin coordinates (such as UTM eastings or
     /// Web Mercator metres). Returns `None` if `self` is singular or if the result is non-finite.
     pub fn pixel_offset_of(&self, other: &Self) -> Option<(f64, f64)> {
-        if !other.c.is_finite() || !other.f.is_finite() {
+        if !self.c.is_finite()
+            || !self.f.is_finite()
+            || !other.c.is_finite()
+            || !other.f.is_finite()
+        {
             return None;
         }
-        let inv = self.invert()?;
-        self.pixel_offset_with_inv(&inv, other)
+        let inv = self.invert_linear()?;
+        self.pixel_offset_with_inv(inv, other)
     }
 
     /// Returns `true` when `self` and `other` define the same pixel grid in pixel coordinates:
@@ -224,13 +238,13 @@ impl Affine2D {
         {
             return false;
         }
-        let Some(inv) = self.invert() else {
+        let Some(inv) = self.invert_linear() else {
             return false;
         };
-        if !Self::same_basis_with_inv(&inv, other, subpixel_tol) {
+        if !Self::same_basis_with_inv(inv, other, subpixel_tol) {
             return false;
         }
-        let Some((dcol, drow)) = self.pixel_offset_with_inv(&inv, other) else {
+        let Some((dcol, drow)) = self.pixel_offset_with_inv(inv, other) else {
             return false;
         };
         dcol.abs() <= subpixel_tol && drow.abs() <= subpixel_tol

@@ -338,7 +338,6 @@ fn issue_85_adjacent_tile_bounds_3857_must_intersect() {
 }
 
 #[test]
-#[ignore = "tracks #86: same_basis/pixel_offset_of/matches_grid fail on large origins despite documented origin-independence"]
 fn issue_86_affine_same_basis_must_be_origin_independent_on_large_origins() {
     let a = Affine2D::from_gdal([1e308, 0.5, 0.0, 0.0, 0.0, 1.0]);
     assert!(
