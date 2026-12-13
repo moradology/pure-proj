@@ -16,8 +16,8 @@
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use pure_proj::CrsModel;
 use pure_proj::wkt::{DeclaredCrs, ValidateOptions};
+use pure_proj::{CrsError, CrsModel};
 use serde_json::{Value, json};
 
 fn assert_params_finite(d: &DeclaredCrs) {
@@ -54,6 +54,7 @@ fn assert_params_finite(d: &DeclaredCrs) {
 fn check_value(v: &Value) {
     match DeclaredCrs::from_projjson(v) {
         Ok(declared) => {
+            assert!(v.is_object(), "non-object accepted: {v}");
             assert_params_finite(&declared);
             if let Some(code) = declared.epsg {
                 assert!(code > 0);
@@ -63,7 +64,10 @@ fn check_value(v: &Value) {
                 }
             }
         }
-        Err(_) => assert!(!v.is_object(), "object rejected: {v}"),
+        Err(CrsError::Invalid { input, .. }) => {
+            assert!(input.chars().count() <= 257, "error echoes oversized input");
+        }
+        Err(other) => panic!("unexpected error variant from from_projjson: {other:?}"),
     }
     // Recurse into nested objects too: base_crs, etc. must also be safe on their own.
     if let Some(obj) = v.as_object() {

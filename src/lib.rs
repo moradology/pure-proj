@@ -57,6 +57,7 @@
 //! ```
 
 mod affine;
+mod claims;
 mod crs;
 mod datum;
 pub mod edge_bounds;

@@ -15,7 +15,6 @@ use pure_proj::{
 };
 
 #[test]
-#[ignore = "tracks #62: overflowing ANGLEUNIT -> NaN passes validate_expected"]
 fn issue_62_overflowing_angleunit_must_not_silently_pass_validation() {
     let wkt = r#"GEOGCS["WGS 84",
         DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
@@ -30,7 +29,6 @@ fn issue_62_overflowing_angleunit_must_not_silently_pass_validation() {
 }
 
 #[test]
-#[ignore = "tracks #63: geographic angular units (e.g. radians) are silently dropped and accepted as degrees"]
 fn issue_63_geogcs_radian_unit_must_not_be_accepted_as_degrees() {
     let wkt = r#"GEOGCS["WGS 84",
         DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
@@ -102,7 +100,6 @@ fn issue_66_local_frame_must_succeed_for_radian_geostationary() {
 
 #[cfg(feature = "projjson")]
 #[test]
-#[ignore = "tracks #68: PROJJSON ScaleUnit conversion factors are ignored"]
 fn issue_68_projjson_scale_unit_conversion_factor_must_be_applied() {
     let pj: serde_json::Value = serde_json::json!({
         "type": "ProjectedCRS",
@@ -152,7 +149,6 @@ fn issue_68_projjson_scale_unit_conversion_factor_must_be_applied() {
 
 #[cfg(feature = "projjson")]
 #[test]
-#[ignore = "tracks #68: PROJJSON malformed inverse_flattening silently defaults to sphere"]
 fn issue_68_projjson_malformed_inverse_flattening_must_not_default_to_sphere() {
     let pj: serde_json::Value = serde_json::json!({
         "type": "GeographicCRS",
