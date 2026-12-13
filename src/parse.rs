@@ -682,9 +682,9 @@ fn parse_proj4(
                     }
                 }
                 ProjDatum::Nad27 => {
-                    if is_south || !(1..=23).contains(&zone_num) {
+                    if is_south || !(1..=22).contains(&zone_num) {
                         return Err(invalid(format!(
-                            "NAD27 UTM is only supported for northern zones 1..=23 (got zone={zone_num}, south={is_south})"
+                            "NAD27 UTM is only supported for northern zones 1..=22 (got zone={zone_num}, south={is_south})"
                         )));
                     }
                     26700 + zone_num

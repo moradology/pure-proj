@@ -132,7 +132,7 @@ pub fn epsg_codes() -> impl Iterator<Item = u32> {
         .into_iter()
         .chain(geotiff::WGS84_LIKE_GCS.iter().copied())
         .chain(crs::SPECIAL_EPSG_CODES.iter().copied())
-        .chain(26701..=26723)
+        .chain(26701..=26722)
         .chain(epsg_table::EPSG_TABLE.iter().map(|d| d.code))
         .chain(epsg_extended::codes())
         .collect();
