@@ -2260,11 +2260,31 @@ impl DeclaredCrs {
             if let Some(pm) = geog.find_child(&["PRIMEM"])
                 && let Some(val) = pm.arg_f64(1)
             {
-                let scale_to_deg = pm
+                let scale_to_deg = if let Some(deg) = pm
                     .find_child(&["ANGLEUNIT", "UNIT"])
                     .and_then(|u| u.unit_factor())
                     .map(|r| r.to_degrees())
-                    .unwrap_or(geog_angle_to_deg);
+                {
+                    deg
+                } else {
+                    // GDAL and ESRI WKT1 (and unitless WKT2 PRIMEM) emit the Paris meridian in
+                    // degrees (2.33722917°) inside grad-based geographic CRSs (EPSG:4807/4810/
+                    // 4811/4816/4821/22300/27561..27574/29701/29702). Match PROJ's WKT1Parser:
+                    // keep ~2.33722917 as degrees instead of multiplying by 0.9 again, while
+                    // still scaling OGC 01-009 grad values (2.5969213) and arbitrary longitudes.
+                    let is_paris = pm
+                        .first_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case("Paris"))
+                        || pm.epsg_code() == Some(8903);
+                    if is_paris
+                        && (geog_angle_to_deg - 0.9).abs() < 1e-6
+                        && (val - 2.337_229_17).abs() < 1e-4
+                    {
+                        1.0
+                    } else {
+                        geog_angle_to_deg
+                    }
+                };
                 out.datum.prime_meridian_deg = Some(val * scale_to_deg);
             }
         }
