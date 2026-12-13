@@ -356,10 +356,16 @@ impl LambertConformalConic {
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
         let sign = if self.n >= 0.0 { 1.0 } else { -1.0 };
-        let rho = sign * (dx * dx + dy * dy).sqrt();
-        if rho == 0.0 {
+        let rho_abs = dx.hypot(dy);
+        if !rho_abs.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
+        // Within 1 µm of the cone apex, `atan2(dx, dy)` is numerically indeterminate (a 1-ULP
+        // rounding past `rho0` flips `theta` to ±π and makes `|theta / n| > π` for `|n| < 1`).
+        if rho_abs <= 1e-6 {
             return (self.lon0, sign * std::f64::consts::FRAC_PI_2);
         }
+        let rho = sign * rho_abs;
         let theta = (sign * dx).atan2(sign * dy);
         let dlon = theta / self.n;
         if !dlon.is_finite() || dlon.abs() > std::f64::consts::PI + 1e-9 {
