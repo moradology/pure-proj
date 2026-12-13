@@ -175,9 +175,10 @@ impl DeclaredProjection {
             | "latitude of projection centre"
             | "latitude of projection center"
             | "latitude of center" => self.lat0_deg = ang(raw),
-            "scale factor" | "scale factor at natural origin" | "scale factor on initial line" => {
-                self.k0 = Some(raw)
-            }
+            "scale factor"
+            | "scale factor at natural origin"
+            | "scale factor on initial line"
+            | "scale factor on pseudo standard parallel" => self.k0 = Some(raw),
             "standard parallel 1" | "latitude of 1st standard parallel" => {
                 self.std_parallel_1_deg = ang(raw);
             }
@@ -1263,6 +1264,15 @@ impl ExpectedEpsgParams {
                     hom.false_easting,
                     hom.false_northing,
                     hom.unit,
+                    None,
+                ),
+                Projection::Krovak(k) => (
+                    Some(k.lon0.to_degrees()),
+                    Some(k.lat0.to_degrees()),
+                    Some(k.k0),
+                    Some(k.false_easting * k.unit),
+                    Some(k.false_northing * k.unit),
+                    None,
                     None,
                 ),
                 _ => (None, None, None, None, None, None, None),

@@ -597,8 +597,12 @@ impl RotatedPole {
 pub struct Krovak {
     /// First eccentricity.
     pub(crate) e: f64,
+    /// Latitude of the projection centre, in radians.
+    pub(crate) lat0: f64,
     /// Longitude of origin, in radians.
     pub(crate) lon0: f64,
+    /// Scale factor on the pseudo standard parallel (dimensionless).
+    pub(crate) k0: f64,
     /// EPSG constant `B` (Gaussian sphere exponent), dimensionless.
     pub(crate) alpha: f64,
     /// Sine of the cone axis azimuth `alpha_c` (co-latitude of the cone axis).
@@ -679,7 +683,9 @@ impl Krovak {
         let (sin_alpha_c, cos_alpha_c) = alpha_c.sin_cos();
         Self {
             e,
+            lat0: phi0,
             lon0,
+            k0,
             alpha,
             sin_alpha_c,
             cos_alpha_c,

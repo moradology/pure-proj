@@ -1416,3 +1416,29 @@ fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
         .unwrap_err();
     assert!(matches!(err.kind(), MismatchKind::CentralMeridian { .. }));
 }
+
+#[test]
+fn krovak_wkt_validates_origin_scale_and_false_origins() {
+    let model = CrsModel::from_epsg(5514).unwrap();
+    let wkt = r#"PROJCRS["S-JTSK / Krovak East North",BASEGEOGCRS["S-JTSK",DATUM["System of the Unified Trigonometrical Cadastral Network",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4156]],CONVERSION["Krovak East North (Greenwich)",METHOD["Krovak (North Orientated)",ID["EPSG",1041]],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8811]],PARAMETER["Longitude of origin",24.8333333333333,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8833]],PARAMETER["Co-latitude of cone axis",30.2881397527778,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",1036]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8818]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1],ID["EPSG",8819]],PARAMETER["False easting",0,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",0,LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["easting (X)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["northing (Y)",north,ORDER[2],LENGTHUNIT["metre",1]],ID["EPSG",5514]]"#;
+    let declared = DeclaredCrs::from_wkt(wkt).unwrap();
+    assert_eq!(declared.projection().unwrap().k0, Some(0.9999));
+    assert_eq!(
+        CrsModel::from_wkt(wkt).unwrap(),
+        (model.clone(), Some(5514))
+    );
+
+    let bad_k0 = wkt.replace("0.9999", "0.5");
+    let err = DeclaredCrs::from_wkt(&bad_k0)
+        .unwrap()
+        .validate_against(&model)
+        .unwrap_err();
+    assert!(matches!(err.kind(), MismatchKind::ScaleFactor { .. }));
+
+    let bad_lon0 = wkt.replace("24.8333333333333", "0.0");
+    let err = DeclaredCrs::from_wkt(&bad_lon0)
+        .unwrap()
+        .validate_against(&model)
+        .unwrap_err();
+    assert!(matches!(err.kind(), MismatchKind::CentralMeridian { .. }));
+}
