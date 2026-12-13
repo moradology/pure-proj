@@ -642,7 +642,22 @@ impl DeclaredCrs {
         model: &CrsModel,
         opts: &ValidateOptions,
     ) -> Result<(), CrsMismatch> {
-        let code = opts.epsg.and_then(|c| u16::try_from(c).ok()).unwrap_or(0);
+        let inferred_epsg = opts.epsg.or_else(|| model.epsg());
+        let mut code = inferred_epsg
+            .and_then(|c| u16::try_from(c).ok())
+            .unwrap_or(0);
+        // `CrsModel` represents Ferro S-JTSK (`2065` / `5221`) identically to Greenwich S-JTSK
+        // (`5513` / `5514`). When the caller did not pin an explicit EPSG code in `opts`, accept
+        // a Ferro prime meridian (`-17°40'`) against the matching S-JTSK model.
+        if opts.epsg.is_none()
+            && matches!(code, 5513 | 5514)
+            && self
+                .datum
+                .prime_meridian_deg
+                .is_some_and(|pm| (pm + 17.666_666_666_666_668).abs() < 1e-4)
+        {
+            code = if code == 5513 { 2065 } else { 5221 };
+        }
         let mut expected = ExpectedEpsgParams::from_epsg_and_model(code, model);
         if let Some(ellip) = opts.ellipsoid {
             expected.ellipsoid = Some(ellipsoid_to_a_rf(ellip));
