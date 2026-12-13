@@ -978,13 +978,44 @@ fn unknown_projection_method_and_kind_and_datum_mismatches_are_rejected() {
 
 #[test]
 fn top_level_epsg_code_filters_inner_components_and_picks_last_valid_epsg() {
-    // Inner-only component codes (6326, 7030, 8901, 9001, 9002, 9003, 9102, 9122) are ignored
+    // Inner-only component codes (6326, 7030, 8901, 9001, 9002, 9102, 9122) are ignored
     // by top_level_epsg_code, while epsg_code returns them.
-    for inner in [6326_u16, 7030, 8901, 9001, 9002, 9003, 9102, 9122] {
+    for inner in [6326_u16, 7030, 8901, 9001, 9002, 9102, 9122] {
         let wkt = format!(r#"GEOGCS["X",AUTHORITY["EPSG","{inner}"]]"#);
         let node = parse_wkt_typed(&wkt).unwrap();
         assert_eq!(node.epsg_code(), Some(inner));
         assert_eq!(node.top_level_epsg_code(), None);
+    }
+
+    // EPSG:9003 is both US survey foot (unit) and IGS97 (Geographic 2D CRS): rejected on a
+    // bare UNIT fragment, accepted on a top-level CRS node.
+    let unit_9003 = r#"UNIT["US survey foot",0.3048006096012192,AUTHORITY["EPSG","9003"]]"#;
+    assert!(parse_wkt_typed(unit_9003).is_err());
+    assert_eq!(extract_epsg(unit_9003), None);
+
+    let igs97 = parse_wkt_typed(r#"GEOGCS["IGS97",AUTHORITY["EPSG","9003"]]"#).unwrap();
+    assert_eq!(igs97.top_level_epsg_code(), Some(9003));
+
+    // S-JTSK/05 (5228, datum 1052) and S-JTSK [JTSK03] (8351, datum 1201) validate against
+    // their S-JTSK datum family in WKT1/WKT2.
+    #[cfg(feature = "epsg-extended")]
+    for (code, datum_name, datum_epsg) in [
+        (
+            5228_u32,
+            "System_of_the_Unified_Trigonometrical_Cadastral_Network_05",
+            1052_u32,
+        ),
+        (
+            8351_u32,
+            "System_of_the_Unified_Trigonometrical_Cadastral_Network_JTSK03",
+            1201_u32,
+        ),
+    ] {
+        let wkt = format!(
+            r#"GEOGCS["S-JTSK",DATUM["{datum_name}",SPHEROID["Bessel 1841",6377397.155,299.1528128,AUTHORITY["EPSG","7004"]],AUTHORITY["EPSG","{datum_epsg}"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","{code}"]]"#
+        );
+        assert_eq!(extract_epsg(&wkt), Some(code));
+        assert_eq!(CrsModel::from_wkt(&wkt).unwrap().1, Some(code));
     }
 
     // Non-EPSG authorities and zero/invalid codes are skipped; last valid EPSG wins
@@ -1707,6 +1738,36 @@ fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
 }
 
 #[test]
+fn wkt1_paris_primem_in_grad_geogcs_preserves_degree_longitude() {
+    // GDAL/ESRI WKT1 emits Paris as 2.33722917 degrees even when GEOGCS uses grad.
+    let gdal_wkt1 = r#"GEOGCS["Tananarive (Paris)",DATUM["Tananarive_1925_Paris",SPHEROID["International 1924",6378388,297]],PRIMEM["Paris",2.33722917,AUTHORITY["EPSG","8903"]],UNIT["grad",0.0157079632679489,AUTHORITY["EPSG","9105"]],AUTHORITY["EPSG","4810"]]"#;
+    let pm = DeclaredCrs::from_wkt(gdal_wkt1)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm - 2.337_229_17).abs() < 1e-6, "got {pm}");
+
+    // Strict OGC 01-009 grad value (2.5969213 grad) still scales to 2.33722917°.
+    let ogc_wkt1 = gdal_wkt1.replace("2.33722917", "2.5969213");
+    let pm_ogc = DeclaredCrs::from_wkt(&ogc_wkt1)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm_ogc - 2.337_229_17).abs() < 1e-6, "got {pm_ogc}");
+
+    // Arbitrary Paris longitude is not silently rewritten.
+    let tampered = gdal_wkt1.replace("2.33722917", "90.0");
+    let pm_tampered = DeclaredCrs::from_wkt(&tampered)
+        .unwrap()
+        .datum
+        .prime_meridian_deg
+        .unwrap();
+    assert!((pm_tampered - 81.0).abs() < 1e-6, "got {pm_tampered}");
+}
+
+#[test]
 fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
     // Non-horizontal WKT1/WKT2 roots carrying a valid horizontal EPSG code must be rejected.
     for wkt in [
@@ -1796,4 +1857,31 @@ fn validate_against_infers_model_epsg_for_non_greenwich_pm_and_shifted_datums() 
     let declared_29702 = DeclaredCrs::from_wkt(wkt_29702).unwrap();
     let model_29702 = CrsModel::from_epsg(29702).unwrap();
     declared_29702.validate_against(&model_29702).unwrap();
+}
+
+#[test]
+fn validate_rejects_mutated_params_on_special_and_eqc_projections() {
+    // 1. Hardcoded EPSG:27700 (Transverse Mercator, lat0 = 49°): mutated lat0 must fail.
+    let bng_bad_lat0 = r#"PROJCRS["OSGB36 / British National Grid",BASEGEOGCRS["OSGB36",DATUM["OSGB 1936",ELLIPSOID["Airy 1830",6377563.396,299.3249646,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["British National Grid",METHOD["Transverse Mercator"],PARAMETER["Latitude of natural origin",54,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",-2,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor at natural origin",0.9996012717,SCALEUNIT["unity",1]],PARAMETER["False easting",400000,LENGTHUNIT["metre",1]],PARAMETER["False northing",-100000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",27700]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(bng_bad_lat0),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 2. Hardcoded EPSG:5514 (Krovak): mutated false easting, lat0, k0, and pseudo std parallel must fail.
+    let krovak_bad_fe = r#"PROJCRS["S-JTSK / Krovak East North",BASEGEOGCRS["S-JTSK",DATUM["System of the Unified Trigonometrical Cadastral Network",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["Krovak East North",METHOD["Krovak (North Orientated)"],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of origin",24.8333333333333,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1]],PARAMETER["False easting",500,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",5514]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(krovak_bad_fe),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 3. Table-driven EPSG:4087 (Equidistant Cylindrical, lat_ts = 0°): mutated lat_ts must fail.
+    #[cfg(feature = "epsg-extended")]
+    {
+        let eqc_bad_lat_ts = r#"PROJCRS["WGS 84 / World Equidistant Cylindrical",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["World Equidistant Cylindrical",METHOD["Equidistant Cylindrical"],PARAMETER["Latitude of 1st standard parallel",5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",4087]]"#;
+        assert!(matches!(
+            CrsModel::from_wkt(eqc_bad_lat_ts),
+            Err(crate::CrsError::Mismatch(_))
+        ));
+    }
 }

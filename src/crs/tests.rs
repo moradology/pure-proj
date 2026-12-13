@@ -1428,3 +1428,22 @@ fn regional_wrapping_preserves_the_gap_in_nearly_global_grids() {
         }
     }
 }
+
+#[test]
+fn nad27_utm_stops_at_zone_22n_rejecting_nonexistent_epsg_26723() {
+    assert_eq!(CrsModel::from_epsg(26722).unwrap().epsg(), Some(26722));
+    assert_eq!(
+        CrsModel::from_epsg(26723),
+        Err(CrsError::UnsupportedEpsg { code: 26723 })
+    );
+    assert!(CrsModel::from_user_str("+proj=utm +zone=22 +datum=NAD27").is_ok());
+    assert!(CrsModel::from_user_str("+proj=utm +zone=23 +datum=NAD27").is_err());
+    assert!(!crate::epsg_codes().any(|c| c == 26723));
+    assert!(CrsModel::from_epsg(26923).is_ok());
+    assert_eq!(
+        CrsModel::from_user_str("+proj=utm +zone=23 +datum=NAD83")
+            .unwrap()
+            .1,
+        Some(26923)
+    );
+}
