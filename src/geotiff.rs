@@ -404,9 +404,13 @@ impl GeoKeysExt for GeoKeys {
                 // CT_Mercator (1SP / 2SP)
                 7 => {
                     let lon0 = require_finite(lon0.unwrap_or(0.0), "central meridian")?;
+                    let nat_origin_lat = match gk.nat_origin_lat {
+                        Some(v) => Some(require_lat(v, true, "latitude of natural origin")?),
+                        None => None,
+                    };
                     let lat_ts_opt = gk
                         .std_parallel_1
-                        .or_else(|| gk.nat_origin_lat.filter(|v| v.abs() > 1e-9));
+                        .or_else(|| nat_origin_lat.filter(|v| v.abs() > 1e-9));
                     if let Some(lat_ts_raw) = lat_ts_opt {
                         let lat_ts = require_lat(lat_ts_raw, true, "standard parallel")?;
                         build(M::Merc2sp, [lat_ts, lon0, fe, fn_m, 0.0, 0.0, 0.0])
@@ -512,6 +516,12 @@ impl GeoKeysExt for GeoKeys {
 
         // 3. Geographic CRS in degrees.
         if gk.model_type == Some(2) || (gk.model_type.is_none() && gk.geographic_type.is_some()) {
+            if let Some(code) = gk.geographic_type
+                && !matches!(code, 4326 | 4979 | 32767)
+                && WGS84_LIKE_GCS.binary_search(&code).is_ok()
+            {
+                return Ok(CrsModel::wgs84_like_geographic(code));
+            }
             return Ok(CrsModel::WGS84);
         }
 

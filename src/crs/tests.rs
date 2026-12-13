@@ -132,10 +132,11 @@ fn accepts_geographic_crs_on_wgs84_like_datums() {
             k.model_type = Some(2);
             k.geographic_type = Some(gcs);
         });
-        assert!(
-            matches!(gk.to_crs_model(), Ok(CrsModel::WGS84)),
-            "EPSG:{gcs}"
-        );
+        let model = gk
+            .to_crs_model()
+            .unwrap_or_else(|e| panic!("EPSG:{gcs}: {e}"));
+        assert!(model.is_wgs84_degrees(), "EPSG:{gcs}");
+        assert_eq!(model.epsg(), Some(u32::from(gcs)), "EPSG:{gcs}");
     }
 }
 

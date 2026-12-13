@@ -1400,6 +1400,295 @@ fn extract_params_propagates_malformed_proj4_extension() {
 }
 
 #[test]
+fn single_standard_parallel_validated_for_cea_polar_ts_and_merc2sp() {
+    // 1. Cylindrical Equal Area (EPSG:6933, expected lat_ts = 30.0°)
+    let m6933 = CrsModel::from_epsg(6933).unwrap();
+    let cea_wkt1 = |sp1: f64| {
+        format!(
+            r#"PROJCS["WGS 84 / NSIDC EASE-Grid 2.0 Global",
+                GEOGCS["WGS 84",
+                    DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
+                    PRIMEM["Greenwich",0],
+                    UNIT["degree",0.0174532925199433]],
+                PROJECTION["Cylindrical_Equal_Area"],
+                PARAMETER["standard_parallel_1",{sp1}],
+                PARAMETER["central_meridian",0],
+                PARAMETER["false_easting",0],
+                PARAMETER["false_northing",0],
+                UNIT["metre",1],
+                AUTHORITY["EPSG","6933"]]"#
+        )
+    };
+    validate_wkt_against_epsg(&cea_wkt1(30.0), 6933, &m6933).unwrap();
+    // CEA scale is symmetric about the equator: -30° is equivalent to +30°.
+    validate_wkt_against_epsg(&cea_wkt1(-30.0), 6933, &m6933).unwrap();
+    let err = validate_wkt_against_epsg(&cea_wkt1(60.0), 6933, &m6933).unwrap_err();
+    assert!(err.contains("standard parallel"), "{err}");
+
+    // Bare "standard_parallel" alias
+    let cea_bare_sp = cea_wkt1(60.0).replace("standard_parallel_1", "standard_parallel");
+    let err = validate_wkt_against_epsg(&cea_bare_sp, 6933, &m6933).unwrap_err();
+    assert!(err.contains("standard parallel"), "{err}");
+
+    // WKT2 alias: "Latitude of 1st standard parallel" and "Latitude of standard parallel"
+    let cea_wkt2 = |param_name: &str, sp: f64| {
+        format!(
+            r#"PROJCRS["WGS 84 / NSIDC EASE-Grid 2.0 Global",
+                BASEGEOGCRS["WGS 84",
+                    DATUM["World Geodetic System 1984",
+                        ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]]],
+                CONVERSION["US NSIDC EASE-Grid 2.0 Global",
+                    METHOD["Lambert Cylindrical Equal Area",ID["EPSG",9835]],
+                    PARAMETER["{param_name}",{sp},ANGLEUNIT["degree",0.0174532925199433]],
+                    PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],
+                    PARAMETER["False easting",0,LENGTHUNIT["metre",1]],
+                    PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],
+                CS[Cartesian,2],
+                AXIS["easting (X)",east,LENGTHUNIT["metre",1]],
+                AXIS["northing (Y)",north,LENGTHUNIT["metre",1]],
+                ID["EPSG",6933]]"#
+        )
+    };
+    validate_wkt_against_epsg(
+        &cea_wkt2("Latitude of 1st standard parallel", 30.0),
+        6933,
+        &m6933,
+    )
+    .unwrap();
+    validate_wkt_against_epsg(
+        &cea_wkt2("Latitude of standard parallel", 30.0),
+        6933,
+        &m6933,
+    )
+    .unwrap();
+    let err = validate_wkt_against_epsg(
+        &cea_wkt2("Latitude of standard parallel", 60.0),
+        6933,
+        &m6933,
+    )
+    .unwrap_err();
+    assert!(err.contains("standard parallel"), "{err}");
+
+    // PROJJSON for EPSG:6933
+    #[cfg(feature = "projjson")]
+    {
+        let cea_projjson = |sp: f64| {
+            format!(
+                r#"{{
+                    "type": "ProjectedCRS",
+                    "name": "WGS 84 / NSIDC EASE-Grid 2.0 Global",
+                    "base_crs": {{
+                        "name": "WGS 84",
+                        "datum": {{
+                            "type": "GeodeticReferenceFrame",
+                            "name": "World Geodetic System 1984",
+                            "ellipsoid": {{"name": "WGS 84", "semi_major_axis": 6378137, "inverse_flattening": 298.257223563}}
+                        }}
+                    }},
+                    "conversion": {{
+                        "name": "US NSIDC EASE-Grid 2.0 Global",
+                        "method": {{"name": "Lambert Cylindrical Equal Area", "id": {{"authority": "EPSG", "code": 9835}}}},
+                        "parameters": [
+                            {{"name": "Latitude of 1st standard parallel", "value": {sp}, "unit": "degree"}},
+                            {{"name": "Longitude of natural origin", "value": 0, "unit": "degree"}},
+                            {{"name": "False easting", "value": 0, "unit": "metre"}},
+                            {{"name": "False northing", "value": 0, "unit": "metre"}}
+                        ]
+                    }},
+                    "coordinate_system": {{
+                        "subtype": "Cartesian",
+                        "axis": [
+                            {{"name": "Easting", "abbreviation": "X", "direction": "east", "unit": "metre"}},
+                            {{"name": "Northing", "abbreviation": "Y", "direction": "north", "unit": "metre"}}
+                        ]
+                    }},
+                    "id": {{"authority": "EPSG", "code": 6933}}
+                }}"#
+            )
+        };
+        let opts6933 = ValidateOptions::default().with_epsg(6933);
+        let ok_json: serde_json::Value = serde_json::from_str(&cea_projjson(30.0)).unwrap();
+        DeclaredCrs::from_projjson(&ok_json)
+            .unwrap()
+            .validate_against_with(&m6933, &opts6933)
+            .unwrap();
+        let bad_json: serde_json::Value = serde_json::from_str(&cea_projjson(60.0)).unwrap();
+        let err = DeclaredCrs::from_projjson(&bad_json)
+            .unwrap()
+            .validate_against_with(&m6933, &opts6933)
+            .unwrap_err();
+        assert!(err.to_string().contains("standard parallel"), "{err}");
+    }
+
+    // 2. Polar Stereographic variant B (EPSG:3413, expected lat_ts = 70.0°)
+    let m3413 = CrsModel::from_epsg(3413).unwrap();
+    let polar_wkt2 = |sp: f64| {
+        format!(
+            r#"PROJCRS["WGS 84 / NSIDC Sea Ice Polar Stereographic North",
+                BASEGEOGCRS["WGS 84",
+                    DATUM["World Geodetic System 1984",
+                        ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]]],
+                CONVERSION["US NSIDC Sea Ice polar stereographic north",
+                    METHOD["Polar Stereographic (variant B)",ID["EPSG",9829]],
+                    PARAMETER["Latitude of standard parallel",{sp},ANGLEUNIT["degree",0.0174532925199433]],
+                    PARAMETER["Longitude of origin",-45,ANGLEUNIT["degree",0.0174532925199433]],
+                    PARAMETER["False easting",0,LENGTHUNIT["metre",1]],
+                    PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],
+                CS[Cartesian,2],
+                AXIS["easting (X)",south,MERIDIAN[90],LENGTHUNIT["metre",1]],
+                AXIS["northing (Y)",south,MERIDIAN[180],LENGTHUNIT["metre",1]],
+                ID["EPSG",3413]]"#
+        )
+    };
+    validate_wkt_against_epsg(&polar_wkt2(70.0), 3413, &m3413).unwrap();
+    let err = validate_wkt_against_epsg(&polar_wkt2(75.0), 3413, &m3413).unwrap_err();
+    assert!(err.contains("standard parallel"), "{err}");
+    let err = validate_wkt_against_epsg(&polar_wkt2(-70.0), 3413, &m3413).unwrap_err();
+    assert!(err.contains("standard parallel"), "{err}");
+
+    // WKT1 PolarTs carrying lat_ts in latitude_of_origin accepts 70° and 90°, but rejects 75°.
+    let polar_wkt1 = |lat0: f64| {
+        format!(
+            r#"PROJCS["WGS 84 / NSIDC Sea Ice Polar Stereographic North",
+                GEOGCS["WGS 84",
+                    DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
+                    PRIMEM["Greenwich",0],
+                    UNIT["degree",0.0174532925199433]],
+                PROJECTION["Polar_Stereographic"],
+                PARAMETER["latitude_of_origin",{lat0}],
+                PARAMETER["central_meridian",-45],
+                PARAMETER["false_easting",0],
+                PARAMETER["false_northing",0],
+                UNIT["metre",1],
+                AUTHORITY["EPSG","3413"]]"#
+        )
+    };
+    validate_wkt_against_epsg(&polar_wkt1(70.0), 3413, &m3413).unwrap();
+    validate_wkt_against_epsg(&polar_wkt1(90.0), 3413, &m3413).unwrap();
+    let err = validate_wkt_against_epsg(&polar_wkt1(75.0), 3413, &m3413).unwrap_err();
+    assert!(err.contains("latitude of origin"), "{err}");
+
+    // PROJJSON for EPSG:3413
+    #[cfg(feature = "projjson")]
+    {
+        let polar_projjson = |sp: f64| {
+            format!(
+                r#"{{
+                    "type": "ProjectedCRS",
+                    "name": "WGS 84 / NSIDC Sea Ice Polar Stereographic North",
+                    "base_crs": {{
+                        "name": "WGS 84",
+                        "datum": {{
+                            "type": "GeodeticReferenceFrame",
+                            "name": "World Geodetic System 1984",
+                            "ellipsoid": {{"name": "WGS 84", "semi_major_axis": 6378137, "inverse_flattening": 298.257223563}}
+                        }}
+                    }},
+                    "conversion": {{
+                        "name": "US NSIDC Sea Ice polar stereographic north",
+                        "method": {{"name": "Polar Stereographic (variant B)", "id": {{"authority": "EPSG", "code": 9829}}}},
+                        "parameters": [
+                            {{"name": "Latitude of standard parallel", "value": {sp}, "unit": "degree"}},
+                            {{"name": "Longitude of origin", "value": -45, "unit": "degree"}},
+                            {{"name": "False easting", "value": 0, "unit": "metre"}},
+                            {{"name": "False northing", "value": 0, "unit": "metre"}}
+                        ]
+                    }},
+                    "id": {{"authority": "EPSG", "code": 3413}}
+                }}"#
+            )
+        };
+        let opts3413 = ValidateOptions::default().with_epsg(3413);
+        let ok_json: serde_json::Value = serde_json::from_str(&polar_projjson(70.0)).unwrap();
+        DeclaredCrs::from_projjson(&ok_json)
+            .unwrap()
+            .validate_against_with(&m3413, &opts3413)
+            .unwrap();
+        let bad_json: serde_json::Value = serde_json::from_str(&polar_projjson(75.0)).unwrap();
+        let err = DeclaredCrs::from_projjson(&bad_json)
+            .unwrap()
+            .validate_against_with(&m3413, &opts3413)
+            .unwrap_err();
+        assert!(err.to_string().contains("standard parallel"), "{err}");
+    }
+
+    // 3. Mercator (variant B / 2SP) (EPSG:3994, expected lat_ts = -41.0°)
+    #[cfg(feature = "epsg-extended")]
+    {
+        let m3994 = CrsModel::from_epsg(3994).unwrap();
+        let merc_wkt1 = |sp1: f64| {
+            format!(
+                r#"PROJCS["WGS 84 / Mercator 41",
+                    GEOGCS["WGS 84",
+                        DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
+                        PRIMEM["Greenwich",0],
+                        UNIT["degree",0.0174532925199433]],
+                    PROJECTION["Mercator_2SP"],
+                    PARAMETER["standard_parallel_1",{sp1}],
+                    PARAMETER["central_meridian",100],
+                    PARAMETER["false_easting",0],
+                    PARAMETER["false_northing",0],
+                    UNIT["metre",1],
+                    AUTHORITY["EPSG","3994"]]"#
+            )
+        };
+        validate_wkt_against_epsg(&merc_wkt1(-41.0), 3994, &m3994).unwrap();
+        // Merc2sp scale is symmetric about the equator: +41° is equivalent to -41°.
+        validate_wkt_against_epsg(&merc_wkt1(41.0), 3994, &m3994).unwrap();
+        let err = validate_wkt_against_epsg(&merc_wkt1(-20.0), 3994, &m3994).unwrap_err();
+        assert!(err.contains("standard parallel"), "{err}");
+
+        #[cfg(feature = "projjson")]
+        {
+            let merc_projjson = |sp: f64| {
+                format!(
+                    r#"{{
+                        "type": "ProjectedCRS",
+                        "name": "WGS 84 / Mercator 41",
+                        "base_crs": {{
+                            "name": "WGS 84",
+                            "datum": {{
+                                "type": "GeodeticReferenceFrame",
+                                "name": "World Geodetic System 1984",
+                                "ellipsoid": {{"name": "WGS 84", "semi_major_axis": 6378137, "inverse_flattening": 298.257223563}}
+                            }}
+                        }},
+                        "conversion": {{
+                            "name": "Mercator 41",
+                            "method": {{"name": "Mercator (variant B)", "id": {{"authority": "EPSG", "code": 9805}}}},
+                            "parameters": [
+                                {{"name": "Latitude of 1st standard parallel", "value": {sp}, "unit": "degree"}},
+                                {{"name": "Longitude of natural origin", "value": 100, "unit": "degree"}},
+                                {{"name": "False easting", "value": 0, "unit": "metre"}},
+                                {{"name": "False northing", "value": 0, "unit": "metre"}}
+                            ]
+                        }},
+                        "id": {{"authority": "EPSG", "code": 3994}}
+                    }}"#
+                )
+            };
+            let opts3994 = ValidateOptions::default().with_epsg(3994);
+            let ok_json: serde_json::Value = serde_json::from_str(&merc_projjson(-41.0)).unwrap();
+            DeclaredCrs::from_projjson(&ok_json)
+                .unwrap()
+                .validate_against_with(&m3994, &opts3994)
+                .unwrap();
+            let sym_json: serde_json::Value = serde_json::from_str(&merc_projjson(41.0)).unwrap();
+            DeclaredCrs::from_projjson(&sym_json)
+                .unwrap()
+                .validate_against_with(&m3994, &opts3994)
+                .unwrap();
+            let bad_json: serde_json::Value = serde_json::from_str(&merc_projjson(-20.0)).unwrap();
+            let err = DeclaredCrs::from_projjson(&bad_json)
+                .unwrap()
+                .validate_against_with(&m3994, &opts3994)
+                .unwrap_err();
+            assert!(err.to_string().contains("standard parallel"), "{err}");
+        }
+    }
+}
+
+#[test]
 fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
     let model = CrsModel::from_epsg(3168).unwrap();
     let wkt = r#"PROJCS["Kertau (RSO) / RSO Malaya (m)",GEOGCS["Kertau (RSO)",DATUM["Kertau_RSO",SPHEROID["Everest 1830 (RSO 1969)",6377295.664,300.8017]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Hotine_Oblique_Mercator"],PARAMETER["latitude_of_center",4],PARAMETER["longitude_of_center",102.25],PARAMETER["azimuth",323.0257905],PARAMETER["rectified_grid_angle",323.130102361111],PARAMETER["scale_factor",0.99984],PARAMETER["false_easting",804670.24],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","3168"]]"#;
@@ -1445,4 +1734,75 @@ fn wkt1_paris_primem_in_grad_geogcs_preserves_degree_longitude() {
         .prime_meridian_deg
         .unwrap();
     assert!((pm_tampered - 81.0).abs() < 1e-6, "got {pm_tampered}");
+}
+
+#[test]
+fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
+    // Non-horizontal WKT1/WKT2 roots carrying a valid horizontal EPSG code must be rejected.
+    for wkt in [
+        r#"VERTCRS["Example",ID["EPSG",4326]]"#,
+        r#"VERTICALCRS["Example",ID["EPSG",4326]]"#,
+        r#"VERT_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"GEOCCS["WGS 84 (geocentric)",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],AUTHORITY["EPSG","4326"]]"#,
+        r#"COMPOUNDCRS["Example",ID["EPSG",4326]]"#,
+        r#"COMPD_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"ENGCRS["Example",ID["EPSG",4326]]"#,
+        r#"LOCAL_CS["Example",AUTHORITY["EPSG","4326"]]"#,
+        r#"BOUNDCRS[SOURCECRS[GEOGCRS["WGS 84",ID["EPSG",4326]]],TARGETCRS[GEOGCRS["WGS 84",ID["EPSG",4326]]],ID["EPSG",4326]]"#,
+    ] {
+        let err = CrsModel::from_wkt(wkt).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Invalid { .. }),
+            "expected Invalid for {wkt}, got {err:?}"
+        );
+        assert_eq!(
+            crate::wkt::extract_epsg(wkt),
+            None,
+            "extract_epsg must reject horizontal EPSG on non-horizontal root: {wkt}"
+        );
+    }
+
+    // GEODCRS / GEODETICCRS with Cartesian, spherical, or malformed CS are not horizontal geographic.
+    for wkt in [
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",4326]]"#,
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",32632]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[Cartesian,3],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[spherical,3],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,0],ID["EPSG",4326]]"#,
+    ] {
+        let declared = DeclaredCrs::from_wkt(wkt).unwrap();
+        assert_eq!(declared.kind, DeclaredKind::Unknown, "{wkt}");
+        let err = CrsModel::from_wkt(wkt).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Invalid { .. }),
+            "expected Invalid for geocentric/malformed {wkt}, got {err:?}"
+        );
+        assert_eq!(
+            crate::wkt::extract_epsg(wkt),
+            None,
+            "extract_epsg must reject geocentric/malformed {wkt}"
+        );
+    }
+
+    // Ellipsoidal GEODETICCRS and GEODCRS are classified as Geographic and validated normally.
+    for wkt in [
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",4326]]"#,
+        r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",4326]]"#,
+        r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],ID["EPSG",4326]]"#,
+    ] {
+        let declared = DeclaredCrs::from_wkt(wkt).unwrap();
+        assert_eq!(declared.kind, DeclaredKind::Geographic, "{wkt}");
+        let (model, code) = CrsModel::from_wkt(wkt).unwrap();
+        assert_eq!(code, Some(4326));
+        assert!(model.is_geographic());
+    }
+
+    // Ellipsoidal GEODETICCRS carrying a projected EPSG code must fail kind validation.
+    let mismatch_geod = r#"GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],ID["EPSG",32632]]"#;
+    let err = CrsModel::from_wkt(mismatch_geod).unwrap_err();
+    assert!(
+        matches!(err, crate::CrsError::Mismatch(_)),
+        "expected Mismatch for GEODETICCRS with projected EPSG, got {err:?}"
+    );
 }

@@ -93,11 +93,20 @@ impl CrsModel {
     /// unknown code.
     pub fn from_wkt(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
         let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| e.into_crs_error(wkt))?;
+        let declared =
+            crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
+        if matches!(declared.kind, crate::wkt::DeclaredKind::Unknown) {
+            return Err(CrsError::Invalid {
+                input: truncate_for_error(wkt),
+                reason: format!(
+                    "WKT root '{}' is not a supported horizontal geographic or projected CRS",
+                    root.keyword()
+                ),
+            });
+        }
         if let Some(code) = root.top_level_epsg_code() {
             let code = u32::from(code);
             let model = Self::from_epsg(code)?;
-            let declared =
-                crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
             declared.validate_against_with(
                 &model,
                 &crate::wkt::ValidateOptions::new().with_epsg(code),
@@ -106,8 +115,6 @@ impl CrsModel {
         }
         if let Some(54009) = root.top_level_esri_code() {
             let model = Self::world_mollweide();
-            let declared =
-                crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
             declared.validate_against(&model)?;
             return Ok((model, Some(54009)));
         }
