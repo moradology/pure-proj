@@ -141,11 +141,10 @@ fn norm2(x: f64, y: f64) -> (f64, f64) {
     if r == 0.0 { (0.0, 1.0) } else { (x / r, y / r) }
 }
 
-/// Normalize angle difference `lon2_deg - lon1_deg` into `(-180, 180]`, returning `(diff, supplement)`
-/// where `supplement = 180 - |diff|` is accurate near `±180°`.
+/// Normalize angle difference `lon2_deg - lon1_deg` into `(-180, 180]`.
 #[inline]
 fn ang_diff(lon1_deg: f64, lon2_deg: f64) -> f64 {
-    let mut d = (lon2_deg - lon1_deg) % 360.0;
+    let mut d = ((lon2_deg % 360.0) - (lon1_deg % 360.0)) % 360.0;
     if d <= -180.0 {
         d += 360.0;
     } else if d > 180.0 {
@@ -819,16 +818,28 @@ pub fn geodesic_direct(
     azi1_deg: f64,
     distance_m: f64,
 ) -> GeodesicDirect {
+    if !lon1_deg.is_finite()
+        || !lat1_deg.is_finite()
+        || !azi1_deg.is_finite()
+        || !distance_m.is_finite()
+        || !(-90.0..=90.0).contains(&lat1_deg)
+    {
+        return GeodesicDirect {
+            lon_deg: f64::NAN,
+            lat_deg: f64::NAN,
+            azi2_deg: f64::NAN,
+        };
+    }
     let lon = wrap_degrees(lon1_deg);
-    if !distance_m.is_finite() || distance_m.abs() <= 1e-12 {
+    if distance_m.abs() <= 1e-12 {
         return GeodesicDirect {
             lon_deg: lon,
-            lat_deg: lat1_deg.clamp(-90.0, 90.0),
+            lat_deg: lat1_deg,
             azi2_deg: wrap_degrees(azi1_deg),
         };
     }
 
-    let lat1 = lat1_deg.clamp(-90.0, 90.0);
+    let lat1 = lat1_deg;
     let (sphi1, cphi1) = sincosd(lat1);
     let (sbet1, mut cbet1) = norm2(F1 * sphi1, cphi1);
     cbet1 = cbet1.max(TINY);

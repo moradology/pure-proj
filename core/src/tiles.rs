@@ -91,24 +91,31 @@ pub fn tile_bounds_3857(tile: TileCoord) -> Bounds {
     Bounds::new(min_x, min_y, max_x, max_y)
 }
 
-/// Inverse Web Mercator: `(mx, my)` in meters -> `(lon_rad, lat_rad)`.
 #[inline(always)]
-pub fn mercator_to_lonlat_rad(mx: f64, my: f64) -> (f64, f64) {
-    let lon = mx / WEB_MERCATOR_R;
+fn mercator_y_to_lat_rad(my: f64) -> f64 {
     let y = my / WEB_MERCATOR_R;
     #[cfg(feature = "std")]
     let angle = y.exp().atan();
     #[cfg(not(feature = "std"))]
     let angle = libm::atan(libm::exp(y));
-    let lat = 2.0 * angle - FRAC_PI_2;
-    (lon, lat)
+    2.0 * angle - FRAC_PI_2
+}
+
+/// Inverse Web Mercator: `(mx, my)` in meters -> `(lon_rad, lat_rad)`.
+#[inline(always)]
+pub fn mercator_to_lonlat_rad(mx: f64, my: f64) -> (f64, f64) {
+    (mx / WEB_MERCATOR_R, mercator_y_to_lat_rad(my))
 }
 
 /// Inverse Web Mercator: `(mx, my)` in meters -> `(lon_deg, lat_deg)`.
+///
+/// Scales `mx` directly by `180.0 / ORIGIN_SHIFT` so `±ORIGIN_SHIFT` map to exact `±180.0°`
+/// (avoiding the 1-ULP overshoot of `(±ORIGIN_SHIFT / WEB_MERCATOR_R).to_degrees()`) and match
+/// the batch transform kernels.
 #[inline(always)]
 pub fn mercator_to_lonlat_deg(mx: f64, my: f64) -> (f64, f64) {
-    let (lon, lat) = mercator_to_lonlat_rad(mx, my);
-    (lon.to_degrees(), lat.to_degrees())
+    const MERC_TO_DEG: f64 = 180.0 / ORIGIN_SHIFT;
+    (mx * MERC_TO_DEG, mercator_y_to_lat_rad(my).to_degrees())
 }
 
 /// Forward Web Mercator (`EPSG:3857`) for tile-matrix (`WebMercatorQuad`) operations:

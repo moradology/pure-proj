@@ -179,7 +179,10 @@ impl DeclaredProjection {
             | "scale factor at natural origin"
             | "scale factor on initial line"
             | "scale factor on pseudo standard parallel" => self.k0 = Some(raw),
-            "standard parallel 1" | "latitude of 1st standard parallel" => {
+            "standard parallel 1"
+            | "latitude of 1st standard parallel"
+            | "latitude of standard parallel"
+            | "standard parallel" => {
                 self.std_parallel_1_deg = ang(raw);
             }
             "standard parallel 2" | "latitude of 2nd standard parallel" => {
@@ -798,11 +801,20 @@ impl DeclaredCrs {
         if let (Some(declared), Some(exp)) = (proj.lat0_deg, expected.lat0_deg) {
             if expected.method == Some(ExpectedMethod::PolarStereographic) {
                 // Polar Stereographic WKT1 often writes lat_ts (e.g. ±71°) in latitude_of_origin
-                // instead of ±90°; check the hemisphere only.
+                // instead of ±90°; check hemisphere first, then validate against ±90° or lat_ts.
                 if (declared >= 0.0) != (exp >= 0.0) {
                     return Err(MismatchKind::Hemisphere {
                         declared,
                         expected_north: exp >= 0.0,
+                    });
+                }
+                if let Some((lat_ts, _)) = expected.standard_parallels
+                    && (declared - exp).abs() > 1e-3
+                    && (declared - lat_ts).abs() > 1e-3
+                {
+                    return Err(MismatchKind::LatitudeOfOrigin {
+                        declared,
+                        expected: exp,
                     });
                 }
             } else if (declared - exp).abs() > 1e-3 {
@@ -823,9 +835,19 @@ impl DeclaredCrs {
             });
         }
 
-        // 12. Standard parallels (unordered pair comparison)
+        // 12. Standard parallels (unordered pair comparison; Cea and Merc2sp depend only on |lat_ts|)
         if let Some((p1, p2)) = expected.standard_parallels {
-            let near = |a: f64, b: f64| (a - b).abs() <= 1e-3;
+            let symmetric = matches!(
+                expected.method,
+                Some(ExpectedMethod::CylindricalEqualArea | ExpectedMethod::Mercator)
+            );
+            let near = |a: f64, b: f64| {
+                if symmetric {
+                    (a.abs() - b.abs()).abs() <= 1e-3
+                } else {
+                    (a - b).abs() <= 1e-3
+                }
+            };
             let ok = match (proj.std_parallel_1_deg, proj.std_parallel_2_deg) {
                 (Some(w1), Some(w2)) => {
                     (near(w1, p1) && near(w2, p2)) || (near(w1, p2) && near(w2, p1))
@@ -1102,7 +1124,7 @@ impl ExpectedEpsgParams {
                     Some(p[1]),
                     Some(if p[0] >= 0.0 { 90.0 } else { -90.0 }),
                     None,
-                    None,
+                    Some((p[0], p[0])),
                     Some(p[2] * u),
                     Some(p[3] * u),
                 ),
@@ -1125,9 +1147,14 @@ impl ExpectedEpsgParams {
                 Method::Sinusoidal | Method::EqualEarth => {
                     (Some(p[0]), None, None, None, Some(p[1] * u), Some(p[2] * u))
                 }
-                Method::Cea | Method::Merc2sp => {
-                    (Some(p[1]), None, None, None, Some(p[2] * u), Some(p[3] * u))
-                }
+                Method::Cea | Method::Merc2sp => (
+                    Some(p[1]),
+                    None,
+                    None,
+                    Some((p[0], p[0])),
+                    Some(p[2] * u),
+                    Some(p[3] * u),
+                ),
                 Method::Merc1sp => (
                     Some(p[0]),
                     None,

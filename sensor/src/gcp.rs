@@ -227,9 +227,10 @@ impl GcpPoly {
         let n = term_count(self.order);
         let mut pixel = (dot_terms(&self.inv_c, &b, n), dot_terms(&self.inv_r, &b, n));
         let mut projected = self.pixel_to_crs(pixel.0, pixel.1);
-        for _ in 0..10 {
+        let mut err = hypot(x - projected.0, y - projected.1);
+        for _ in 0..20 {
             let (dx, dy) = (x - projected.0, y - projected.1);
-            if dx == 0.0 && dy == 0.0 {
+            if (dx == 0.0 && dy == 0.0) || !err.is_finite() {
                 break;
             }
             let u = (pixel.0 - self.u_mean) / self.u_scale;
@@ -240,13 +241,25 @@ impl GcpPoly {
             if det == 0.0 || !det.is_finite() {
                 break;
             }
-            let col = pixel.0 + (yv * dx - xv * dy) / det * self.u_scale;
-            let row = pixel.1 + (xu * dy - yu * dx) / det * self.v_scale;
-            let next = self.pixel_to_crs(col, row);
-            if hypot(x - next.0, y - next.1) < hypot(dx, dy) {
-                pixel = (col, row);
-                projected = next;
-            } else {
+            let dcol = (yv * dx - xv * dy) / det * self.u_scale;
+            let drow = (xu * dy - yu * dx) / det * self.v_scale;
+            let mut step = 1.0;
+            let mut improved = false;
+            for _ in 0..8 {
+                let col = pixel.0 + step * dcol;
+                let row = pixel.1 + step * drow;
+                let next = self.pixel_to_crs(col, row);
+                let next_err = hypot(x - next.0, y - next.1);
+                if next_err < err {
+                    pixel = (col, row);
+                    projected = next;
+                    err = next_err;
+                    improved = true;
+                    break;
+                }
+                step *= 0.5;
+            }
+            if !improved {
                 break;
             }
         }
