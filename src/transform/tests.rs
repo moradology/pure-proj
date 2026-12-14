@@ -1188,3 +1188,34 @@ fn bounds_rotated_pole_seam_and_web_mercator_past_poles() {
     assert!((both.min_y + ORIGIN_SHIFT).abs() < 1.0, "{both:?}");
     assert!((both.max_y - ORIGIN_SHIFT).abs() < 1.0, "{both:?}");
 }
+
+#[test]
+fn bounds_globe_wrapping_box_covers_interior_extremes() {
+    let src = CrsModel::from_epsg(4326).unwrap();
+    let dst = CrsModel::from_epsg(3035).unwrap();
+    let t = src.transformer_to(&dst);
+    let b = t.bounds(Bounds::new(-180.0, -90.0, 180.0, 90.0)).unwrap();
+    // Compare against a dense reference sample of the globe: bounds must cover it
+    // to within 5% of the span (edge-only walking misses x by thousands of km).
+    let (mut rx0, mut ry0, mut rx1, mut ry1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for iy in 0..=36 {
+        for ix in 0..=72 {
+            let (x, y) = (-180.0 + 5.0 * ix as f64, -90.0 + 5.0 * iy as f64);
+            if let Ok((px, py)) = t.point(x, y) {
+                rx0 = rx0.min(px);
+                rx1 = rx1.max(px);
+                ry0 = ry0.min(py);
+                ry1 = ry1.max(py);
+            }
+        }
+    }
+    let tol = 0.05 * ((rx1 - rx0).max(ry1 - ry0));
+    assert!(
+        b.min_x <= rx0 + tol && b.max_x >= rx1 - tol,
+        "x {b:?} vs {rx0}..{rx1}"
+    );
+    assert!(
+        b.min_y <= ry0 + tol && b.max_y >= ry1 - tol,
+        "y {b:?} vs {ry0}..{ry1}"
+    );
+}

@@ -554,3 +554,29 @@ fn distance_only_handles_invalid_and_coincident_points() {
     let bad = geodesic_inverse(0., -91., 0., 0.);
     assert!(bad.azi1_deg.is_nan() && bad.azi2_deg.is_nan());
 }
+
+#[test]
+fn inverse_over_the_pole_near_antipodal_longitude() {
+    // Same-hemisphere high-latitude points with dlon ~ 180 go over the pole.
+    let r = geodesic_inverse(0.0, 89.0, 179.999999, 89.0);
+    assert!((r.distance_m - 223_387.73).abs() < 1.0, "{}", r.distance_m);
+    assert!(azi_diff_deg(r.azi1_deg, 0.0) < 1e-3, "{}", r.azi1_deg);
+    // Continuity through exactly 180 deg.
+    let e = geodesic_inverse(0.0, 89.0, 180.0, 89.0);
+    assert!(
+        (e.distance_m - r.distance_m).abs() < 1.0,
+        "{}",
+        e.distance_m
+    );
+    // South-pole equivalents.
+    let s = geodesic_inverse(0.0, -89.0, 179.999999, -89.0);
+    assert!((s.distance_m - 223_387.73).abs() < 1.0, "{}", s.distance_m);
+    assert!(azi_diff_deg(s.azi1_deg, 180.0) < 1e-3, "{}", s.azi1_deg);
+    let se = geodesic_inverse(0.0, -89.0, 180.0, -89.0);
+    assert!(
+        (se.distance_m - s.distance_m).abs() < 1.0,
+        "{}",
+        se.distance_m
+    );
+    assert!((geodesic_distance_m(0.0, 89.0, 179.999999, 89.0) - 223_387.73).abs() < 1.0);
+}
