@@ -228,8 +228,10 @@ struct AlbersInversePre {
     unit: f64,
     qp: f64,
     qp_lim: f64,
+    qp_polar: f64,
     inv_qp: f64,
     beta_coeffs: [f64; 4],
+    al: AlbersEqualArea,
 }
 
 impl AlbersInversePre {
@@ -250,8 +252,10 @@ impl AlbersInversePre {
             unit: al.unit,
             qp,
             qp_lim: qp + 1e-12,
+            qp_polar: AlbersEqualArea::POLAR_Q_FRACTION * qp,
             inv_qp: 1.0 / qp,
             beta_coeffs: authalic_beta_from_e2(al.e2),
+            al: *al,
         }
     }
 
@@ -273,14 +277,18 @@ impl AlbersInversePre {
             }
             dlon
         };
-        let lat = lat_from_authalic_q_with_coeffs(
-            self.e,
-            self.e2,
-            q,
-            self.qp,
-            self.inv_qp,
-            &self.beta_coeffs,
-        );
+        let lat = if q.abs() > self.qp_polar {
+            self.al.inverse_lat_near_pole(rho, q > 0.0, self.qp)
+        } else {
+            lat_from_authalic_q_with_coeffs(
+                self.e,
+                self.e2,
+                q,
+                self.qp,
+                self.inv_qp,
+                &self.beta_coeffs,
+            )
+        };
         Some((self.lon0 + dlon, lat))
     }
 }
@@ -500,7 +508,7 @@ impl UnitScalePre {
                 let ratio = a.unit / b.unit;
                 let kr = a.k0 * a.rect_a;
                 // At |eta| <= 0.25 and |xi| <= 1.45, max |dlon| <= atan2(sinh(0.25), cos(1.45))
-                // ≈ 1.126 rad < 1.32 rad and |lat| < 1.56 rad, strictly inside TM's valid domain.
+                // ≈ 1.126 rad < 1.32 rad, strictly inside TM's valid domain at every latitude.
                 Some(Self {
                     ratio,
                     x_off: b.false_easting - a.false_easting * ratio,
@@ -1617,14 +1625,20 @@ fn stage_dst_forward(
                 if valid[i] && xs[i].is_finite() && ys[i].abs() <= 90.0 {
                     let dlon = wrap_dlon(xs[i] * DEG_TO_RAD - pre.lon0);
                     let lat = ys[i] * DEG_TO_RAD;
-                    if dlon.abs() <= 1.32 && lat.abs() <= 1.56 {
-                        let (ox, oy) = pre.project_rad(dlon, lat);
-                        if ox.is_finite() && oy.is_finite() {
-                            xs[i] = ox;
-                            ys[i] = oy;
-                            ok += 1;
-                            continue;
-                        }
+                    // The polar caps take the scalar path, which owns their domain rule
+                    // and the exact pole.
+                    let (ox, oy) = if dlon.abs() <= TransverseMercator::MAX_DLON
+                        && lat.abs() <= TransverseMercator::POLAR_CAP_LAT
+                    {
+                        pre.project_rad(dlon, lat)
+                    } else {
+                        tm.forward(xs[i] * DEG_TO_RAD, lat)
+                    };
+                    if ox.is_finite() && oy.is_finite() {
+                        xs[i] = ox;
+                        ys[i] = oy;
+                        ok += 1;
+                        continue;
                     }
                 }
                 xs[i] = f64::NAN;

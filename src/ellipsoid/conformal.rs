@@ -88,6 +88,10 @@ pub struct TransverseMercator {
 impl TransverseMercator {
     // Deliberately narrower than PROJ etmerc's |Ce| <= 2.623395162778.
     pub(crate) const MAX_ETA: f64 = 2.07;
+    /// Largest `|Δlon|` (radians, ~75.6°) accepted by `forward` below the polar cap.
+    pub(crate) const MAX_DLON: f64 = 1.32;
+    /// `|lat|` (radians, ~89.38°) above which `forward` accepts every longitude.
+    pub(crate) const POLAR_CAP_LAT: f64 = 1.56;
 
     /// Scale factor on the central meridian.
     #[inline]
@@ -168,8 +172,6 @@ impl TransverseMercator {
             unit: 1.0,
         };
         if lat0_deg != 0.0 {
-            // Some national grids put the origin at a pole, outside the range
-            // forward() accepts, so the origin's northing skips the domain check.
             let (_, n0) = tm.forward_series(0.0, lat0_deg.to_radians());
             tm.m0 = n0;
         }
@@ -187,16 +189,30 @@ impl TransverseMercator {
     #[inline(always)]
     fn forward_raw(&self, lon: f64, lat: f64) -> (f64, f64) {
         let dlon = wrap_dlon(lon - self.lon0);
-        // Outside valid Transverse Mercator domain (~75 deg from central meridian)
-        if dlon.abs() > 1.32 || lat.abs() > 1.56 {
+        let abs_lat = lat.abs();
+        // The longitude cutoff stands in for distance from the central meridian, which it
+        // stops measuring where the meridians converge: inside the polar cap every longitude
+        // is within 70 km of the central meridian, and the series is regular at the pole.
+        let lon_ok = dlon.abs() <= Self::MAX_DLON || abs_lat > Self::POLAR_CAP_LAT;
+        // Written positively so a NaN latitude or longitude fails it.
+        let in_domain = dlon.is_finite() && lon_ok && abs_lat <= std::f64::consts::FRAC_PI_2;
+        if !in_domain {
             return (f64::NAN, f64::NAN);
         }
         self.forward_series(dlon, lat)
     }
 
-    /// Skip the angular checks for polar origins. `dlon` is relative to `lon0`.
+    /// Krüger forward series for finite `dlon` (relative to `lon0`) and `|lat| <= π/2`.
     #[inline(always)]
     fn forward_series(&self, dlon: f64, lat: f64) -> (f64, f64) {
+        let kr = self.k0 * self.rect_a;
+        if lat.abs() >= std::f64::consts::FRAC_PI_2 {
+            // Both poles lie on the central meridian for every longitude: `ξ' = ±π/2`, `η' = 0`.
+            // (`cos(π/2)` is 6e-17 in `f64`, which would leak `dlon` into the easting.)
+            let xi_p = std::f64::consts::FRAC_PI_2.copysign(lat);
+            let (d_xi, _) = clenshaw_sin2_complex(xi_p, 0.0, &self.alpha);
+            return (0.0, kr * (xi_p + d_xi));
+        }
         let (sin_lat, cos_lat) = lat.sin_cos();
         let u = self.e * (self.e * sin_lat).atanh();
         let sinh_u = u.sinh();
@@ -206,7 +222,6 @@ impl TransverseMercator {
         let xi_p = t.atan2(cos_dlon);
         let eta_p = (sin_dlon / (t * t + cos_dlon * cos_dlon).sqrt()).asinh();
         let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
-        let kr = self.k0 * self.rect_a;
         let eta = eta_p + d_eta;
         if eta.abs() > Self::MAX_ETA {
             return (f64::NAN, f64::NAN);
@@ -217,8 +232,13 @@ impl TransverseMercator {
     /// Forward Krüger sixth-order Transverse Mercator projection: geodetic `(lon, lat)` in
     /// **radians** -> `(easting, northing)` in CRS linear units.
     ///
-    /// Returns `(f64::NAN, f64::NAN)` outside the valid domain (`|Δlon| > 1.32 rad` / ~75.6°
-    /// from the central meridian, `|lat| > 1.56 rad`, normalized easting `|η| > 2.07`, or non-finite inputs).
+    /// Returns `(f64::NAN, f64::NAN)` for non-finite inputs, `|lat| > π/2`, normalized easting
+    /// `|η| > 2.07`, or `|Δlon| > 1.32 rad` (~75.6° from the central meridian) at
+    /// `|lat| <= 1.56 rad` (~89.38°).
+    ///
+    /// Inside the polar caps (`|lat| > 1.56 rad`) every longitude is accepted, including the
+    /// far side of the pole (`|Δlon| > 90°`), where the northing continues past the pole's. At
+    /// `lat = ±π/2` the result is the pole's `(false_easting, northing)` for every longitude.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         let (x, y) = self.forward_raw(lon_rad, lat_rad);

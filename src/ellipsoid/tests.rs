@@ -597,12 +597,40 @@ fn utm_zones_north_south_antimeridian_and_domain_boundaries() {
     let (e_am, n_am) = utm60.forward((-179.0_f64).to_radians(), 10.0_f64.to_radians());
     assert!(e_am > 500_000.0 && e_am < 1_000_000.0 && n_am.is_finite());
 
-    // Outside Transverse Mercator domain (|dlon| > 1.32 rad or |lat| > 1.56 rad) returns NaN
+    // Outside Transverse Mercator domain (|dlon| > 1.32 rad below the polar cap, or
+    // |lat| > pi/2) returns NaN
     let utm31 = TransverseMercator::utm(Ellipsoid::WGS84, 31, false);
     let (x_far, y_far) = utm31.forward(100.0_f64.to_radians(), 0.0);
     assert!(x_far.is_nan() && y_far.is_nan());
-    let (x_pole, y_pole) = utm31.forward(3.0_f64.to_radians(), 89.8_f64.to_radians());
-    assert!(x_pole.is_nan() && y_pole.is_nan());
+    let (x_far, y_far) = utm31.forward(100.0_f64.to_radians(), 89.3_f64.to_radians());
+    assert!(x_far.is_nan() && y_far.is_nan());
+    let (x_over, y_over) = utm31.forward(
+        3.0_f64.to_radians(),
+        f64::from_bits(std::f64::consts::FRAC_PI_2.to_bits() + 1),
+    );
+    assert!(x_over.is_nan() && y_over.is_nan());
+    assert_eq!(90.0_f64.to_radians(), std::f64::consts::FRAC_PI_2);
+
+    // The polar caps (|lat| > 1.56 rad) are inside the domain at every longitude, and the
+    // pole itself is one point whatever the longitude (PROJ 9.8.1: 9997964.943020998).
+    let (x_cap, y_cap) = utm31.forward(3.0_f64.to_radians(), 89.8_f64.to_radians());
+    assert_eq!(x_cap, 500_000.0);
+    assert!((y_cap - 9_975_635.083_544_383).abs() < 1e-8, "{y_cap}");
+    for lon_deg in [3.0_f64, 48.0, 93.0, -177.0, 100.0, -60.0] {
+        for sign in [1.0, -1.0] {
+            let pole = utm31.forward(lon_deg.to_radians(), sign * std::f64::consts::FRAC_PI_2);
+            assert_eq!(pole, (500_000.0, sign * 9_997_964.943_020_998), "{lon_deg}");
+            let (lon, lat) = utm31.inverse(pole.0, pole.1);
+            assert_eq!(lat.to_degrees(), sign * 90.0);
+            assert!((lon.to_degrees() - 3.0).abs() < 1e-12);
+        }
+        let near = utm31.forward(lon_deg.to_radians(), 89.9_f64.to_radians());
+        assert!(near.0.is_finite() && near.1.is_finite(), "{lon_deg}");
+    }
+    let nan_lon = utm31.forward(f64::NAN, std::f64::consts::FRAC_PI_2);
+    assert!(nan_lon.0.is_nan() && nan_lon.1.is_nan());
+    let inf_lon = utm31.forward(f64::INFINITY, std::f64::consts::FRAC_PI_2);
+    assert!(inf_lon.0.is_nan() && inf_lon.1.is_nan());
 }
 
 #[test]
