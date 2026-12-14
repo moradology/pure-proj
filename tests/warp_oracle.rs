@@ -1,0 +1,192 @@
+//! `Warp::new` / `Warp::row` against the manual pixel-center → `point` → inverse-affine path.
+use pure_proj::{Affine2D, Transformer, Warp};
+
+/// `tr` maps output CRS -> source CRS; build the natural-order `Warp` from it.
+fn warp(tr: &Transformer, out: &Affine2D, src: &Affine2D) -> Option<Warp> {
+    Warp::new(tr.destination(), src, tr.source(), out)
+}
+
+fn manual(
+    tr: &Transformer,
+    out: &Affine2D,
+    src: &Affine2D,
+    row: u32,
+    w: usize,
+) -> Vec<Option<(f64, f64)>> {
+    let inv = src.invert().unwrap();
+    (0..w)
+        .map(|c| {
+            let (x, y) = out.forward(c as f64 + 0.5, f64::from(row) + 0.5);
+            tr.point(x, y).ok().map(|(sx, sy)| inv.forward(sx, sy))
+        })
+        .collect()
+}
+
+/// Returns (max abs diff in source pixels, valid count). Panics on validity mismatch.
+fn check(tr: &Transformer, out: &Affine2D, src: &Affine2D, rows: &[u32], w: usize) -> (f64, usize) {
+    let warp = warp(tr, out, src).unwrap();
+    let (mut worst, mut total) = (0.0f64, 0);
+    for &r in rows {
+        let want = manual(tr, out, src, r, w);
+        let (mut c, mut rw) = (vec![0.0; w], vec![0.0; w]);
+        let n = warp.row(r, &mut c, &mut rw);
+        assert_eq!(n, want.iter().flatten().count(), "valid count row {r}");
+        for (i, wv) in want.iter().enumerate() {
+            match wv {
+                Some((wc, wr)) => {
+                    worst = worst.max((c[i] - wc).abs()).max((rw[i] - wr).abs());
+                }
+                None => assert!(
+                    c[i].is_nan() && rw[i].is_nan(),
+                    "row {r} px {i} should be NaN"
+                ),
+            }
+        }
+        total += n;
+    }
+    println!("max |Δ| = {worst:e} src px, valid {total}");
+    (worst, total)
+}
+
+fn tr(a: u32, b: u32) -> Transformer {
+    Transformer::from_epsg(a, b).unwrap()
+}
+
+#[test]
+fn webmerc_to_utm10n_and_back() {
+    // output in UTM 10N (src of transformer), source raster in Web Mercator
+    let out = Affine2D::from_gdal([500_000.0 - 128.0 * 30.0, 30.0, 0.0, 4_100_000.0, 0.0, -30.0]);
+    let src = Affine2D::from_gdal([-13_650_000.0, 20.0, 0.0, 4_700_000.0, 0.0, -20.0]);
+    let (w, _) = check(&tr(32610, 3857), &out, &src, &[0, 100, 255], 256);
+    assert!(w < 1e-6);
+    // reverse direction: output Web Mercator, source UTM
+    let out = Affine2D::from_gdal([-13_650_000.0, 20.0, 0.0, 4_700_000.0, 0.0, -20.0]);
+    let src = Affine2D::from_gdal([400_000.0, 30.0, 0.0, 4_300_000.0, 0.0, -30.0]);
+    assert!(check(&tr(3857, 32610), &out, &src, &[0, 128, 255], 256).0 < 1e-6);
+}
+
+#[test]
+fn wgs84_webmerc() {
+    let out = Affine2D::from_gdal([-123.0, 0.001, 0.0, 38.0, 0.0, -0.001]);
+    let src = Affine2D::from_gdal([-13_700_000.0, 10.0, 0.0, 4_700_000.0, 0.0, -10.0]);
+    assert!(check(&tr(4326, 3857), &out, &src, &[0, 77, 255], 256).0 < 1e-6);
+    let out = Affine2D::from_gdal([-13_700_000.0, 10.0, 0.0, 4_700_000.0, 0.0, -10.0]);
+    let src = Affine2D::from_gdal([-123.0, 0.001, 0.0, 38.0, 0.0, -0.001]);
+    assert!(check(&tr(3857, 4326), &out, &src, &[0, 77, 255], 256).0 < 1e-6);
+}
+
+#[test]
+fn same_crs_fast_path_rotated_sheared() {
+    let out = Affine2D {
+        a: 10.0,
+        b: 2.0,
+        c: 1000.0,
+        d: -3.0,
+        e: -9.0,
+        f: 5000.0,
+    };
+    let src = Affine2D {
+        a: 7.0,
+        b: 1.5,
+        c: 900.0,
+        d: 0.5,
+        e: -8.0,
+        f: 5200.0,
+    };
+    let t = tr(32610, 32610);
+    let w = warp(&t, &out, &src).unwrap();
+    assert!(w.row(0, &mut [0.0; 4], &mut [0.0; 4]) == 4);
+    assert!(check(&t, &out, &src, &[0, 10, 200], 256).0 < 1e-9);
+    // geographic same-CRS (lat-axis → slow path, lat-checked)
+    let out = Affine2D::from_gdal([0.0, 1.0, 0.1, 0.0, 0.1, 1.0]);
+    let src = Affine2D::from_gdal([-10.0, 0.5, 0.0, 10.0, 0.0, -0.5]);
+    assert!(check(&tr(4326, 4326), &out, &src, &[0, 50, 89, 90, 200], 256).0 < 1e-9);
+}
+
+#[test]
+fn rotated_sheared_cross_crs() {
+    let out = Affine2D {
+        a: 25.0,
+        b: 5.0,
+        c: 500_000.0,
+        d: 4.0,
+        e: -25.0,
+        f: 4_200_000.0,
+    };
+    let src = Affine2D {
+        a: 20.0,
+        b: -3.0,
+        c: -13_600_000.0,
+        d: 2.0,
+        e: -20.0,
+        f: 4_600_000.0,
+    };
+    assert!(check(&tr(32610, 3857), &out, &src, &[0, 99, 255], 256).0 < 1e-6);
+}
+
+#[test]
+fn singular_is_none() {
+    let t = tr(4326, 3857);
+    let ok = Affine2D::IDENTITY;
+    assert!(
+        warp(
+            &t,
+            &ok,
+            &Affine2D {
+                a: 1.0,
+                b: 2.0,
+                c: 0.0,
+                d: 2.0,
+                e: 4.0,
+                f: 0.0
+            }
+        )
+        .is_none()
+    );
+    assert!(warp(&t, &ok, &Affine2D { a: f64::NAN, ..ok }).is_none());
+    assert!(
+        warp(
+            &t,
+            &Affine2D {
+                a: 0.0,
+                b: 0.0,
+                ..ok
+            },
+            &ok
+        )
+        .is_some()
+    ); // singular *out* is allowed
+}
+
+#[test]
+fn polar_rows_nan_and_exact_count() {
+    // output WGS84 spanning lat 80 → 100? use rows crossing 90° and Web Mercator poles
+    let out = Affine2D::from_gdal([-180.0, 1.0, 0.0, 95.0, 0.0, -1.0]); // rows 0..4 lat>90
+    let src = Affine2D::from_gdal([-20_037_508.0, 100_000.0, 0.0, 20_037_508.0, 0.0, -100_000.0]);
+    let t = tr(4326, 3857);
+    let w = warp(&t, &out, &src).unwrap();
+    for r in 0..6u32 {
+        let (mut c, mut rr) = (vec![0.0; 360], vec![0.0; 360]);
+        let n = w.row(r, &mut c, &mut rr);
+        // lat centers: 94.5,93.5,92.5,91.5,90.5 invalid; 89.5 valid
+        assert_eq!(n, if r < 5 { 0 } else { 360 }, "row {r}");
+        assert_eq!(c.iter().filter(|v| v.is_nan()).count(), 360 - n);
+    }
+    // exactly 90° row center → Web Mercator pole rejected
+    let out = Affine2D::from_gdal([0.0, 1.0, 0.0, 90.5, 0.0, -1.0]); // row 0 center lat 90.0
+    let w = warp(&t, &out, &src).unwrap();
+    let (mut c, mut r) = ([0.0; 8], [0.0; 8]);
+    assert_eq!(w.row(0, &mut c, &mut r), 0);
+    assert_eq!(w.row(1, &mut c, &mut r), 8);
+}
+
+#[test]
+fn mismatched_lengths_and_empty() {
+    let t = tr(4326, 4326);
+    let a = Affine2D::IDENTITY;
+    let w = warp(&t, &a, &a).unwrap();
+    let (mut c, mut r) = ([-1.0; 6], [-1.0; 3]);
+    assert_eq!(w.row(0, &mut c, &mut r), 3);
+    assert_eq!(&c[3..], &[-1.0; 3]);
+    assert_eq!(w.row(0, &mut [], &mut r), 0);
+}

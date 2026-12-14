@@ -1,6 +1,9 @@
 //! [`Transformer`]: checked point, bulk, and bounding-box transforms between two [`CrsModel`]s.
 
 mod batch;
+mod warp;
+
+pub use warp::Warp;
 
 use std::borrow::Borrow;
 
