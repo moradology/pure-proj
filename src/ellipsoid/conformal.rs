@@ -6,7 +6,7 @@ use super::{
 /// Exact-to-1-ULP `(sinh(x), cosh(x))` using a 5-term Taylor polynomial for `|x| <= 0.15`
 /// (which covers the entire interior of a UTM zone) and `sinh` + `sqrt` outside.
 #[inline(always)]
-pub(crate) fn sinh_cosh_fast(x: f64) -> (f64, f64) {
+fn sinh_cosh_fast(x: f64) -> (f64, f64) {
     if x.abs() <= 0.15 {
         let x2 = x * x;
         let s = x
@@ -29,28 +29,35 @@ pub(crate) fn sinh_cosh_fast(x: f64) -> (f64, f64) {
     }
 }
 
-/// Complex Clenshaw summation of `sum_{k=1..=4} c[k-1] * sin(2k * (xi + i * eta))`.
+/// Complex Clenshaw summation of `sum_{k=1..=6} c[k-1] * sin(2k * (xi + i * eta))`.
 #[inline(always)]
-pub(crate) fn clenshaw_sin2_complex(xi: f64, eta: f64, c: &[f64; 4]) -> (f64, f64) {
+pub(crate) fn clenshaw_sin2_complex(xi: f64, eta: f64, c: &[f64; 6]) -> (f64, f64) {
     let (sin_2xi, cos_2xi) = (2.0 * xi).sin_cos();
     let (sinh_2eta, cosh_2eta) = sinh_cosh_fast(2.0 * eta);
     let r = 2.0 * cos_2xi * cosh_2eta;
     let i = -2.0 * sin_2xi * sinh_2eta;
 
-    let hr3 = c[3];
-    let hr2 = c[2] + r * hr3;
-    let hi2 = i * hr3;
-    let hr1 = c[1] + r * hr2 - i * hi2 - hr3;
-    let hi1 = i * hr2 + r * hi2;
-    let hr0 = c[0] + r * hr1 - i * hi1 - hr2;
-    let hi0 = i * hr1 + r * hi1 - hi2;
+    let (mut hr0, mut hi0) = (c[5], 0.0);
+    let (mut hr1, mut hi1) = (0.0, 0.0);
+    for &coeff in c[..5].iter().rev() {
+        let re = coeff + r * hr0 - i * hi0 - hr1;
+        let im = i * hr0 + r * hi0 - hi1;
+        (hr1, hi1) = (hr0, hi0);
+        (hr0, hi0) = (re, im);
+    }
 
     let sin_r = sin_2xi * cosh_2eta;
     let sin_i = cos_2xi * sinh_2eta;
     (hr0 * sin_r - hi0 * sin_i, hr0 * sin_i + hi0 * sin_r)
 }
 
-/// Krüger 4th-order Transverse Mercator (exact to < 5 nm across UTM zones, matching PROJ).
+/// Sixth-order Krüger Transverse Mercator (Karney 2011, equations 35–36).
+///
+/// Nanometre accuracy near the central meridian does not extend to the full
+/// computational domain. At a 75° offset on the equator PROJ's sixth-order
+/// forward and inverse series disagree by about 7.5 cm on WGS84.
+/// For `|η| > 0.75` we refine the inverse against the forward series to
+/// improve round trips. This cannot correct forward truncation error.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransverseMercator {
     /// Central meridian (longitude of natural origin), in radians.
@@ -66,11 +73,11 @@ pub struct TransverseMercator {
     /// Rectifying radius `A` (meridian arc per radian of rectifying latitude), in metres.
     pub(crate) rect_a: f64,
     /// Krüger forward series coefficients (conformal → transverse Mercator).
-    pub(crate) alpha: [f64; 4],
+    pub(crate) alpha: [f64; 6],
     /// Krüger inverse series coefficients (transverse Mercator → conformal).
-    pub(crate) beta: [f64; 4],
+    pub(crate) beta: [f64; 6],
     /// Series coefficients taking conformal latitude back to geodetic latitude.
-    pub(crate) delta: [f64; 4],
+    pub(crate) delta: [f64; 6],
     /// Projected northing (metres, including `k0`) of the latitude of origin on the central meridian,
     /// subtracted from all northings; `0.0` when the origin is on the equator.
     pub(crate) m0: f64,
@@ -79,6 +86,9 @@ pub struct TransverseMercator {
 }
 
 impl TransverseMercator {
+    // Deliberately narrower than PROJ etmerc's |Ce| <= 2.623395162778.
+    pub(crate) const MAX_ETA: f64 = 2.07;
+
     /// Scale factor on the central meridian.
     #[inline]
     pub fn k0(&self) -> f64 {
@@ -100,25 +110,48 @@ impl TransverseMercator {
         let n2 = n * n;
         let n3 = n2 * n;
         let n4 = n2 * n2;
+        let n5 = n4 * n;
+        let n6 = n5 * n;
 
-        let rect_a = (ellip.a / (1.0 + n)) * (1.0 + n2 / 4.0 + n4 / 64.0);
+        let rect_a = (ellip.a / (1.0 + n)) * (1.0 + n2 / 4.0 + n4 / 64.0 + n6 / 256.0);
         let alpha = [
-            0.5 * n - (2.0 / 3.0) * n2 + (5.0 / 16.0) * n3 + (41.0 / 180.0) * n4,
-            (13.0 / 48.0) * n2 - (3.0 / 5.0) * n3 + (557.0 / 1440.0) * n4,
-            (61.0 / 240.0) * n3 - (103.0 / 140.0) * n4,
-            (49561.0 / 161280.0) * n4,
+            0.5 * n - (2.0 / 3.0) * n2 + (5.0 / 16.0) * n3 + (41.0 / 180.0) * n4
+                - (127.0 / 288.0) * n5
+                + (7891.0 / 37800.0) * n6,
+            (13.0 / 48.0) * n2 - (3.0 / 5.0) * n3 + (557.0 / 1440.0) * n4 + (281.0 / 630.0) * n5
+                - (1983433.0 / 1935360.0) * n6,
+            (61.0 / 240.0) * n3 - (103.0 / 140.0) * n4
+                + (15061.0 / 26880.0) * n5
+                + (167603.0 / 181440.0) * n6,
+            (49561.0 / 161280.0) * n4 - (179.0 / 168.0) * n5 + (6601661.0 / 7257600.0) * n6,
+            (34729.0 / 80640.0) * n5 - (3418889.0 / 1995840.0) * n6,
+            (212378941.0 / 319334400.0) * n6,
         ];
         let beta = [
-            0.5 * n - (2.0 / 3.0) * n2 + (37.0 / 96.0) * n3 - (1.0 / 360.0) * n4,
-            (1.0 / 48.0) * n2 + (1.0 / 15.0) * n3 - (437.0 / 1440.0) * n4,
-            (17.0 / 480.0) * n3 - (37.0 / 840.0) * n4,
-            (4397.0 / 161280.0) * n4,
+            0.5 * n - (2.0 / 3.0) * n2 + (37.0 / 96.0) * n3
+                - (1.0 / 360.0) * n4
+                - (81.0 / 512.0) * n5
+                + (96199.0 / 604800.0) * n6,
+            (1.0 / 48.0) * n2 + (1.0 / 15.0) * n3 - (437.0 / 1440.0) * n4 + (46.0 / 105.0) * n5
+                - (1118711.0 / 3870720.0) * n6,
+            (17.0 / 480.0) * n3 - (37.0 / 840.0) * n4 - (209.0 / 4480.0) * n5
+                + (5569.0 / 90720.0) * n6,
+            (4397.0 / 161280.0) * n4 - (11.0 / 504.0) * n5 - (830251.0 / 7257600.0) * n6,
+            (4583.0 / 161280.0) * n5 - (108847.0 / 3991680.0) * n6,
+            (20648693.0 / 638668800.0) * n6,
         ];
+        // Conformal to geodetic latitude (PROJ etmerc cgb).
         let delta = [
-            2.0 * n - (2.0 / 3.0) * n2 - 2.0 * n3 + (116.0 / 45.0) * n4,
-            (7.0 / 3.0) * n2 - (8.0 / 5.0) * n3 - (227.0 / 45.0) * n4,
-            (56.0 / 15.0) * n3 - (136.0 / 35.0) * n4,
-            (4279.0 / 630.0) * n4,
+            2.0 * n - (2.0 / 3.0) * n2 - 2.0 * n3 + (116.0 / 45.0) * n4 + (26.0 / 45.0) * n5
+                - (2854.0 / 675.0) * n6,
+            (7.0 / 3.0) * n2 - (8.0 / 5.0) * n3 - (227.0 / 45.0) * n4
+                + (2704.0 / 315.0) * n5
+                + (2323.0 / 945.0) * n6,
+            (56.0 / 15.0) * n3 - (136.0 / 35.0) * n4 - (1262.0 / 105.0) * n5
+                + (73814.0 / 2835.0) * n6,
+            (4279.0 / 630.0) * n4 - (332.0 / 35.0) * n5 - (399572.0 / 14175.0) * n6,
+            (4174.0 / 315.0) * n5 - (144838.0 / 6237.0) * n6,
+            (601676.0 / 22275.0) * n6,
         ];
 
         let mut tm = Self {
@@ -137,7 +170,7 @@ impl TransverseMercator {
         if lat0_deg != 0.0 {
             // Some national grids put the origin at a pole, outside the range
             // forward() accepts, so the origin's northing skips the domain check.
-            let (_, n0) = tm.forward_unchecked(0.0, lat0_deg.to_radians());
+            let (_, n0) = tm.forward_series(0.0, lat0_deg.to_radians());
             tm.m0 = n0;
         }
         tm
@@ -158,12 +191,12 @@ impl TransverseMercator {
         if dlon.abs() > 1.32 || lat.abs() > 1.56 {
             return (f64::NAN, f64::NAN);
         }
-        self.forward_unchecked(dlon, lat)
+        self.forward_series(dlon, lat)
     }
 
-    /// The series itself, with no domain check. `dlon` is relative to `lon0`.
+    /// Skip the angular checks for polar origins. `dlon` is relative to `lon0`.
     #[inline(always)]
-    fn forward_unchecked(&self, dlon: f64, lat: f64) -> (f64, f64) {
+    fn forward_series(&self, dlon: f64, lat: f64) -> (f64, f64) {
         let (sin_lat, cos_lat) = lat.sin_cos();
         let u = self.e * (self.e * sin_lat).atanh();
         let sinh_u = u.sinh();
@@ -174,14 +207,18 @@ impl TransverseMercator {
         let eta_p = (sin_dlon / (t * t + cos_dlon * cos_dlon).sqrt()).asinh();
         let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
         let kr = self.k0 * self.rect_a;
-        (kr * (eta_p + d_eta), kr * (xi_p + d_xi))
+        let eta = eta_p + d_eta;
+        if eta.abs() > Self::MAX_ETA {
+            return (f64::NAN, f64::NAN);
+        }
+        (kr * eta, kr * (xi_p + d_xi))
     }
 
-    /// Forward Krüger 4th-order Transverse Mercator projection: geodetic `(lon, lat)` in
+    /// Forward Krüger sixth-order Transverse Mercator projection: geodetic `(lon, lat)` in
     /// **radians** -> `(easting, northing)` in CRS linear units.
     ///
     /// Returns `(f64::NAN, f64::NAN)` outside the valid domain (`|Δlon| > 1.32 rad` / ~75.6°
-    /// from the central meridian, `|lat| > 1.56 rad`, or non-finite inputs).
+    /// from the central meridian, `|lat| > 1.56 rad`, normalized easting `|η| > 2.07`, or non-finite inputs).
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         let (x, y) = self.forward_raw(lon_rad, lat_rad);
@@ -191,27 +228,45 @@ impl TransverseMercator {
         )
     }
 
-    /// Exact Krüger 4th-order inverse projection: `(easting, northing)` in CRS linear units ->
+    /// Krüger sixth-order inverse projection: `(easting, northing)` in CRS linear units ->
     /// geodetic `(lon, lat)` in **radians**.
     ///
-    /// Non-finite inputs produce non-finite outputs. Returns `(NaN, NaN)` outside the forward
-    /// domain (`|η| > 2.07`, i.e. `asinh(tan(1.32))`, ~75.6° from the central meridian).
+    /// Non-finite inputs produce non-finite outputs. Returns `(NaN, NaN)` when the normalized
+    /// easting `|η| = |(x − false_easting) × unit / (k0 × A)|` exceeds 2.07.
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let inv_kr = 1.0 / (self.k0 * self.rect_a);
         let xi = ((northing - self.false_northing) * self.unit + self.m0) * inv_kr;
         let eta = (easting - self.false_easting) * self.unit * inv_kr;
-        if eta.abs() > 2.07 {
+        self.inverse_normalized(eta, xi)
+    }
+
+    #[inline]
+    pub(crate) fn inverse_normalized(&self, eta: f64, xi: f64) -> (f64, f64) {
+        if eta.abs() > Self::MAX_ETA {
             return (f64::NAN, f64::NAN);
         }
         let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &self.beta);
-        let xi_p = xi - d_xi;
-        let eta_p = eta - d_eta;
+        let mut xi_p = xi - d_xi;
+        let mut eta_p = eta - d_eta;
+        // Far from the central meridian the truncated beta series no longer
+        // inverts alpha to rounding precision. Solve z' = z - alpha(z')
+        // by fixed-point iteration only outside the ordinary UTM fast path.
+        if eta.abs() > 0.75 {
+            for _ in 0..8 {
+                let (dx, de) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
+                let next = (xi - dx, eta - de);
+                if next == (xi_p, eta_p) {
+                    break;
+                }
+                (xi_p, eta_p) = next;
+            }
+        }
         let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
         let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
         let sin_chi = sin_xi_p / cosh_eta_p;
-        let chi = sin_chi.asin();
-        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
+        let cos_chi = (cos_xi_p * cos_xi_p + sinh_eta_p * sinh_eta_p).sqrt() / cosh_eta_p;
+        let chi = sin_chi.atan2(cos_chi);
         let lat = eval_sin2_series_from_sc(
             chi,
             2.0 * sin_chi * cos_chi,
