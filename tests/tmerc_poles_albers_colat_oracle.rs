@@ -309,8 +309,8 @@ fn albers_forward_matches_proj() {
 ///
 /// Away from the poles the inverse is good to rounding. Towards a pole the cone radius changes
 /// only with the square of the co-latitude, so one ULP of the projected coordinates is worth
-/// ever more latitude: about 1e-11° at 1.1 km from the pole (89.99°) and centimetres at 1.1 m
-/// (89.99999°). The pole itself is recovered exactly.
+/// ever more latitude: a few 1e-10° per ULP at 1.1 km from the opposite pole (89.99°, where
+/// `rho` is ~17 Mm) and centimetres at 1.1 m (89.99999°). The pole itself is recovered exactly.
 fn albers_lat_tol_deg(lat: f64) -> f64 {
     let colat = 90.0 - lat.abs();
     if colat == 0.0 {
@@ -319,6 +319,9 @@ fn albers_lat_tol_deg(lat: f64) -> f64 {
         // ~0.55 m of arc (covers cross-platform libm variance in rho0/rho_pole/hypot across macOS/Linux);
         // PROJ snaps to the pole here (1e-5 deg / 1.1 m away), so this still rejects false pole-snapping.
         5e-6
+    } else if colat < 0.05 {
+        // ~0.55 mm of arc (~16 ULPs of `rho` at 17 Mm on the opposite-hemisphere pole at 89.99°).
+        5e-9
     } else {
         1e-9
     }
