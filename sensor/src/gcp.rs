@@ -249,6 +249,17 @@ impl GcpPoly {
             if !dcol.is_finite() || !drow.is_finite() || (dcol == 0.0 && drow == 0.0) {
                 break;
             }
+            let step_px = hypot(dcol, drow);
+            if step_px <= 1e-12 || err <= 1e-12 * (x.abs() + y.abs() + self.x_scale + self.y_scale)
+            {
+                let col = pixel.0 + dcol;
+                let row = pixel.1 + drow;
+                let next = self.pixel_to_crs(col, row);
+                if hypot(x - next.0, y - next.1) < err {
+                    pixel = (col, row);
+                }
+                break;
+            }
             let mut step = 1.0;
             let mut improved = false;
             for _ in 0..MAX_BACKTRACK_STEPS {
@@ -267,6 +278,9 @@ impl GcpPoly {
                     break;
                 }
                 step *= 0.5;
+                if step * step_px <= 1e-12 {
+                    break;
+                }
             }
             if !improved {
                 break;

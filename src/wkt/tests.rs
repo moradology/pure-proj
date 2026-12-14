@@ -1994,3 +1994,12 @@ fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
         crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::RectifiedGridAngle { .. })
     ));
 }
+
+#[test]
+fn declared_crs_eq_ignores_hidden_angular_unit_ulp_noise() {
+    let wkt_a = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]"#;
+    let wkt_b = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.01745329251994328],AUTHORITY["EPSG","4326"]]"#;
+    let a = DeclaredCrs::from_wkt(wkt_a).unwrap();
+    let b = DeclaredCrs::from_wkt(wkt_b).unwrap();
+    assert_eq!(a, b);
+}
