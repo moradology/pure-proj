@@ -63,5 +63,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify the registry package without publishing
-        run: cargo publish --dry-run
+      - name: Verify the registry packages without publishing (dependency order)
+        run: |
+          cargo publish --dry-run --manifest-path core/Cargo.toml
+          cargo publish --dry-run --manifest-path sensor/Cargo.toml \
+            --config 'patch.crates-io.pure-proj-core.path="core"'
+          cargo publish --dry-run \
+            --config 'patch.crates-io.pure-proj-core.path="core"' \
+            --config 'patch.crates-io.pure-proj-sensor.path="sensor"'

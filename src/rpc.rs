@@ -1,38 +1,12 @@
 //! Pure-Rust RPC00B rational polynomial camera model (`#![forbid(unsafe_code)]`)
-//! with analytic 2×2 Jacobian, damped Gauss-Newton inverse, and DEM elevation sampling hook.
+//! with analytic 2×2 Jacobian, damped Gauss-Newton inverse.
 
 mod bounds;
 
 use crate::CrsError;
 
 /// RPC00B coefficients using the absolute determinant guard.
-pub use pure_proj_sensor::absolute::RpcCoeffs;
-
-/// Terrain elevation lookup interface for live DEM-assisted orthorectification.
-pub trait ElevationSampler {
-    /// Sample terrain height in metres at WGS84 `(lon_deg, lat_deg)`.
-    /// Returns `None` if outside the DEM domain or nodata (caller falls back to default height).
-    fn sample_lonlat(&self, lon_deg: f64, lat_deg: f64) -> Option<f64>;
-
-    /// Optional hint that the DEM has fine spatial detail inside a single coarse grid cell
-    /// (e.g. a 16×16 pixel tile cell spanning > 1 DEM pixel), used to tighten steep-relief checks.
-    fn may_have_subcell_relief(&self) -> bool {
-        false
-    }
-}
-
-/// Blanket implementation for `Option<T>` or `&dyn ElevationSampler` usage convenience.
-impl<T: ElevationSampler + ?Sized> ElevationSampler for &T {
-    #[inline]
-    fn sample_lonlat(&self, lon_deg: f64, lat_deg: f64) -> Option<f64> {
-        (*self).sample_lonlat(lon_deg, lat_deg)
-    }
-
-    #[inline]
-    fn may_have_subcell_relief(&self) -> bool {
-        (*self).may_have_subcell_relief()
-    }
-}
+pub use pure_proj_sensor::RpcCoeffs;
 
 /// Evaluate the 20-term RPC00B cubic monomial basis at normalized `(l, p, h)`:
 /// `[1, L, P, H, LP, LH, PH, L², P², H², PLH, L³, LP², LH², L²P, P³, PH², L²H, P²H, H³]`.
@@ -201,23 +175,7 @@ impl RpcModel {
         coeffs
             .validate_and_tangent()
             .map_err(|err| CrsError::InvalidRpc {
-                reason: match err {
-                    pure_proj_sensor::RpcError::NonFiniteParameter => {
-                        "RPC offset, error, or scale parameter is non-finite"
-                    }
-                    pure_proj_sensor::RpcError::ZeroScale => {
-                        "RPC scale parameters must be non-zero"
-                    }
-                    pure_proj_sensor::RpcError::NonFiniteCoefficient => {
-                        "RPC polynomial coefficient is non-finite"
-                    }
-                    pure_proj_sensor::RpcError::ZeroDenominator => {
-                        "RPC denominator polynomial is identically zero"
-                    }
-                    pure_proj_sensor::RpcError::SingularTangent => {
-                        "RPC nominal tangent affine is singular or non-finite"
-                    }
-                },
+                reason: err.message(),
             })?;
         Ok(Self { coeffs })
     }

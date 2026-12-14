@@ -39,7 +39,7 @@ A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84. The bridge is eith
 - **Parsing:** EPSG codes, URIs/URNs, PROJ strings, WKT1/WKT2, GeoTIFF GeoKeys, and PROJJSON (behind the `projjson` feature). `wkt::DeclaredCrs` cross-checks declared WKT/PROJJSON parameters against the resolved CRS and returns structured `CrsMismatch` errors.
 - **Projections:** Transverse Mercator, Lambert Conformal Conic, Albers Equal Area, polar and oblique Stereographic, Hotine Oblique Mercator, Krovak, Lambert Azimuthal Equal Area, Mollweide, Equal Earth, Geostationary, and rotated pole.
 - **Geodesics:** `geodesic::geodesic_inverse` and `geodesic::geodesic_direct`, based on Karney's algorithms.
-- **Sensor models:** RPC00B forward/inverse with an optional `ElevationSampler`, and GCP polynomial fitting (`fit_gcps`, `GcpPoly`).
+- **Sensor models:** RPC00B forward/inverse, and GCP polynomial fitting (`fit_gcps`, `GcpPoly`).
 
 ### Cargo features
 

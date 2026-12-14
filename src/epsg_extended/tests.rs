@@ -456,12 +456,13 @@ fn extended_table_registry_counts_and_method_coverage() {
         "EXTENDED_HELMERTS count drifted for {EXPECTED_HEADER_VERSION}"
     );
 
-    let csv = include_str!("../../tests/data/extended_epsg_reference.csv");
-    let csv_rows = csv.lines().skip(1).filter(|l| !l.is_empty()).count();
-    assert_eq!(
-        csv_rows, EXPECTED_CSV_ROWS,
-        "extended_epsg_reference.csv row count drifted for {EXPECTED_HEADER_VERSION}"
-    );
+    if let Some(csv) = crate::table_tests::reference_csv("extended_epsg_reference.csv") {
+        let csv_rows = csv.lines().skip(1).filter(|l| !l.is_empty()).count();
+        assert_eq!(
+            csv_rows, EXPECTED_CSV_ROWS,
+            "extended_epsg_reference.csv row count drifted for {EXPECTED_HEADER_VERSION}"
+        );
+    }
 
     // Verify per-method counts and representative codes so silent generator filtering
     // regressions cannot drop a projection family unnoticed.

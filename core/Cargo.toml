@@ -6,6 +6,19 @@ rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/moradology/pure-proj"
 description = "Shared raster geometry, tile math and GeoTIFF keys without a CRS engine"
+readme = "README.md"
+keywords = ["gis", "raster", "geotiff", "affine", "tiles"]
+categories = ["science::geo", "mathematics", "no-std", "wasm"]
+include = [
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -15,3 +28,6 @@ geo-types = ["dep:geo-types"]
 [dependencies]
 libm = "0.2"
 geo-types = { version = "0.7.9", optional = true, default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }

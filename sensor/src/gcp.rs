@@ -1,9 +1,9 @@
 //! Ground Control Point (GCP) polynomial fitting and evaluation: [`fit_gcps`], [`GcpPoly`],
 //! and [`GcpFit`].
 
-use super::Affine2D;
 use crate::math::hypot;
 use alloc::vec::Vec;
+use pure_proj_core::{Affine2D, InversionPolicy};
 
 /// Maximum pixel residual (in pixels) below which a GCP set is represented as an exact
 /// `Affine2D` with zero runtime polynomial overhead.
@@ -424,7 +424,17 @@ fn fit_poly_pair(pts: &[(f64, f64, f64, f64)], order: u8) -> Option<PolyPairFit>
 /// Fit an affine (or order 2–3 polynomial when residuals exceed 0.05 px) to TIFF `ModelTiepointTag`
 /// 6-tuples `(col, row, z_px, x, y, z)`.
 /// PixelIsPoint adds half a pixel to both raster coordinates.
+/// The fitted affine is inverted with [`InversionPolicy::Absolute`]; see [`fit_gcps_with`].
 pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, &'static str> {
+    fit_gcps_with(tiepoints, pixel_is_point, InversionPolicy::Absolute)
+}
+
+/// [`fit_gcps`] with an explicit [`InversionPolicy`] for the fitted affine's singularity test.
+pub fn fit_gcps_with(
+    tiepoints: &[f64],
+    pixel_is_point: bool,
+    policy: InversionPolicy,
+) -> Result<GcpFit, &'static str> {
     let (records, remainder) = tiepoints.as_chunks::<6>();
     let n_gcps = records.len();
     if !remainder.is_empty() {
@@ -456,7 +466,7 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, &'sta
     let e = fy[2] / v_scale;
     let f = fy[0] - d * u_mean - e * v_mean;
     let affine = Affine2D { a, b, c, d, e, f };
-    let Some(inv_affine) = affine.invert() else {
+    let Some(inv_affine) = affine.invert_with(policy) else {
         return Err("fitted affine transform is singular");
     };
 

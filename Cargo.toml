@@ -9,16 +9,12 @@ description = "Pure-Rust CRS engine: 4,000+ EPSG codes, WKT/PROJJSON, closed-for
 readme = "README.md"
 keywords = ["gis", "crs", "epsg", "projection", "geodesic"]
 categories = ["science::geo", "mathematics", "algorithms", "wasm"]
-# Explicit allow-list: excludes integration tests, oracle fixtures, `fuzz/**`,
-# CI config, and build artefacts, while keeping the two EPSG reference CSVs
-# embedded by unit tests via `include_str!`.
+# Explicit allow-list: excludes integration tests, oracle fixtures and reference
+# CSVs (loaded at runtime by tests, skipped when absent), generator scripts,
+# `fuzz/**`, CI config, and build artefacts.
 include = [
     "/src/**/*.rs",
     "/examples/**/*.rs",
-    "/scripts/gen_epsg_table.py",
-    "/scripts/requirements-epsg.txt",
-    "/tests/data/epsg_reference.csv",
-    "/tests/data/extended_epsg_reference.csv",
     "/Cargo.toml",
     "/README.md",
     "/LICENSE",

@@ -70,6 +70,8 @@ jobs:
       - run: cargo check --all-targets --all-features
       - run: cargo check --no-default-features
       - run: cargo test --all-features
+      - run: cargo check --manifest-path core/Cargo.toml --no-default-features
+      - run: cargo check --manifest-path sensor/Cargo.toml --no-default-features
 
   docs:
     runs-on: ubuntu-24.04
@@ -98,12 +100,15 @@ jobs:
           ! grep -q '^fuzz/' files.txt
       - run: cargo fmt --manifest-path core/Cargo.toml --check
       - run: cargo clippy --manifest-path core/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo clippy --manifest-path core/Cargo.toml --all-targets --no-default-features -- -D warnings
       - run: cargo test --manifest-path core/Cargo.toml
       - run: cargo test --manifest-path core/Cargo.toml --all-features
       - run: cargo package --manifest-path core/Cargo.toml --allow-dirty
       - run: cargo fmt --manifest-path sensor/Cargo.toml --check
       - run: cargo clippy --manifest-path sensor/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path sensor/Cargo.toml
+      - run: cargo clippy --manifest-path sensor/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo test --manifest-path sensor/Cargo.toml --all-features
       - run: cargo package --manifest-path sensor/Cargo.toml --allow-dirty --config 'patch.crates-io.pure-proj-core.path="core"'
       # Verify the normalized manifest before the sensor crate's registry release.
       - run: cargo package --allow-dirty --config 'patch.crates-io.pure-proj-core.path="core"' --config 'patch.crates-io.pure-proj-sensor.path="sensor"'
