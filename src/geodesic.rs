@@ -508,7 +508,11 @@ fn inverse_start(
     let csig12 = sbet1 * sbet2 + cbet1 * cbet2 * comg12;
 
     if shortline || csig12 >= 0.0 || ssig12 >= 6.0 * WGS84_F * PI * cbet1 * cbet1 {
-        return norm2(salp1, calp1);
+        return if salp1 > 0.0 {
+            norm2(salp1, calp1)
+        } else {
+            (1.0, 0.0)
+        };
     }
 
     // Nearly antipodal regime: solve the astroid equation on the auxiliary sphere.
