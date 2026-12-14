@@ -75,6 +75,9 @@ fn points_fast_paths_match_point_bit_for_bit() {
     ];
     for (src, dst) in pairs {
         let t = src.transformer_to(dst);
+        let tm_pair = [src, dst]
+            .iter()
+            .any(|c| matches!(c.projection(), Projection::TransverseMercator(_)));
         let mut batch = samples;
         let ok = t.points(&mut batch);
         let mut expected_ok = 0;
@@ -82,16 +85,27 @@ fn points_fast_paths_match_point_bit_for_bit() {
             match t.point(input[0], input[1]) {
                 Ok((ex, ey)) => {
                     expected_ok += 1;
-                    assert_eq!(
-                        got[0].to_bits(),
-                        ex.to_bits(),
-                        "{src:?} -> {dst:?} {input:?}"
-                    );
-                    assert_eq!(
-                        got[1].to_bits(),
-                        ey.to_bits(),
-                        "{src:?} -> {dst:?} {input:?}"
-                    );
+                    if tm_pair {
+                        // TM kernels keep valid elements on the fast kernel even when a
+                        // neighbour is out of domain; it agrees with `point` to a few ulps.
+                        for (g, e) in [(got[0], ex), (got[1], ey)] {
+                            assert!(
+                                (g - e).abs() <= 1e-9 * e.abs().max(1.0),
+                                "{src:?} -> {dst:?} {input:?}: {g} vs {e}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(
+                            got[0].to_bits(),
+                            ex.to_bits(),
+                            "{src:?} -> {dst:?} {input:?}"
+                        );
+                        assert_eq!(
+                            got[1].to_bits(),
+                            ey.to_bits(),
+                            "{src:?} -> {dst:?} {input:?}"
+                        );
+                    }
                 }
                 Err(_) => {
                     assert!(
@@ -1218,4 +1232,71 @@ fn bounds_globe_wrapping_box_covers_interior_extremes() {
         b.min_y <= ry0 + tol && b.max_y >= ry1 - tol,
         "y {b:?} vs {ry0}..{ry1}"
     );
+}
+
+#[test]
+fn bounds_world_box_utm31_captures_equator_domain_edge() {
+    let t = Transformer::from_epsg(4326, 32631).unwrap();
+    let b = t.bounds(Bounds::new(-180.0, -90.0, 180.0, 90.0)).unwrap();
+    let mut ref_max_x = f64::MIN;
+    for i in 0..=36_000 {
+        let lon = -180.0 + 0.01 * i as f64;
+        if let Ok((x, _)) = t.point(lon, 0.0) {
+            ref_max_x = ref_max_x.max(x);
+        }
+    }
+    assert!(
+        b.max_x >= ref_max_x - 1_000.0,
+        "max_x {} short of equator reference {ref_max_x}",
+        b.max_x
+    );
+}
+
+#[test]
+fn bounds_world_box_laea3035_covers_dense_reference() {
+    let t = Transformer::from_epsg(4326, 3035).unwrap();
+    let b = t.bounds(Bounds::new(-180.0, -90.0, 180.0, 90.0)).unwrap();
+    let (mut rx0, mut ry0, mut rx1, mut ry1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for iy in 0..=180 {
+        for ix in 0..=360 {
+            if let Ok((x, y)) = t.point(-180.0 + ix as f64, -90.0 + iy as f64) {
+                rx0 = rx0.min(x);
+                rx1 = rx1.max(x);
+                ry0 = ry0.min(y);
+                ry1 = ry1.max(y);
+            }
+        }
+    }
+    let tol = 0.01 * (rx1 - rx0).max(ry1 - ry0);
+    assert!(
+        b.min_x <= rx0 + tol && b.max_x >= rx1 - tol,
+        "x {b:?} vs {rx0}..{rx1}"
+    );
+    assert!(
+        b.min_y <= ry0 + tol && b.max_y >= ry1 - tol,
+        "y {b:?} vs {ry0}..{ry1}"
+    );
+}
+
+#[test]
+fn warp_row_from_tm_is_bit_exact_with_out_of_domain_pixel_in_chunk() {
+    // UTM 31N source raster, global 0.1 deg geographic output grid: the TM forward domain
+    // edge (|dlon| ~ 75.6 deg) falls inside the 64-pixel chunk containing column 1074.
+    let src = crate::Affine2D::from_gdal([166_000.0, 1_000.0, 0.0, 9_000_000.0, 0.0, -1_000.0]);
+    let dst = crate::Affine2D::from_gdal([-180.0, 0.1, 0.0, 90.0, 0.0, -0.1]);
+    let utm = CrsModel::from_epsg(32631).unwrap();
+    let warp = Warp::new(&utm, &src, &CrsModel::WGS84, &dst).unwrap();
+    let n = 3600;
+    let (mut c0, mut r0) = (vec![0.0; n], vec![0.0; n]);
+    let _ = warp.row_from(53, 0, &mut c0, &mut r0);
+    assert!(
+        c0.iter().any(|v| v.is_nan()),
+        "grid must cross the TM domain edge"
+    );
+    for i in 0..n {
+        let (mut c, mut r) = ([0.0; 1], [0.0; 1]);
+        let _ = warp.row_from(53, i, &mut c, &mut r);
+        assert_eq!(c[0].to_bits(), c0[i].to_bits(), "col {i}");
+        assert_eq!(r[0].to_bits(), r0[i].to_bits(), "row {i}");
+    }
 }
