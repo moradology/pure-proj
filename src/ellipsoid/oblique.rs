@@ -759,8 +759,8 @@ impl Krovak {
         let yw = rho * sin_eps;
         if self.east_north {
             (
-                self.false_easting - yw / self.unit,
-                self.false_northing - xs / self.unit,
+                -self.false_easting - yw / self.unit,
+                -self.false_northing - xs / self.unit,
             )
         } else {
             (
@@ -781,8 +781,8 @@ impl Krovak {
         }
         let (xs, yw) = if self.east_north {
             (
-                -(y - self.false_northing) * self.unit,
-                -(x - self.false_easting) * self.unit,
+                (-y - self.false_northing) * self.unit,
+                (-x - self.false_easting) * self.unit,
             )
         } else {
             (

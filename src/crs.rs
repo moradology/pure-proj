@@ -737,6 +737,13 @@ impl CrsModel {
         }
     }
 
+    /// Whether two CRS models share the same datum bridge (so transforming between them skips the
+    /// 2D WGS84 pivot).
+    #[inline]
+    pub(crate) fn same_datum_as(&self, other: &Self) -> bool {
+        self.datum == other.datum
+    }
+
     /// Whether two CRS models perform the exact same coordinate transform (ignoring distinct
     /// source geographic EPSG tags when both use the zero-shift WGS84 approximation).
     #[inline]
@@ -1107,6 +1114,36 @@ impl CrsModel {
         }
     }
 
+    /// Checked inverse to local-datum degrees (skipping the datum bridge to WGS84).
+    #[inline]
+    pub(crate) fn to_local_lonlat_deg_checked(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), TransformError> {
+        let (lon, lat) = self.proj.try_inverse_deg(x, y)?;
+        if lon.is_finite() && lat.is_finite() {
+            Ok((normalize_lon(lon), lat))
+        } else {
+            Err(TransformError::InverseNotFinite)
+        }
+    }
+
+    /// Checked forward from local-datum degrees (skipping the datum bridge from WGS84).
+    #[inline]
+    pub(crate) fn local_lonlat_deg_to_crs_checked(
+        &self,
+        lon_deg: f64,
+        lat_deg: f64,
+    ) -> Result<(f64, f64), TransformError> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
+            return Err(TransformError::OutsideDestinationDomain);
+        }
+        self.proj
+            .forward_deg_checked(lon_deg, lat_deg)
+            .ok_or(TransformError::OutsideDestinationDomain)
+    }
+
     /// Checked inverse to WGS84 degrees.
     #[inline]
     pub(crate) fn to_lonlat_deg_checked(
@@ -1266,7 +1303,7 @@ impl CrsModel {
         let steps = if matches!(self.proj, Projection::Geostationary(_)) {
             32
         } else {
-            8
+            24
         };
 
         let domain = self.lon_domain(pixel_to_crs, width);
@@ -1350,6 +1387,36 @@ impl CrsModel {
         )
     }
 
+    /// For line-pole projections (`CylindricalEqualArea`, `EqualEarth`, `Equirectangular`),
+    /// returns `(x_min, x_max, y_pole)` of the horizontal line segment representing the pole at
+    /// `pole_lat` (`+90.0` or `-90.0`) in this CRS's native coordinates.
+    pub(crate) fn line_pole_segment(&self, pole_lat: f64) -> Option<(f64, f64, f64)> {
+        let pole_rad = pole_lat.to_radians();
+        let (x_mid, y_pole, x_quarter) = match &self.proj {
+            Projection::CylindricalEqualArea(p) => {
+                let (xm, yp) = p.forward(p.lon0, pole_rad);
+                let (xq, _) = p.forward(p.lon0 + std::f64::consts::FRAC_PI_2, pole_rad);
+                (xm, yp, xq)
+            }
+            Projection::EqualEarth(p) => {
+                let (xm, yp) = p.forward(p.lon0, pole_rad);
+                let (xq, _) = p.forward(p.lon0 + std::f64::consts::FRAC_PI_2, pole_rad);
+                (xm, yp, xq)
+            }
+            Projection::Equirectangular(p) => {
+                let (xm, yp) = p.forward(p.lon0, pole_rad);
+                let (xq, _) = p.forward(p.lon0 + std::f64::consts::FRAC_PI_2, pole_rad);
+                (xm, yp, xq)
+            }
+            _ => return None,
+        };
+        if !x_mid.is_finite() || !y_pole.is_finite() || !x_quarter.is_finite() {
+            return None;
+        }
+        let half_w = 2.0 * (x_quarter - x_mid).abs();
+        Some((x_mid - half_w, x_mid + half_w, y_pole))
+    }
+
     /// Whether the North and/or South Pole lies inside the `[0..w] × [0..h]` raster.
     pub fn poles_inside_raster(
         &self,
@@ -1372,6 +1439,15 @@ impl CrsModel {
             return (false, false);
         };
         let contains_pole = |pole_lat: f64| -> bool {
+            if let Some((seg_x0, seg_x1, py_crs)) = self.line_pole_segment(pole_lat) {
+                let a = crs_to_pixel.forward(seg_x0, py_crs);
+                let b = crs_to_pixel.forward(seg_x1, py_crs);
+                return a.0.is_finite()
+                    && a.1.is_finite()
+                    && b.0.is_finite()
+                    && b.1.is_finite()
+                    && segment_intersects_rect(a, b, w, h);
+            }
             let (px_crs, py_crs) = self.from_lonlat_deg(0.0, pole_lat);
             if px_crs.is_finite() && py_crs.is_finite() {
                 let (col, row) = crs_to_pixel.forward(px_crs, py_crs);
@@ -2013,6 +2089,35 @@ fn lookup_special_epsg(proj: &Projection, helmert: Option<&HelmertTransform>) ->
     }
     (26701..=26722)
         .find(|&code| well_known_special_projected_epsg(code).is_some_and(|m| matches(&m)))
+}
+
+/// Whether the 2D line segment from `a` to `b` intersects `[0, w] × [0, h]` (Liang-Barsky).
+fn segment_intersects_rect((x0, y0): (f64, f64), (x1, y1): (f64, f64), w: f64, h: f64) -> bool {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+    for (p, q) in [(-dx, x0), (dx, w - x0), (-dy, y0), (dy, h - y0)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return false;
+                }
+                t0 = t0.max(r);
+            } else {
+                if r < t0 {
+                    return false;
+                }
+                t1 = t1.min(r);
+            }
+        }
+    }
+    t0 <= t1
 }
 
 #[cfg(test)]

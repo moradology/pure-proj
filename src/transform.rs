@@ -40,6 +40,7 @@ pub struct Transformer<S = CrsModel, D = CrsModel> {
     src: S,
     dst: D,
     identity: bool,
+    same_datum: bool,
 }
 
 impl<S1, D1, S2, D2> PartialEq<Transformer<S2, D2>> for Transformer<S1, D1>
@@ -71,8 +72,14 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// A transformer from `src` into `dst`.
     #[inline]
     pub fn new(src: S, dst: D) -> Self {
+        let same_datum = src.borrow().same_datum_as(dst.borrow());
         let identity = src.borrow().same_transform_as(dst.borrow());
-        Self { src, dst, identity }
+        Self {
+            src,
+            dst,
+            identity,
+            same_datum,
+        }
     }
 
     /// Borrowed view used to dispatch into the monomorphic batch engine without duplicating code
@@ -83,6 +90,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             src: self.src.borrow(),
             dst: self.dst.borrow(),
             identity: self.identity,
+            same_datum: self.same_datum,
         }
     }
 
@@ -109,6 +117,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             src: self.dst.clone(),
             dst: self.src.clone(),
             identity: self.identity,
+            same_datum: self.same_datum,
         }
     }
 
@@ -136,6 +145,13 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         }
         if self.identity {
             return Ok((x, y));
+        }
+        if self.same_datum {
+            let (lon, lat) = src.to_local_lonlat_deg_checked(x, y)?;
+            if !(-90.0..=90.0).contains(&lat) {
+                return Err(TransformError::LatitudeOutOfRange);
+            }
+            return dst.local_lonlat_deg_to_crs_checked(lon, lat);
         }
         let (lon, lat) = src.to_lonlat_deg_checked(x, y)?;
         if !(-90.0..=90.0).contains(&lat) {
@@ -314,9 +330,24 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         if !skip_poles {
             let is_line_pole = src.has_line_poles();
             for pole_lat in [90.0_f64, -90.0_f64] {
-                let (px, py) = src.from_lonlat_deg(0.0, pole_lat);
-                if px.is_finite() && py.is_finite() && px >= x0 && px <= x1 && py >= y0 && py <= y1
-                {
+                let hit = if let Some((seg_x0, seg_x1, py)) = src.line_pole_segment(pole_lat) {
+                    if py >= y0 && py <= y1 && x1 >= seg_x0 && x0 <= seg_x1 {
+                        let ix0 = x0.max(seg_x0);
+                        let ix1 = x1.min(seg_x1);
+                        acc.push_point(self.point(ix0, py).ok());
+                        acc.push_point(self.point(ix1, py).ok());
+                        if ix0 < ix1 {
+                            acc.push_point(self.point(0.5 * (ix0 + ix1), py).ok());
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    let (px, py) = src.from_lonlat_deg(0.0, pole_lat);
+                    px.is_finite() && py.is_finite() && px >= x0 && px <= x1 && py >= y0 && py <= y1
+                };
+                if hit {
                     if dst.is_geographic() {
                         if !is_line_pole {
                             acc.min_x = -180.0;
@@ -337,7 +368,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
                         } else {
                             acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
                         }
-                    } else {
+                    } else if !is_line_pole {
                         let (dx, dy) = dst.from_lonlat_deg(0.0, pole_lat);
                         acc.push_point((dx.is_finite() && dy.is_finite()).then_some((dx, dy)));
                     }

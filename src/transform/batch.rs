@@ -1689,12 +1689,16 @@ fn chunk_general(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -
         ys,
         &mut valid,
     );
-    stage_datum_to_wgs84(tr.src.datum_bridge(), xs, ys, &mut valid);
-    // Match `Transformer::point`: WGS84 latitude must be in `[-90, 90]`.
+    if !tr.same_datum {
+        stage_datum_to_wgs84(tr.src.datum_bridge(), xs, ys, &mut valid);
+    }
+    // Match `Transformer::point`: intermediate latitude must be in `[-90, 90]`.
     for i in 0..len {
         valid[i] &= ys[i].abs() <= 90.0;
     }
-    stage_datum_to_local(tr.dst.datum_bridge(), xs, ys, &mut valid);
+    if !tr.same_datum {
+        stage_datum_to_local(tr.dst.datum_bridge(), xs, ys, &mut valid);
+    }
     stage_dst_forward(tr.dst.projection(), xs, ys, &mut valid)
 }
 
@@ -1705,7 +1709,7 @@ fn chunk_general(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f64]) -
 macro_rules! dispatch_batch {
     ($tr:expr, $runner:ident, $($args:expr),+) => {{
         let tr = $tr;
-        if tr.src.datum_bridge().is_wgs84() && tr.dst.datum_bridge().is_wgs84() {
+        if tr.same_datum {
             if let Some(pre) = UnitScalePre::try_from(tr.src.projection(), tr.dst.projection()) {
                 return $runner($($args),+, |xs, ys| chunk_unit_scale(tr, &pre, xs, ys));
             }
