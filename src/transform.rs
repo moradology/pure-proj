@@ -184,8 +184,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     }
 
     /// Transform an axis-aligned box (corners in either order) by sampling its four edges,
-    /// projection footprint boundaries, and enclosed poles; falls back to a 3×3 interior grid
-    /// when no edge sample survives.
+    /// projection footprint boundaries, and enclosed poles, plus an 8×8 interior grid.
     ///
     /// For Web Mercator at an enclosed pole the true extent is unbounded; the finite estimate
     /// reaches at least the tile-matrix edge.
@@ -365,13 +364,18 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             }
         }
 
-        // Interior 3×3 fallback for lobe-bounded projections whose edges fall outside domain.
-        if !acc.is_valid() {
-            for iy in 1..=3 {
-                for ix in 1..=3 {
-                    let sx = x0 + w * (ix as f64 / 4.0);
-                    let sy = y0 + h * (iy as f64 / 4.0);
-                    acc.push_point(self.point(sx, sy).ok());
+        // Always sample an interior grid: edges alone under-cover when the image of a
+        // globe-wrapping box bulges beyond its boundary (e.g. EPSG:4326 -> EPSG:3035).
+        const GRID: usize = 8;
+        for iy in 1..=GRID {
+            for ix in 1..=GRID {
+                let sx = x0 + w * (ix as f64 / (GRID + 1) as f64);
+                let sy = y0 + h * (iy as f64 / (GRID + 1) as f64);
+                if let Some(pt) = self.point(sx, sy).ok()
+                    && pt.0.is_finite()
+                    && pt.1.is_finite()
+                {
+                    acc.push_point(Some(pt));
                 }
             }
         }
