@@ -802,6 +802,18 @@ fn chunk_3857_to_4326(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f6
     }
 }
 
+/// Scalar transform of one element; `(NaN, NaN)` on failure. Bumps `ok` on success.
+#[inline(never)]
+fn scalar_or_nan(tr: &BorrowedTransformer<'_>, x: f64, y: f64, ok: &mut usize) -> (f64, f64) {
+    match tr.point(x, y) {
+        Ok(p) => {
+            *ok += 1;
+            p
+        }
+        Err(_) => (f64::NAN, f64::NAN),
+    }
+}
+
 /// `EPSG:4326 -> TransverseMercator` (UTM)
 #[inline(always)]
 fn chunk_4326_to_tm(
@@ -814,7 +826,7 @@ fn chunk_4326_to_tm(
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dlons = [0.0f64; CHUNK];
     let mut lats = [0.0f64; CHUNK];
-    let mut all_fast = true;
+    let mut fast = [false; CHUNK];
     for i in 0..len {
         let lon_deg = xs[i];
         let lat_deg = ys[i];
@@ -822,26 +834,28 @@ fn chunk_4326_to_tm(
         let lat = lat_deg * DEG_TO_RAD;
         dlons[i] = dlon;
         lats[i] = lat;
-        all_fast &= (lon_deg.abs() <= 180.0) & (lat_deg.abs() <= 89.3) & (dlon.abs() <= 1.32);
-    }
-    if !all_fast {
-        return fallback_chunk(tr, xs, ys);
+        fast[i] = (lon_deg.abs() <= 180.0) & (lat_deg.abs() <= 89.3) & (dlon.abs() <= 1.32);
     }
     // Write results into stack scratch first to avoid 4K-aliasing / store-to-load stalls
     // when caller SoA slices `xs` and `ys` sit at a 4 KiB-multiple stride.
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
+    let mut ok = 0usize;
     for i in 0..len {
-        let (x, y) = pre.project_rad(dlons[i], lats[i]);
-        if !x.is_finite() || !y.is_finite() {
-            return fallback_chunk(tr, xs, ys);
+        if fast[i] {
+            let (x, y) = pre.project_rad(dlons[i], lats[i]);
+            if x.is_finite() && y.is_finite() {
+                ox[i] = x;
+                oy[i] = y;
+                ok += 1;
+                continue;
+            }
         }
-        ox[i] = x;
-        oy[i] = y;
+        (ox[i], oy[i]) = scalar_or_nan(tr, xs[i], ys[i], &mut ok);
     }
     xs.copy_from_slice(&ox[..len]);
     ys.copy_from_slice(&oy[..len]);
-    len
+    ok
 }
 
 /// `TransverseMercator (UTM) -> EPSG:4326`
@@ -856,27 +870,30 @@ fn chunk_tm_to_4326(
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut etas = [0.0f64; CHUNK];
     let mut xis = [0.0f64; CHUNK];
-    let mut all_fast = true;
+    let mut fast = [false; CHUNK];
     for i in 0..len {
         let eta = (xs[i] - pre.tm.false_easting) * pre.scale_in;
         let xi = (ys[i] - pre.tm.false_northing) * pre.scale_in + pre.m0_scaled;
         etas[i] = eta;
         xis[i] = xi;
-        all_fast &= (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
-    }
-    if !all_fast {
-        return fallback_chunk(tr, xs, ys);
+        fast[i] = (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
     }
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
+    let mut ok = 0usize;
     for i in 0..len {
-        let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
-        ox[i] = wrap_deg_fast(lon * RAD_TO_DEG);
-        oy[i] = lat * RAD_TO_DEG;
+        if fast[i] {
+            let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
+            ox[i] = wrap_deg_fast(lon * RAD_TO_DEG);
+            oy[i] = lat * RAD_TO_DEG;
+            ok += 1;
+        } else {
+            (ox[i], oy[i]) = scalar_or_nan(tr, xs[i], ys[i], &mut ok);
+        }
     }
     xs.copy_from_slice(&ox[..len]);
     ys.copy_from_slice(&oy[..len]);
-    len
+    ok
 }
 
 /// Fused `EPSG:3857 -> TransverseMercator` (UTM): uses `psi = my / R` and `sin_lat = tanh(psi)`
@@ -892,21 +909,23 @@ fn chunk_3857_to_tm(
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut dlons = [0.0f64; CHUNK];
     let mut psis = [0.0f64; CHUNK];
-    let mut all_fast = true;
+    let mut fast = [false; CHUNK];
     for i in 0..len {
         let mx = xs[i];
         let psi = ys[i] * INV_R;
         let dlon = wrap_dlon(mx * INV_R - pre.lon0);
         dlons[i] = dlon;
         psis[i] = psi;
-        all_fast &= (mx.abs() < ORIGIN_SHIFT) & (psi.abs() <= 5.0) & (dlon.abs() <= 1.32);
-    }
-    if !all_fast {
-        return fallback_chunk(tr, xs, ys);
+        fast[i] = (mx.abs() < ORIGIN_SHIFT) & (psi.abs() <= 5.0) & (dlon.abs() <= 1.32);
     }
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
+    let mut ok = 0usize;
     for i in 0..len {
+        if !fast[i] {
+            (ox[i], oy[i]) = scalar_or_nan(tr, xs[i], ys[i], &mut ok);
+            continue;
+        }
         let psi = psis[i];
         let sin_lat = psi.tanh();
         let u = if pre.small_e {
@@ -915,15 +934,17 @@ fn chunk_3857_to_tm(
             pre.e * (pre.e * sin_lat).atanh()
         };
         let (x, y) = pre.project_from_t_dlon((psi - u).sinh(), dlons[i]);
-        if !x.is_finite() || !y.is_finite() {
-            return fallback_chunk(tr, xs, ys);
+        if x.is_finite() && y.is_finite() {
+            ox[i] = x;
+            oy[i] = y;
+            ok += 1;
+        } else {
+            (ox[i], oy[i]) = scalar_or_nan(tr, xs[i], ys[i], &mut ok);
         }
-        ox[i] = x;
-        oy[i] = y;
     }
     xs.copy_from_slice(&ox[..len]);
     ys.copy_from_slice(&oy[..len]);
-    len
+    ok
 }
 
 /// Fused `TransverseMercator (UTM) -> EPSG:3857`: stays in radians end-to-end.
@@ -938,27 +959,30 @@ fn chunk_tm_to_3857(
     let (xs, ys) = (&mut xs[..len], &mut ys[..len]);
     let mut etas = [0.0f64; CHUNK];
     let mut xis = [0.0f64; CHUNK];
-    let mut all_fast = true;
+    let mut fast = [false; CHUNK];
     for i in 0..len {
         let eta = (xs[i] - pre.tm.false_easting) * pre.scale_in;
         let xi = (ys[i] - pre.tm.false_northing) * pre.scale_in + pre.m0_scaled;
         etas[i] = eta;
         xis[i] = xi;
-        all_fast &= (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
-    }
-    if !all_fast {
-        return fallback_chunk(tr, xs, ys);
+        fast[i] = (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
     }
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
+    let mut ok = 0usize;
     for i in 0..len {
-        let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
-        ox[i] = wrap_rad(lon) * WEB_MERCATOR_R;
-        oy[i] = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
+        if fast[i] {
+            let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
+            ox[i] = wrap_rad(lon) * WEB_MERCATOR_R;
+            oy[i] = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
+            ok += 1;
+        } else {
+            (ox[i], oy[i]) = scalar_or_nan(tr, xs[i], ys[i], &mut ok);
+        }
     }
     xs.copy_from_slice(&ox[..len]);
     ys.copy_from_slice(&oy[..len]);
-    len
+    ok
 }
 
 /// `EPSG:4326 -> AlbersEqualArea`

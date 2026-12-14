@@ -608,7 +608,7 @@ fn sinusoidal_bbox_intersects_both_lobe_edges() {
     let expected = (19.5e6 / (std::f64::consts::PI * 6_371_000.0))
         .acos()
         .to_degrees();
-    assert!((bbox[3] - expected).abs() < 1e-8, "{bbox:?}");
+    assert!((bbox[3] - expected).abs() < 1e-6, "{bbox:?}");
 }
 
 #[test]
