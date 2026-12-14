@@ -384,15 +384,15 @@ impl Mollweide {
         if sin_t.abs() > 1.0 + 1e-12 {
             return (f64::NAN, f64::NAN);
         }
-        let theta = sin_t.clamp(-1.0, 1.0).asin();
-        let cos_t = theta.cos();
-        if cos_t.abs() < 1e-12 {
+        if sin_t.abs() >= 1.0 {
             // The Mollweide ellipse collapses to a point at ±90°; any nonzero x lies outside Earth.
-            if x.abs() > 1e-6 {
+            if x != 0.0 {
                 return (f64::NAN, f64::NAN);
             }
-            return (self.lon0, theta.signum() * std::f64::consts::FRAC_PI_2);
+            return (self.lon0, sin_t.signum() * std::f64::consts::FRAC_PI_2);
         }
+        let theta = sin_t.asin();
+        let cos_t = theta.cos();
         let dlon = x / (self.a * Self::C_X * cos_t);
         if dlon.abs() > std::f64::consts::PI + 1e-9 {
             return (f64::NAN, f64::NAN);

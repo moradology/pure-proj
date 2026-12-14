@@ -673,6 +673,20 @@ fn mercator_latitude_clamping_domain_boundaries_and_rotated_pole() {
 }
 
 #[test]
+fn mollweide_poles_require_zero_easting() {
+    let moll = Mollweide::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0);
+    for sign in [-1.0, 1.0] {
+        let y = sign * Ellipsoid::WGS84.a * std::f64::consts::SQRT_2;
+        assert_eq!(
+            moll.inverse(0.0, y),
+            (0.0, sign * std::f64::consts::FRAC_PI_2)
+        );
+        let (lon, lat) = moll.inverse(sign * 1e-7, y);
+        assert!(lon.is_nan() && lat.is_nan());
+    }
+}
+
+#[test]
 fn mollweide_forward_inverse_proj_reference_and_edges() {
     let moll = Mollweide::new(Ellipsoid::WGS84, 0.0, 0.0, 0.0);
 

@@ -697,7 +697,13 @@ fn shifted(proj: Projection, helmert: HelmertTransform) -> CrsModel {
 #[inline]
 pub(crate) fn normalize_lon(lon: f64) -> f64 {
     if lon.is_finite() && !(-180.0..=180.0).contains(&lon) {
-        ((lon + 180.0).rem_euclid(360.0)) - 180.0
+        // Reduce first: adding 180° can round away entirely for large longitudes.
+        let wrapped = lon.rem_euclid(360.0);
+        if wrapped >= 180.0 {
+            wrapped - 360.0
+        } else {
+            wrapped
+        }
     } else {
         lon
     }

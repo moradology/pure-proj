@@ -7,6 +7,18 @@ use crate::geotiff::GeoKeys;
 use crate::geotiff::GeoKeysExt;
 use crate::tiles::ORIGIN_SHIFT;
 
+#[test]
+fn normalize_lon_preserves_huge_longitude_remainders() {
+    for sign in [-1.0, 1.0] {
+        assert_eq!(normalize_lon(sign * 1e20), sign * -80.0);
+        assert_eq!(normalize_lon(sign * f64::MAX), sign * 128.0);
+        assert_eq!(normalize_lon(sign * 180.0), sign * 180.0);
+        assert_eq!(normalize_lon(sign * 540.0), -180.0);
+        assert_eq!(normalize_lon(sign * f64::INFINITY), sign * f64::INFINITY);
+    }
+    assert!(normalize_lon(f64::NAN).is_nan());
+}
+
 fn keys(f: impl FnOnce(&mut GeoKeys)) -> GeoKeys {
     let mut gk = GeoKeys::default();
     f(&mut gk);
