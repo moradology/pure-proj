@@ -1,6 +1,6 @@
 //! [`Warp`]: per-row output-pixel → source-pixel coordinate generation for raster reprojection.
 
-use crate::{Affine2D, CrsModel, Transformer};
+use crate::{Affine2D, CrsModel, LonDomain, Transformer};
 
 /// A prepared output-grid → source-grid mapping, created by [`Warp::new`].
 ///
@@ -17,6 +17,10 @@ pub struct Warp {
     src_inv: Affine2D,
     /// `src_inv ∘ out`; set only when the CRS transform is the identity and needs no domain check.
     composed: Option<Affine2D>,
+    src_crs: CrsModel,
+    src_affine: Affine2D,
+    /// Longitude wrapping applied to transformed coordinates; `Unwrapped` by default.
+    lon_domain: LonDomain,
 }
 
 impl Warp {
@@ -68,7 +72,37 @@ impl Warp {
             out: *out,
             src_inv,
             composed,
+            src_crs: src_crs.clone(),
+            src_affine: *src_affine,
+            lon_domain: LonDomain::Unwrapped,
         })
+    }
+
+    /// Wrap transformed longitudes into the source raster's longitude domain (e.g. a `0..360`
+    /// global grid) before mapping to source pixels, so western-hemisphere output pixels land
+    /// in the source's eastern columns instead of negative ones.
+    ///
+    /// `src_width` is the source raster width in pixels. Has no effect unless the source CRS
+    /// is geographic (or rotated-pole) and its extent needs wrapping ([`LonDomain`]).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use pure_proj::{Affine2D, CrsModel, Warp};
+    ///
+    /// let src = Affine2D::from_gdal([0.0, 0.25, 0.0, 90.0, 0.0, -0.25]); // 0..360
+    /// let dst = Affine2D::from_gdal([-1_000_000.0, 1000.0, 0.0, 0.0, 0.0, -1000.0]);
+    /// let warp = Warp::new(&CrsModel::WGS84, &src, &CrsModel::WEB_MERCATOR, &dst)
+    ///     .unwrap()
+    ///     .with_source_width(1440);
+    /// let (mut c, mut r) = ([0.0; 1], [0.0; 1]);
+    /// let _ = warp.row(0, &mut c, &mut r);
+    /// assert!(c[0] > 1400.0);
+    /// ```
+    #[must_use]
+    pub fn with_source_width(mut self, src_width: u32) -> Self {
+        self.lon_domain = self.src_crs.lon_domain(&self.src_affine, src_width);
+        self
     }
 
     /// Write the source-grid pixel coordinates `(col, row)` of every output pixel center in
@@ -134,9 +168,10 @@ impl Warp {
         }
         self.tr.points_soa(cols, rows);
         let s = &self.src_inv;
+        let dom = self.lon_domain;
         let mut ok = 0;
         for (cx, ry) in cols.iter_mut().zip(rows.iter_mut()) {
-            let (u, v) = s.forward(*cx, *ry);
+            let (u, v) = s.forward(dom.wrap(*cx), *ry);
             if u.is_finite() && v.is_finite() {
                 (*cx, *ry) = (u, v);
                 ok += 1;

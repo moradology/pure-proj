@@ -194,12 +194,16 @@ impl TransverseMercator {
     /// Exact Krüger 4th-order inverse projection: `(easting, northing)` in CRS linear units ->
     /// geodetic `(lon, lat)` in **radians**.
     ///
-    /// Non-finite inputs produce non-finite outputs.
+    /// Non-finite inputs produce non-finite outputs. Returns `(NaN, NaN)` outside the forward
+    /// domain (`|η| > 2.07`, i.e. `asinh(tan(1.32))`, ~75.6° from the central meridian).
     #[inline]
     pub fn inverse(&self, easting: f64, northing: f64) -> (f64, f64) {
         let inv_kr = 1.0 / (self.k0 * self.rect_a);
         let xi = ((northing - self.false_northing) * self.unit + self.m0) * inv_kr;
         let eta = (easting - self.false_easting) * self.unit * inv_kr;
+        if eta.abs() > 2.07 {
+            return (f64::NAN, f64::NAN);
+        }
         let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &self.beta);
         let xi_p = xi - d_xi;
         let eta_p = eta - d_eta;
