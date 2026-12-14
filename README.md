@@ -1,6 +1,53 @@
 # pure-proj
 
+**Degrees. `(x, y)`. Always.** Geographic coordinates are `(lon, lat)` in degrees, and every API takes `x` first. There are no radians and no axis-order surprises.
+
 A pure-Rust coordinate reference system (CRS) and map-projection engine. It ships 4,000+ built-in EPSG codes, parses WKT and PROJJSON, runs closed-form projections and WGS84 geodesics, and evaluates RPC00B and GCP sensor models. It does not need `libproj`, `proj.db`, a C toolchain, or network access.
+
+## Example
+
+```rust
+use pure_proj::geodesic::geodesic_distance_m;
+use pure_proj::{Affine2D, Bounds, CrsModel, Transformer, Warp};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // a) Point transform and its inverse. Degrees in, metres out; (x, y) = (lon, lat).
+    let to_utm = Transformer::from_epsg(4326, 32610)?;
+    let (x, y) = to_utm.point(-122.4194, 37.7749)?;
+    let (lon, lat) = to_utm.inverse().point(x, y)?;
+    assert!((lon + 122.4194).abs() < 1e-9 && (lat - 37.7749).abs() < 1e-9);
+
+    // b) Parse any CRS string, then transform a batch and a bounding box.
+    let merc: CrsModel = "urn:ogc:def:crs:EPSG::3857".parse()?;
+    let wgs84 = CrsModel::WGS84;
+    let to_merc = wgs84.transformer_to(&merc);
+    let mut pts = [[-122.4194, 37.7749], [-74.0060, 40.7128]];
+    let ok = to_merc.points(&mut pts); // failed points become NaN
+    assert_eq!(ok, 2);
+    let bbox = to_merc.bounds(Bounds {
+        min_x: -123.0,
+        min_y: 37.0,
+        max_x: -122.0,
+        max_y: 38.0,
+    })?;
+    println!("{bbox:?}");
+
+    // c) Scanline raster reprojection: output pixel centres -> source pixel coordinates.
+    let utm = CrsModel::from_epsg(32610)?;
+    let src_affine = Affine2D::from_gdal([500_000.0, 30.0, 0.0, 4_200_000.0, 0.0, -30.0]);
+    let dst_affine = Affine2D::from_gdal([-13_630_000.0, 30.0, 0.0, 4_550_000.0, 0.0, -30.0]);
+    let warp = Warp::new(&utm, &src_affine, &CrsModel::WEB_MERCATOR, &dst_affine)
+        .ok_or("source affine is not invertible")?;
+    let (mut cols, mut rows) = ([0.0; 256], [0.0; 256]);
+    let valid = warp.row(0, &mut cols, &mut rows); // NaN where a pixel fails
+    println!("{valid} valid pixels in row 0");
+
+    // d) Geodesic distance on WGS84 (Karney).
+    let m = geodesic_distance_m(-122.4194, 37.7749, -74.0060, 40.7128);
+    println!("{:.1} km", m / 1000.0);
+    Ok(())
+}
+```
 
 Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
@@ -9,27 +56,6 @@ Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 - MSRV 1.88
 - Dependencies: `thiserror` plus the workspace crates [`pure-proj-core`](core) and [`pure-proj-sensor`](sensor). `serde_json` and `geo-types` are optional.
 - Not yet published to crates.io.
-
-## Example
-
-```rust
-use pure_proj::CrsModel;
-use pure_proj::geodesic::geodesic_inverse;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let wgs84 = CrsModel::WGS84;
-    let utm = CrsModel::from_epsg(32610)?; // WGS84 / UTM zone 10N
-    let to_utm = wgs84.transformer_to(&utm);
-    let (x, y) = to_utm.point(-122.4194, 37.7749)?;
-
-    let (lon, lat) = to_utm.inverse().point(x, y)?;
-    assert!((lon + 122.4194).abs() < 1e-9 && (lat - 37.7749).abs() < 1e-9);
-
-    let inv = geodesic_inverse(-122.4194, 37.7749, -74.0060, 40.7128);
-    println!("{:.1} km", inv.distance_m / 1000.0);
-    Ok(())
-}
-```
 
 A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84. The bridge is either none, a Helmert shift, or a shift grid with an explicit `GridFallback`. You transform through a `Transformer`. Its `point` and `bounds` methods return a typed `TransformError` on failure, and its bulk `points` method writes NaN for points that fail. Resolution and parsing errors are `CrsError`.
 
@@ -99,9 +125,9 @@ cargo +nightly fuzz run wkt_crs fuzz/corpus/wkt_crs fuzz/seeds/wkt_crs -- -max_t
 
 Seeds in `fuzz/seeds/` are built from the unit-test WKT fixtures and `fuzz/projjson_fixtures/`. Regenerate them with `python3 fuzz/make_seeds.py`.
 
-## Release verification
+## Releasing
 
-Before tagging, run the oracle workflow manually on the candidate commit. Its **Verify release candidate** job requires the differential comparison to pass and then runs `cargo publish --dry-run`. It does not publish.
+See [RELEASING.md](RELEASING.md).
 
 ## License
 
