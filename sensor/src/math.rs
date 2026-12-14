@@ -11,3 +11,15 @@ pub(crate) fn hypot(x: f64, y: f64) -> f64 {
 pub(crate) fn hypot(x: f64, y: f64) -> f64 {
     libm::hypot(x, y)
 }
+
+#[cfg(feature = "std")]
+#[inline(always)]
+pub(crate) fn ln(x: f64) -> f64 {
+    x.ln()
+}
+
+#[cfg(not(feature = "std"))]
+#[inline(always)]
+pub(crate) fn ln(x: f64) -> f64 {
+    libm::log(x)
+}

@@ -1,7 +1,7 @@
 //! Ground Control Point (GCP) polynomial fitting and evaluation: [`fit_gcps`], [`GcpPoly`],
 //! and [`GcpFit`].
 
-use crate::math::hypot;
+use crate::math::{hypot, ln};
 use alloc::vec::Vec;
 use pure_proj_core::{Affine2D, InversionPolicy};
 
@@ -429,6 +429,25 @@ pub fn fit_gcps(tiepoints: &[f64], pixel_is_point: bool) -> Result<GcpFit, &'sta
     fit_gcps_with(tiepoints, pixel_is_point, InversionPolicy::Absolute)
 }
 
+/// Finite-sample penalized information criterion (BIC with AICc small-sample correction) for
+/// selecting among nested 2D polynomial GCP models (orders 1, 2, 3).
+///
+/// `n_gcps` tiepoints provide `N = 2 * n_gcps` scalar observations (column and row), and a
+/// polynomial of `p` terms per axis uses `K = 2 * p` parameters. Requires `N > K + 1` (strictly
+/// positive residual degrees of freedom, i.e. `n_gcps > p`) so an interpolating fit with zero
+/// degrees of freedom can never beat a lower-order model on noise.
+fn poly_info_criterion(rss: f64, n_gcps: usize, terms_per_axis: usize) -> Option<f64> {
+    let n = (2 * n_gcps) as f64;
+    let k = (2 * terms_per_axis) as f64;
+    let denom = n - k - 1.0;
+    if denom <= 0.0 {
+        return None;
+    }
+    let mse = (rss / n).max(1e-24);
+    let penalty_per_param = ln(n).max(2.0);
+    Some(n * ln(mse) + k * penalty_per_param + 2.0 * k * (k + 1.0) / denom)
+}
+
 /// [`fit_gcps`] with an explicit [`InversionPolicy`] for the fitted affine's singularity test.
 pub fn fit_gcps_with(
     tiepoints: &[f64],
@@ -471,12 +490,16 @@ pub fn fit_gcps_with(
     };
 
     let mut affine_max_err = 0.0f64;
+    let mut affine_rss = 0.0f64;
     for &(col, row, x, y) in &fwd_pts {
         let (pc, pr) = inv_affine.forward(x, y);
-        affine_max_err = affine_max_err.max(hypot(pc - col, pr - row));
+        let dc = pc - col;
+        let dr = pr - row;
+        affine_max_err = affine_max_err.max(hypot(dc, dr));
+        affine_rss += dc * dc + dr * dr;
     }
 
-    if affine_max_err < AFFINE_RESIDUAL_THRESHOLD_PX || n_gcps < 6 {
+    if affine_max_err < AFFINE_RESIDUAL_THRESHOLD_PX || n_gcps <= term_count(2) {
         return Ok(GcpFit {
             affine,
             poly: None,
@@ -484,8 +507,16 @@ pub fn fit_gcps_with(
         });
     }
 
-    let max_order = if n_gcps >= 10 { 3u8 } else { 2u8 };
-    for order in (2..=max_order).rev() {
+    let mut best_poly: Option<GcpPoly> = None;
+    let mut best_max_err = affine_max_err;
+    let mut best_score =
+        poly_info_criterion(affine_rss, n_gcps, term_count(1)).unwrap_or(f64::INFINITY);
+
+    for order in 2u8..=3u8 {
+        let p = term_count(order);
+        if n_gcps <= p {
+            break;
+        }
         if let (Some((um, us, vm, vs, fwd_x, fwd_y)), Some((xm, xs, ym, ys, inv_c, inv_r))) = (
             fit_poly_pair(&fwd_pts, order),
             fit_poly_pair(&inv_pts, order),
@@ -506,23 +537,31 @@ pub fn fit_gcps_with(
                 inv_r,
             };
             let mut poly_max_err = 0.0f64;
+            let mut poly_rss = 0.0f64;
             for &(col, row, x, y) in &fwd_pts {
                 let (pc, pr) = poly.crs_to_pixel(x, y);
-                poly_max_err = poly_max_err.max(hypot(pc - col, pr - row));
+                let dc = pc - col;
+                let dr = pr - row;
+                poly_max_err = poly_max_err.max(hypot(dc, dr));
+                poly_rss += dc * dc + dr * dr;
             }
-            if poly_max_err < affine_max_err {
-                return Ok(GcpFit {
-                    affine,
-                    poly: Some(poly),
-                    residual_px: poly_max_err,
-                });
+            if poly_max_err < best_max_err
+                && let Some(score) = poly_info_criterion(poly_rss, n_gcps, p)
+                && score < best_score
+            {
+                best_poly = Some(poly);
+                best_max_err = poly_max_err;
+                best_score = score;
+                if best_max_err < AFFINE_RESIDUAL_THRESHOLD_PX {
+                    break;
+                }
             }
         }
     }
 
     Ok(GcpFit {
         affine,
-        poly: None,
-        residual_px: affine_max_err,
+        poly: best_poly,
+        residual_px: best_max_err,
     })
 }
