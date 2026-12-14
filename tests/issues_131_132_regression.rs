@@ -247,38 +247,41 @@ fn issue_132_line_pole_bounds_detect_poles_away_from_central_meridian() {
 
 #[test]
 fn issue_132_same_datum_transforms_skip_wgs84_pivot_drift() {
-    // 1. Exact EPSG:4121 -> EPSG:2100 (GGRS87) oracle point from issue #132.
-    let tr = Transformer::from_epsg(4121, 2100).unwrap();
-    let (lon, lat) = (27.116_583_371_675_944, 43.193_897_226_212_31);
-    let (x, y) = tr.point(lon, lat).unwrap();
-    // pyproj: (753235.3906, 4787063.6970); previously off by 3.2 mm.
-    assert!(
-        (x - 753_235.390_6).abs() < 1e-4 && (y - 4_787_063.697_0).abs() < 1e-4,
-        "EPSG:4121 -> 2100 got ({x:.6}, {y:.6})"
-    );
-    let (rlon, rlat) = tr.inverse().point(x, y).unwrap();
-    assert!(
-        (rlon - lon).abs() < 1e-11 && (rlat - lat).abs() < 1e-11,
-        "EPSG:4121 <-> 2100 roundtrip drift: ({rlon}, {rlat}) vs ({lon}, {lat})"
-    );
+    // 1. Exact EPSG:4121 -> EPSG:2100 (GGRS87) oracle point from issue #132 (requires `epsg-extended`).
+    #[cfg(feature = "epsg-extended")]
+    {
+        let tr = Transformer::from_epsg(4121, 2100).unwrap();
+        let (lon, lat) = (27.116_583_371_675_944, 43.193_897_226_212_31);
+        let (x, y) = tr.point(lon, lat).unwrap();
+        // pyproj: (753235.3906, 4787063.6970); previously off by 3.2 mm.
+        assert!(
+            (x - 753_235.390_6).abs() < 1e-4 && (y - 4_787_063.697_0).abs() < 1e-4,
+            "EPSG:4121 -> 2100 got ({x:.6}, {y:.6})"
+        );
+        let (rlon, rlat) = tr.inverse().point(x, y).unwrap();
+        assert!(
+            (rlon - lon).abs() < 1e-11 && (rlat - lat).abs() < 1e-11,
+            "EPSG:4121 <-> 2100 roundtrip drift: ({rlon}, {rlat}) vs ({lon}, {lat})"
+        );
 
-    // Batch AoS and SoA must match scalar point() with zero datum-pivot drift.
-    let mut aos = [[lon, lat]];
-    assert_eq!(tr.points(&mut aos), 1);
-    assert!(
-        (aos[0][0] - x).abs() < 1e-6 && (aos[0][1] - y).abs() < 1e-6,
-        "AoS ({}, {}) vs scalar ({x}, {y})",
-        aos[0][0],
-        aos[0][1]
-    );
-    let (mut xs, mut ys) = ([lon], [lat]);
-    assert_eq!(tr.points_soa(&mut xs, &mut ys), 1);
-    assert!(
-        (xs[0] - x).abs() < 1e-6 && (ys[0] - y).abs() < 1e-6,
-        "SoA ({}, {}) vs scalar ({x}, {y})",
-        xs[0],
-        ys[0]
-    );
+        // Batch AoS and SoA must match scalar point() with zero datum-pivot drift.
+        let mut aos = [[lon, lat]];
+        assert_eq!(tr.points(&mut aos), 1);
+        assert!(
+            (aos[0][0] - x).abs() < 1e-6 && (aos[0][1] - y).abs() < 1e-6,
+            "AoS ({}, {}) vs scalar ({x}, {y})",
+            aos[0][0],
+            aos[0][1]
+        );
+        let (mut xs, mut ys) = ([lon], [lat]);
+        assert_eq!(tr.points_soa(&mut xs, &mut ys), 1);
+        assert!(
+            (xs[0] - x).abs() < 1e-6 && (ys[0] - y).abs() < 1e-6,
+            "SoA ({}, {}) vs scalar ({x}, {y})",
+            xs[0],
+            ys[0]
+        );
+    }
 
     // 2. All other non-WGS84 EPSG geographic <-> projected pairs from issue #132.
     let pairs: &[(u32, u32, f64, f64)] = &[
