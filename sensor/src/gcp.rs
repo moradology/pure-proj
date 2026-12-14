@@ -1,9 +1,9 @@
 //! Ground Control Point (GCP) polynomial fitting and evaluation: [`fit_gcps`], [`GcpPoly`],
 //! and [`GcpFit`].
 
-use pure_proj_core::{Affine2D, InversionPolicy};
 use crate::math::hypot;
 use alloc::vec::Vec;
+use pure_proj_core::{Affine2D, InversionPolicy};
 
 /// Maximum pixel residual (in pixels) below which a GCP set is represented as an exact
 /// `Affine2D` with zero runtime polynomial overhead.

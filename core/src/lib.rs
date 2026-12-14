@@ -11,7 +11,6 @@ pub use affine::{Affine2D, InversionPolicy};
 pub use geotiff::GeoKeys;
 pub use vocab::{Bounds, LonSpan};
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
