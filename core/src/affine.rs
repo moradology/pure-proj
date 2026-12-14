@@ -1,5 +1,17 @@
 //! 2D affine pixel→CRS transform.
 
+/// Singularity test applied when inverting the 2×2 linear basis of an [`Affine2D`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum InversionPolicy {
+    /// Reject inverses whose raw determinant satisfies `|det| < 1e-30`.
+    #[default]
+    Absolute,
+    /// Divide the linear basis by its largest absolute entry, then reject `|det| < 1e-12`.
+    /// Scale-invariant: tiny but well-conditioned matrices pass, ill-conditioned ones fail.
+    Normalized,
+}
+
 /// 2D affine transform mapping `(col, row)` -> `(x, y)` in source CRS:
 /// `x = a * col + b * row + c`
 /// `y = d * col + e * row + f`
@@ -72,12 +84,12 @@ impl Affine2D {
 
     /// Invert only the 2×2 linear basis `(a, b, d, e)`, independent of the origin `(c, f)`.
     #[inline]
-    fn invert_linear(&self) -> Option<(f64, f64, f64, f64)> {
+    fn invert_linear(&self, policy: InversionPolicy) -> Option<(f64, f64, f64, f64)> {
         if !self.a.is_finite() || !self.b.is_finite() || !self.d.is_finite() || !self.e.is_finite()
         {
             return None;
         }
-        let (a, b, d, e) = if super::NORMALIZED {
+        let (a, b, d, e) = if policy == InversionPolicy::Normalized {
             let scale = self
                 .a
                 .abs()
@@ -119,18 +131,36 @@ impl Affine2D {
         Some((a, b, d, e))
     }
 
-    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
-    ///
-    /// Returns `None` if any coefficient is non-finite, the transform is singular
-    /// or the inverse has non-finite coefficients. In the normalized module the cutoff
-    /// is 1e-12 after dividing the matrix by its largest absolute entry.
-    /// Otherwise the cutoff is 1e-30 on the original determinant.
+    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)` using
+    /// [`InversionPolicy::Absolute`]; equivalent to [`Affine2D::invert_absolute`].
     #[inline]
     pub fn invert(&self) -> Option<Self> {
+        self.invert_with(InversionPolicy::Absolute)
+    }
+
+    /// Invert with [`InversionPolicy::Absolute`] (`|det| < 1e-30` is singular).
+    #[inline]
+    pub fn invert_absolute(&self) -> Option<Self> {
+        self.invert_with(InversionPolicy::Absolute)
+    }
+
+    /// Invert with [`InversionPolicy::Normalized`] (`|det| < 1e-12` after dividing the
+    /// linear basis by its largest absolute entry is singular).
+    #[inline]
+    pub fn invert_normalized(&self) -> Option<Self> {
+        self.invert_with(InversionPolicy::Normalized)
+    }
+
+    /// Return the inverse transform mapping CRS `(x, y)` back to pixel `(col, row)`.
+    ///
+    /// Returns `None` if any coefficient is non-finite, the transform is singular under
+    /// `policy`, or the inverse has non-finite coefficients.
+    #[inline]
+    pub fn invert_with(&self, policy: InversionPolicy) -> Option<Self> {
         if !self.c.is_finite() || !self.f.is_finite() {
             return None;
         }
-        let (a, b, d, e) = self.invert_linear()?;
+        let (a, b, d, e) = self.invert_linear(policy)?;
         let c = -(a * self.c + b * self.f);
         let f = -(d * self.c + e * self.f);
         if !c.is_finite() || !f.is_finite() {
@@ -187,7 +217,8 @@ impl Affine2D {
     ///
     /// Works identically for north-up, south-up, and rotated/sheared grids and is independent of
     /// absolute CRS origin coordinates `(c, f)`. Returns `false` if `self` is singular, if `tol`
-    /// is negative or non-finite, or if any basis coefficient is non-finite.
+    /// is negative or non-finite, or if any basis coefficient is non-finite. Singularity of `self`
+    /// uses [`InversionPolicy::Absolute`].
     pub fn same_basis(&self, other: &Self, tol: f64) -> bool {
         if !tol.is_finite() || tol < 0.0 {
             return false;
@@ -199,7 +230,7 @@ impl Affine2D {
         {
             return false;
         }
-        let Some(inv) = self.invert_linear() else {
+        let Some(inv) = self.invert_linear(InversionPolicy::Absolute) else {
             return false;
         };
         Self::same_basis_with_inv(inv, other, tol)
@@ -219,7 +250,7 @@ impl Affine2D {
         {
             return None;
         }
-        let inv = self.invert_linear()?;
+        let inv = self.invert_linear(InversionPolicy::Absolute)?;
         self.pixel_offset_with_inv(inv, other)
     }
 
@@ -238,7 +269,7 @@ impl Affine2D {
         {
             return false;
         }
-        let Some(inv) = self.invert_linear() else {
+        let Some(inv) = self.invert_linear(InversionPolicy::Absolute) else {
             return false;
         };
         if !Self::same_basis_with_inv(inv, other, subpixel_tol) {

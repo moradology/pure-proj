@@ -112,14 +112,15 @@ pub mod projections {
 /// Sensor models: RPC00B rational polynomial coefficients and GCP polynomial warps.
 pub mod sensor {
     pub use crate::gcp::{GcpFit, GcpPoly, fit_gcps};
-    pub use crate::rpc::{ElevationSampler, RpcCoeffs, RpcModel};
+    pub use crate::rpc::{RpcCoeffs, RpcModel};
+    pub use pure_proj_sensor::RpcError;
 }
 
 pub use affine::Affine2D;
 pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Projection};
 pub use ellipsoid::{Ellipsoid, HelmertTransform};
 pub use error::{CrsError, TransformError};
-pub use pure_proj_core::{Bounds, LonSpan};
+pub use pure_proj_core::{Bounds, InversionPolicy, LonSpan};
 pub use transform::Transformer;
 pub use unit::LinearUnit;
 

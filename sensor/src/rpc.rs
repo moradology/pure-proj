@@ -1,5 +1,5 @@
-use super::Affine2D;
 use crate::{RpcError, math::hypot};
+use pure_proj_core::{Affine2D, InversionPolicy};
 /// RPC00B rational polynomial camera model coefficients (GeoTIFF Tag 50844 / GDAL `RPC` domain / `.RPB`).
 ///
 /// Maps WGS84 geodetic coordinates `(lon_deg, lat_deg, height_m)` (EPSG:4979) to full-resolution
@@ -80,7 +80,13 @@ impl RpcCoeffs {
     }
 
     /// Validate all RPC00B parameters, returning a diagnostic [`RpcError`] on failure.
+    /// The tangent affine is checked with [`InversionPolicy::Absolute`].
     pub fn validate_and_tangent(&self) -> Result<Affine2D, RpcError> {
+        self.validate_and_tangent_with(InversionPolicy::Absolute)
+    }
+
+    /// [`RpcCoeffs::validate_and_tangent`] with an explicit tangent [`InversionPolicy`].
+    pub fn validate_and_tangent_with(&self, policy: InversionPolicy) -> Result<Affine2D, RpcError> {
         let scalars = [
             self.err_bias,
             self.err_rand,
@@ -118,13 +124,19 @@ impl RpcCoeffs {
         if !line_den_nz || !samp_den_nz {
             return Err(RpcError::ZeroDenominator);
         }
-        self.nominal_tangent_affine()
+        self.nominal_tangent_affine_with(policy)
             .ok_or(RpcError::SingularTangent)
     }
 
     /// Compute a 1st-order tangent [`Affine2D`] mapping full-resolution pixel-corner `(col, row)` -> `(lon, lat)`
     /// around `(LONG_OFF, LAT_OFF, HEIGHT_OFF)` for ground sample distance estimation.
+    /// Invertibility is checked with [`InversionPolicy::Absolute`].
     pub fn nominal_tangent_affine(&self) -> Option<Affine2D> {
+        self.nominal_tangent_affine_with(InversionPolicy::Absolute)
+    }
+
+    /// [`RpcCoeffs::nominal_tangent_affine`] with an explicit [`InversionPolicy`].
+    pub fn nominal_tangent_affine_with(&self, policy: InversionPolicy) -> Option<Affine2D> {
         let (samp_q0, dcn_dl, dcn_dp) =
             normalized_origin_jet(&self.samp_num_coeff, &self.samp_den_coeff)?;
         let (line_q0, drn_dl, drn_dp) =
@@ -153,7 +165,7 @@ impl RpcCoeffs {
         let c = self.long_off - a * col0 - b * row0;
         let f = self.lat_off - d * col0 - e * row0;
         let aff = Affine2D { a, b, c, d, e, f };
-        if [a, b, c, d, e, f].iter().all(|v| v.is_finite()) && aff.invert().is_some() {
+        if [a, b, c, d, e, f].iter().all(|v| v.is_finite()) && aff.invert_with(policy).is_some() {
             Some(aff)
         } else {
             None

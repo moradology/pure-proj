@@ -1,5 +1,23 @@
 //! Generated-table coverage tests (formerly integration tests; the tables are crate-private).
 
+/// Load a PROJ reference CSV from `tests/data/` at runtime.
+///
+/// The CSVs are excluded from the crates.io package to keep the tarball small, so
+/// this returns `None` (and the caller skips) when running from an unpacked crate.
+pub(crate) fn reference_csv(name: &str) -> Option<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name);
+    match std::fs::read_to_string(&path) {
+        Ok(csv) => Some(csv),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping: {} not found", path.display());
+            None
+        }
+        Err(err) => panic!("failed to read {}: {err}", path.display()),
+    }
+}
+
 /// Every entry of the generated EPSG table checked against PROJ.
 ///
 /// `data/epsg_reference.csv` holds five points inside each code's area of use,
@@ -14,7 +32,7 @@ mod epsg_table {
         geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
     };
 
-    const REFERENCE: &str = include_str!("../tests/data/epsg_reference.csv");
+    const REFERENCE: &str = "epsg_reference.csv";
 
     /// One millimetre.
     const TOLERANCE_M: f64 = 1e-3;
@@ -34,7 +52,10 @@ mod epsg_table {
     fn every_entry_matches_proj() {
         let mut points_per_code: HashMap<u16, u32> = HashMap::new();
         let mut worst = (0.0_f64, 0u16);
-        for line in REFERENCE.lines().skip(1) {
+        let Some(reference) = super::reference_csv(REFERENCE) else {
+            return;
+        };
+        for line in reference.lines().skip(1) {
             let f: Vec<&str> = line.split(',').collect();
             let code: u16 = f[0].parse().unwrap();
             let [lon, lat, x, y]: [f64; 4] = std::array::from_fn(|i| f[i + 1].parse().unwrap());
@@ -191,10 +212,10 @@ mod extended_epsg_table {
         geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
     };
 
-    const REFERENCE: &str = include_str!("../tests/data/extended_epsg_reference.csv");
-
     /// One centimetre tolerance against PROJ 9.8.1 in both directions.
     const TOLERANCE_M: f64 = 0.01;
+
+    const REFERENCE: &str = "extended_epsg_reference.csv";
 
     #[test]
     fn extended_tables_are_compact_sorted_unique_and_disjoint_from_core() {
@@ -259,7 +280,10 @@ mod extended_epsg_table {
         let mut worst_fwd = (0.0_f64, 0u16);
         let mut worst_inv = (0.0_f64, 0u16);
 
-        for line in REFERENCE.lines().skip(1) {
+        let Some(reference) = super::reference_csv(REFERENCE) else {
+            return;
+        };
+        for line in reference.lines().skip(1) {
             let f: Vec<&str> = line.split(',').collect();
             let kind = f[0];
             let code: u16 = f[1].parse().unwrap();
@@ -552,19 +576,15 @@ mod epsg_counts {
         }
     }
 
-    /// Regression: `package.include` in `Cargo.toml` must include the CSV fixtures
-    /// embedded by unit tests via `include_str!` so `cargo test --lib` compiles from
-    /// an unpacked crate archive.
+    /// Regression (#54): the test-only reference CSVs and generator scripts stay out of
+    /// the crates.io package; oracle tests load them at runtime via `reference_csv`.
     #[test]
-    fn cargo_toml_package_include_contains_embedded_test_fixtures() {
+    fn cargo_toml_package_include_excludes_test_only_fixtures() {
         const MANIFEST: &str = include_str!("../Cargo.toml");
-        for path in [
-            "\"/tests/data/epsg_reference.csv\"",
-            "\"/tests/data/extended_epsg_reference.csv\"",
-        ] {
+        for path in ["/tests/data/", "/scripts/"] {
             assert!(
-                MANIFEST.contains(path),
-                "Cargo.toml package.include must list {path}"
+                !MANIFEST.contains(&format!("\"{path}")),
+                "Cargo.toml package.include must not list {path}"
             );
         }
     }
