@@ -121,7 +121,7 @@ pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Project
 pub use ellipsoid::{Ellipsoid, HelmertTransform};
 pub use error::{CrsError, TransformError};
 pub use pure_proj_core::{Bounds, InversionPolicy, LonSpan};
-pub use transform::Transformer;
+pub use transform::{Transformer, Warp};
 pub use unit::LinearUnit;
 
 /// Every official EPSG code [`CrsModel::from_epsg`] resolves, in ascending order.
