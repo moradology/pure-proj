@@ -380,6 +380,60 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             }
         }
 
+        // The interior grid can straddle the projection's domain boundary (e.g. the equator
+        // near `lon0 +/- 75.6 deg` for UTM). Scan full-width lines (including the equator) and
+        // full-height lines, and bisect each valid/invalid transition to the boundary.
+        const SCAN: usize = 32;
+        const BISECT: usize = 40;
+        let valid = |x: f64, y: f64| -> Option<(f64, f64)> {
+            self.point(x, y)
+                .ok()
+                .filter(|p| p.0.is_finite() && p.1.is_finite())
+        };
+        // Web Mercator's pole boundary is singular (y -> inf); it is handled above.
+        let bisect_ok = !dst.is_web_mercator();
+        let mut scan_line = |at: &dyn Fn(f64) -> (f64, f64)| {
+            let mut prev: Option<(f64, Option<(f64, f64)>)> = None;
+            for i in 0..=SCAN {
+                let t = i as f64 / SCAN as f64;
+                let (x, y) = at(t);
+                let cur = valid(x, y);
+                acc.push_point(cur);
+                if let Some((pt, pv)) = prev
+                    && pv.is_some() != cur.is_some()
+                    && bisect_ok
+                {
+                    let (mut good, mut bad) = if pv.is_some() { (pt, t) } else { (t, pt) };
+                    for _ in 0..BISECT {
+                        let mid = 0.5 * (good + bad);
+                        let (mx, my) = at(mid);
+                        if valid(mx, my).is_some() {
+                            good = mid;
+                        } else {
+                            bad = mid;
+                        }
+                    }
+                    let (gx, gy) = at(good);
+                    acc.push_point(valid(gx, gy));
+                }
+                prev = Some((t, cur));
+            }
+        };
+        let equator = 0.0_f64.clamp(y0, y1);
+        let mut row_ys = vec![y0, y1, equator];
+        let mut col_xs = vec![x0, x1];
+        for i in 1..=GRID {
+            let f = i as f64 / (GRID + 1) as f64;
+            row_ys.push(y0 + h * f);
+            col_xs.push(x0 + w * f);
+        }
+        for &ly in &row_ys {
+            scan_line(&|t| (x0 + w * t, ly));
+        }
+        for &lx in &col_xs {
+            scan_line(&|t| (lx, y0 + h * t));
+        }
+
         if acc.is_valid() {
             let [min_x, min_y, max_x, max_y] = acc.bounds();
             Ok(Bounds::new(min_x, min_y, max_x, max_y))
