@@ -204,7 +204,10 @@ fn resolve_authority_code(
             let Some(num) = parse_ascii_u32(code) else {
                 return Err(invalid("expected EPSG:<code> or CRS84".into()));
             };
-            let model = CrsModel::from_epsg(num).map_err(|e| invalid(e.to_string()))?;
+            let model = CrsModel::from_epsg(num).map_err(|e| match e {
+                e @ CrsError::UnsupportedEpsg { .. } => e,
+                e => invalid(e.to_string()),
+            })?;
             Ok((model, Some(num)))
         }
         _ => Err(invalid(format!("unsupported CRS authority '{authority}'"))),

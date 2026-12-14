@@ -876,3 +876,13 @@ fn geostationary_min_limb_angle_matches_limb_half_span_at_zero_offset() {
         );
     }
 }
+
+#[test]
+fn from_a_inv_f_zero_is_a_sphere_like_new() {
+    let s = Ellipsoid::from_a_inv_f(6_371_000.0, 0.0);
+    assert_eq!(s.f, 0.0);
+    assert_eq!(s.e2, 0.0);
+    assert_eq!(s.e, 0.0);
+    assert_eq!(s, Ellipsoid::new(6_371_000.0, 0.0));
+    assert_eq!(s, Ellipsoid::sphere(6_371_000.0));
+}
