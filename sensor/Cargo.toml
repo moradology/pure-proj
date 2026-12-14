@@ -6,6 +6,19 @@ rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/moradology/pure-proj"
 description = "Affine, GCP and RPC00B primitives for raster georeferencing"
+readme = "README.md"
+keywords = ["gis", "rpc", "gcp", "remote-sensing", "georeferencing"]
+categories = ["science::geo", "mathematics", "no-std", "wasm"]
+include = [
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -14,3 +27,6 @@ std = ["pure-proj-core/std"]
 [dependencies]
 pure-proj-core = { path = "../core", version = "0.1" }
 libm = "0.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }

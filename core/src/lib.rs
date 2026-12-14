@@ -1,21 +1,16 @@
 //! Raster geometry and GeoTIFF metadata, independent of CRS resolution.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
-// Keep distinct concrete affine types for the two inversion policies.
-#![allow(clippy::duplicate_mod)]
 extern crate alloc;
 
+mod affine;
 pub mod geotiff;
 pub mod tiles;
 mod vocab;
-pub use absolute::Affine2D;
+pub use affine::{Affine2D, InversionPolicy};
 pub use geotiff::GeoKeys;
 pub use vocab::{Bounds, LonSpan};
 
-/// Reject absolute determinants smaller than 1e-30.
-pub mod absolute;
-/// Normalize by the largest linear coefficient before testing against 1e-12.
-pub mod normalized;
 
 #[cfg(test)]
 mod tests {
@@ -25,11 +20,15 @@ mod tests {
     fn inversion_policies_remain_distinct() {
         // A tiny, well-conditioned matrix is invertible only after normalization.
         let tiny = [0., 1e-16, 0., 0., 0., 1e-16];
-        assert!(Affine2D::from_gdal(tiny).invert().is_none());
-        assert!(normalized::Affine2D::from_gdal(tiny).invert().is_some());
+        let tiny = Affine2D::from_gdal(tiny);
+        assert!(tiny.invert().is_none());
+        assert!(tiny.invert_absolute().is_none());
+        assert!(tiny.invert_normalized().is_some());
         // An ill-conditioned matrix can pass the absolute determinant threshold.
         let thin = [0., 1., 0., 0., 0., 1e-14];
-        assert!(Affine2D::from_gdal(thin).invert().is_some());
-        assert!(normalized::Affine2D::from_gdal(thin).invert().is_none());
+        let thin = Affine2D::from_gdal(thin);
+        assert!(thin.invert().is_some());
+        assert!(thin.invert_with(InversionPolicy::Absolute).is_some());
+        assert!(thin.invert_with(InversionPolicy::Normalized).is_none());
     }
 }
