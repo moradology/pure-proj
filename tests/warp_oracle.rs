@@ -345,3 +345,38 @@ fn row_from_partition_invariant_bit_identical() {
         192,
     );
 }
+
+#[test]
+fn zero_360_source_wraps_western_hemisphere() {
+    use pure_proj::CrsModel;
+    // 0..360 global 0.25° source, 1440 px wide.
+    let src = Affine2D::from_gdal([0.0, 0.25, 0.0, 90.0, 0.0, -0.25]);
+    // World Web Mercator row near the equator, 1440 px wide.
+    let half = 20_037_508.342789244;
+    let px = 2.0 * half / 1440.0;
+    let dst = Affine2D::from_gdal([-half, px, 0.0, 0.0, 0.0, -px]);
+    let plain = Warp::new(&CrsModel::WGS84, &src, &CrsModel::WEB_MERCATOR, &dst).unwrap();
+    let warp = plain.clone().with_source_width(1440);
+    let (mut c0, mut r0) = (vec![0.0; 1440], vec![0.0; 1440]);
+    let (mut c, mut r) = (vec![0.0; 1440], vec![0.0; 1440]);
+    let _ = plain.row(0, &mut c0, &mut r0);
+    assert_eq!(warp.row(0, &mut c, &mut r), 1440);
+    assert!(c0[10] < 0.0, "unwrapped default keeps negative columns");
+    for i in 0..720 {
+        assert!(c[i] >= 720.0 && c[i] < 1440.0, "col {i} -> {}", c[i]);
+    }
+    for i in 720..1440 {
+        assert!(c[i] >= 0.0 && c[i] < 720.0, "col {i} -> {}", c[i]);
+    }
+}
+
+#[test]
+fn utm_inverse_out_of_domain_is_error() {
+    let t = Transformer::from_epsg(32631, 4326).unwrap();
+    match t.point(5.0e7, 0.0) {
+        Err(_) => {}
+        Ok((x, y)) => assert!(!x.is_finite() || !y.is_finite(), "bogus {x},{y}"),
+    }
+    let (lon, lat) = t.point(500_000.0, 4_649_776.224819178).unwrap();
+    assert!((lon - 3.0).abs() < 1e-9 && (lat - 42.0).abs() < 1e-9);
+}
