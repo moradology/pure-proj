@@ -565,3 +565,99 @@ fn warp_matches_point_path_across_the_albers_pole_arc() {
         }
     }
 }
+
+/// `v` moved by `ulps` representable values (`v` finite, non-zero, same sign throughout).
+fn step_ulps(v: f64, ulps: i64) -> f64 {
+    let toward_larger_magnitude = if v > 0.0 { ulps } else { -ulps };
+    f64::from_bits(v.to_bits().wrapping_add_signed(toward_larger_magnitude))
+}
+
+#[test]
+fn albers_pole_snap_threshold_is_bit_identical_on_every_path() {
+    // GRS80 Australian Albers (-18, -36, 0, 132, zero false origins). At the centre point the
+    // cone radius sits on the edge of the pole snap, and `hypot(dx, dy)` and
+    // `sqrt(dx² + dy²)` differ by one ULP there: a batch kernel using the latter left the
+    // snap and answered 37 cm away from the pole that the scalar path returned.
+    let (x0, y0) = (1_519_550.402_233_321_5, -8_005_712.432_676_186);
+    let tr = Transformer::from_epsg(3577, 4283).unwrap();
+    let to_3857 = Transformer::from_epsg(3577, 3857).unwrap();
+    let aea = CrsModel::from_epsg(3577).unwrap();
+    let geo = CrsModel::from_epsg(4283).unwrap();
+    // Identity source raster: Warp's (col, row) are (lon, lat) in degrees.
+    let src = Affine2D::from_gdal([0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+
+    let bits = |(a, b): (f64, f64)| (a.to_bits(), b.to_bits());
+    let (mut snapped, mut off_pole, mut rejected) = (0, 0, 0);
+    for j in -12..=12 {
+        for i in -12..=12 {
+            let (x, y) = (step_ulps(x0, i), step_ulps(y0, j));
+            let [scalar, aos, soa] = all_paths(&tr, x, y);
+            if scalar.0.is_nan() {
+                assert!(aos.0.is_nan() && aos.1.is_nan(), "({i}, {j}) points");
+                assert!(soa.0.is_nan() && soa.1.is_nan(), "({i}, {j}) points_soa");
+                rejected += 1;
+            } else {
+                assert_eq!(
+                    bits(scalar),
+                    bits(aos),
+                    "({i}, {j}) {scalar:?} vs points {aos:?}"
+                );
+                assert_eq!(
+                    bits(scalar),
+                    bits(soa),
+                    "({i}, {j}) {scalar:?} vs points_soa {soa:?}"
+                );
+                if scalar.1 == -90.0 {
+                    snapped += 1;
+                } else {
+                    assert!(
+                        scalar.1 > -90.0 && scalar.1 < -89.9999,
+                        "({i}, {j}) {scalar:?}"
+                    );
+                    off_pole += 1;
+                }
+            }
+
+            // A one-pixel grid whose pixel centre is exactly `(x, y)`; `± 0.5` is exact at
+            // these magnitudes.
+            let out = Affine2D::from_gdal([x - 0.5, 1.0, 0.0, y + 0.5, 0.0, -1.0]);
+            assert_eq!(out.forward(0.5, 0.5), (x, y));
+            let warp = Warp::new(&geo, &src, &aea, &out).unwrap();
+            let (mut c, mut r) = ([0.0; 1], [0.0; 1]);
+            let valid = warp.row(0, &mut c, &mut r);
+            if scalar.0.is_nan() {
+                assert!(
+                    valid == 0 && c[0].is_nan() && r[0].is_nan(),
+                    "({i}, {j}) warp"
+                );
+            } else {
+                assert_eq!(valid, 1, "({i}, {j}) warp");
+                assert_eq!(
+                    bits(scalar),
+                    (c[0].to_bits(), r[0].to_bits()),
+                    "({i}, {j}) {scalar:?} vs warp ({}, {})",
+                    c[0],
+                    r[0]
+                );
+            }
+
+            // The fused Web Mercator kernel shares the inverse: the pole has no Mercator
+            // image, so the snap also decides validity there.
+            let [scalar, aos, soa] = all_paths(&to_3857, x, y);
+            assert_eq!(scalar.0.is_nan(), aos.0.is_nan(), "({i}, {j}) 3857 points");
+            assert_eq!(
+                scalar.0.is_nan(),
+                soa.0.is_nan(),
+                "({i}, {j}) 3857 points_soa"
+            );
+        }
+    }
+    // The neighbourhood straddles the snap threshold, and the reviewer's point is the pole.
+    assert!(
+        snapped > 0 && off_pole > 0,
+        "{snapped} {off_pole} {rejected}"
+    );
+    let [scalar, aos, soa] = all_paths(&tr, x0, y0);
+    assert_eq!(scalar.1, -90.0);
+    assert_eq!((aos.1, soa.1), (-90.0, -90.0));
+}

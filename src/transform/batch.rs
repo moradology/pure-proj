@@ -227,14 +227,17 @@ struct AlbersInversePre {
     fn_: f64,
     unit: f64,
     qp: f64,
-    qp_lim: f64,
-    qp_polar: f64,
+    qp_scalar: f64,
     inv_qp: f64,
     beta_coeffs: [f64; 4],
     al: AlbersEqualArea,
 }
 
 impl AlbersInversePre {
+    /// `|q| / qp` above which a point is handed to the scalar inverse. Must stay below
+    /// [`AlbersEqualArea::POLAR_Q_FRACTION`].
+    const SCALAR_Q_FRACTION: f64 = 0.98;
+
     #[inline]
     fn from(al: &AlbersEqualArea) -> Self {
         let qp = authalic_q(al.e, al.e2, 1.0);
@@ -251,21 +254,29 @@ impl AlbersInversePre {
             fn_: al.false_northing,
             unit: al.unit,
             qp,
-            qp_lim: qp + 1e-12,
-            qp_polar: AlbersEqualArea::POLAR_Q_FRACTION * qp,
+            qp_scalar: Self::SCALAR_Q_FRACTION * qp,
             inv_qp: 1.0 / qp,
             beta_coeffs: authalic_beta_from_e2(al.e2),
             al: *al,
         }
     }
 
+    /// `(lon, lat)` in radians, or `None` outside the projection's domain.
+    ///
+    /// The fast path covers `|q| <= SCALAR_Q_FRACTION * qp`. Everything beyond it (the polar
+    /// cap, the pole snap, and the domain boundary) goes through the scalar
+    /// [`AlbersEqualArea::inverse_dx_dy`], because there a 1-ULP difference between this
+    /// kernel's `sqrt(dx² + dy²)` and the scalar `hypot` decides between the pole and a point
+    /// decimetres away from it. The margin below the scalar's own switch at
+    /// [`AlbersEqualArea::POLAR_Q_FRACTION`] is many orders of magnitude wider than the
+    /// rounding difference in `q`, so the two paths always take the same latitude branch.
     #[inline(always)]
     fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
         let rho = (dx * dx + dy * dy).sqrt();
         let rn = rho * self.n_over_a;
         let q = (self.c - rn * rn) * self.inv_n;
-        if q.abs() > self.qp_lim {
-            return None;
+        if q.is_nan() || q.abs() > self.qp_scalar {
+            return self.unproject_dx_dy_scalar(dx, dy);
         }
         let dlon = if rho <= 1e-6 {
             0.0
@@ -277,19 +288,22 @@ impl AlbersInversePre {
             }
             dlon
         };
-        let lat = if q.abs() > self.qp_polar {
-            self.al.inverse_lat_near_pole(rho, q > 0.0, self.qp)
-        } else {
-            lat_from_authalic_q_with_coeffs(
-                self.e,
-                self.e2,
-                q,
-                self.qp,
-                self.inv_qp,
-                &self.beta_coeffs,
-            )
-        };
+        let lat = lat_from_authalic_q_with_coeffs(
+            self.e,
+            self.e2,
+            q,
+            self.qp,
+            self.inv_qp,
+            &self.beta_coeffs,
+        );
         Some((self.lon0 + dlon, lat))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unproject_dx_dy_scalar(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let (lon, lat) = self.al.inverse_dx_dy(dx, dy);
+        (lon.is_finite() && lat.is_finite()).then_some((lon, lat))
     }
 }
 

@@ -107,6 +107,17 @@ impl AlbersEqualArea {
         }
         let dx = (easting - self.false_easting) * self.unit;
         let dy = self.rho0 - (northing - self.false_northing) * self.unit;
+        self.inverse_dx_dy(dx, dy)
+    }
+
+    /// [`Self::inverse`] from the metre offsets `dx = (easting - false_easting) * unit` and
+    /// `dy = rho0 - (northing - false_northing) * unit`.
+    ///
+    /// The batch kernels form the same offsets and call this for every point near a pole arc or
+    /// the domain boundary, so the pole snap and domain checks cannot round differently from
+    /// the scalar path.
+    #[inline]
+    pub(crate) fn inverse_dx_dy(&self, dx: f64, dy: f64) -> (f64, f64) {
         let sign = if self.n >= 0.0 { 1.0 } else { -1.0 };
         let rho = dx.hypot(dy);
         if !rho.is_finite() {
@@ -162,7 +173,7 @@ impl AlbersEqualArea {
     /// the pole. `rho_pole` is the expression `forward` evaluates there, which makes the pole
     /// round-trip exactly.
     #[inline]
-    pub(crate) fn inverse_lat_near_pole(&self, rho: f64, north: bool, qp: f64) -> f64 {
+    fn inverse_lat_near_pole(&self, rho: f64, north: bool, qp: f64) -> f64 {
         use std::f64::consts::FRAC_PI_2;
         let hemi = if north { 1.0 } else { -1.0 };
         let rho_pole = self.a * (self.c - self.n * (hemi * qp)).max(0.0).sqrt() / self.n.abs();
