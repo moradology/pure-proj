@@ -1540,3 +1540,94 @@ fn lookup_epsg_table_matches_unfiltered_scan_for_every_code() {
         );
     }
 }
+
+#[test]
+fn crs_model_bit_eq_semantics() {
+    use crate::grids::{DatumCode, GridLattice, ShiftGrid};
+
+    // Identical CRSs are bit-equal.
+    let utm10 = CrsModel::from_epsg(32610).unwrap();
+    assert!(CrsModel::WGS84.bit_eq(&CrsModel::WGS84));
+    assert!(CrsModel::WEB_MERCATOR.bit_eq(&CrsModel::WEB_MERCATOR));
+    assert!(utm10.bit_eq(&CrsModel::from_epsg(32610).unwrap()));
+    assert!(!CrsModel::WGS84.bit_eq(&CrsModel::WEB_MERCATOR));
+    // Distinct WGS84-like source_gcs tags are not bit-equal.
+    let nad83 = CrsModel::from_epsg(4269).unwrap();
+    assert!(!CrsModel::WGS84.bit_eq(&nad83));
+    assert!(nad83.bit_eq(&CrsModel::from_epsg(4269).unwrap()));
+
+    // Distinguishes -0.0 from +0.0 (unlike PartialEq).
+    let tm_pos = CrsModel::new(Projection::TransverseMercator(TransverseMercator::new(
+        Ellipsoid::WGS84,
+        0.0,
+        0.0,
+        0.9996,
+        0.0,
+        0.0,
+    )));
+    let mut tm_neg_inner = TransverseMercator::new(Ellipsoid::WGS84, 0.0, 0.0, 0.9996, 0.0, 0.0);
+    tm_neg_inner.false_easting = -0.0;
+    let tm_neg = CrsModel::new(Projection::TransverseMercator(tm_neg_inner));
+    assert_eq!(tm_pos, tm_neg);
+    assert!(!tm_pos.bit_eq(&tm_neg));
+    assert!(tm_neg.bit_eq(&tm_neg));
+
+    // Rejects NaN even when compared with itself.
+    let mut tm_nan_inner = TransverseMercator::new(Ellipsoid::WGS84, 0.0, 0.0, 0.9996, 0.0, 0.0);
+    tm_nan_inner.false_northing = f64::NAN;
+    let tm_nan = CrsModel::new(Projection::TransverseMercator(tm_nan_inner));
+    assert!(!tm_nan.bit_eq(&tm_nan));
+
+    // Helmert -0.0 vs +0.0 and NaN.
+    let h_pos = HelmertTransform::position_vector(Ellipsoid::WGS84, [0.0; 3], [0.0; 3], 0.0);
+    let mut h_neg = h_pos;
+    h_neg.dx = -0.0;
+    let crs_h_pos = CrsModel::WGS84.with_helmert(h_pos);
+    let crs_h_neg = CrsModel::WGS84.with_helmert(h_neg);
+    assert_eq!(crs_h_pos, crs_h_neg);
+    assert!(!crs_h_pos.bit_eq(&crs_h_neg));
+
+    let mut h_nan = h_pos;
+    h_nan.dy = f64::NAN;
+    let crs_h_nan = CrsModel::WGS84.with_helmert(h_nan);
+    assert!(!crs_h_nan.bit_eq(&crs_h_nan));
+
+    // DatumBridge::Grid uses Arc::ptr_eq and checks fallback bit-equality.
+    let lattice = GridLattice::new(-125.0, 35.0, 1.0, 1.0, 3, 3, true).unwrap();
+    let grid_a = Arc::new(
+        ShiftGrid::new(lattice, DatumCode::NAD27, vec![0.001; 9], vec![-0.002; 9]).unwrap(),
+    );
+    let grid_b = Arc::new(
+        ShiftGrid::new(lattice, DatumCode::NAD27, vec![0.001; 9], vec![-0.002; 9]).unwrap(),
+    );
+    let nad27 = CrsModel::from_epsg(4267).unwrap();
+    let g1 = nad27
+        .clone()
+        .with_shift_grid(Arc::clone(&grid_a), GridFallback::Identity)
+        .unwrap();
+    let g1_same = nad27
+        .clone()
+        .with_shift_grid(Arc::clone(&grid_a), GridFallback::Identity)
+        .unwrap();
+    let g1_diff_arc = nad27
+        .clone()
+        .with_shift_grid(grid_b, GridFallback::Identity)
+        .unwrap();
+    let g1_diff_fb = nad27
+        .clone()
+        .with_shift_grid(Arc::clone(&grid_a), GridFallback::Fail)
+        .unwrap();
+    let g1_h_pos = nad27
+        .clone()
+        .with_shift_grid(Arc::clone(&grid_a), GridFallback::Helmert(h_pos))
+        .unwrap();
+    let g1_h_neg = nad27
+        .with_shift_grid(grid_a, GridFallback::Helmert(h_neg))
+        .unwrap();
+
+    assert!(g1.bit_eq(&g1_same));
+    assert!(!g1.bit_eq(&g1_diff_arc));
+    assert!(!g1.bit_eq(&g1_diff_fb));
+    assert!(g1_h_pos.bit_eq(&g1_h_pos));
+    assert!(!g1_h_pos.bit_eq(&g1_h_neg));
+}

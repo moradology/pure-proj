@@ -189,4 +189,159 @@ fn mismatched_lengths_and_empty() {
     assert_eq!(w.row(0, &mut c, &mut r), 3);
     assert_eq!(&c[3..], &[-1.0; 3]);
     assert_eq!(w.row(0, &mut [], &mut r), 0);
+
+    let (mut c, mut r) = ([-1.0; 6], [-1.0; 3]);
+    assert_eq!(w.row_from(0, 17, &mut c, &mut r), 3);
+    assert_eq!(&c[3..], &[-1.0; 3]);
+    assert_eq!(w.row_from(0, 17, &mut [], &mut r), 0);
+}
+
+fn assert_row_from_bit_identical(
+    label: &str,
+    tr: &Transformer,
+    out: &Affine2D,
+    src: &Affine2D,
+    rows: &[u32],
+    full_w: usize,
+) {
+    let w = warp(tr, out, src).unwrap();
+    for &r in rows {
+        let (mut full_c, mut full_r) = (vec![0.0; full_w], vec![0.0; full_w]);
+        let full_ok = w.row(r, &mut full_c, &mut full_r);
+        for patch_w in [16usize, 32, 64] {
+            let mut sum_ok = 0;
+            let mut x0 = 0;
+            while x0 < full_w {
+                let len = patch_w.min(full_w - x0);
+                let (mut pc, mut pr) = (vec![0.0; len], vec![0.0; len]);
+                sum_ok += w.row_from(r as usize, x0, &mut pc, &mut pr);
+                for i in 0..len {
+                    let g = x0 + i;
+                    let (fc, fr) = (full_c[g], full_r[g]);
+                    if fc.is_nan() {
+                        assert!(
+                            pc[i].is_nan() && pr[i].is_nan(),
+                            "{label} row {r} patch_w={patch_w} col {g}: expected NaN"
+                        );
+                    } else {
+                        assert_eq!(
+                            pc[i].to_bits(),
+                            fc.to_bits(),
+                            "{label} row {r} patch_w={patch_w} col {g} col bits differ: {} vs {}",
+                            pc[i],
+                            fc
+                        );
+                        assert_eq!(
+                            pr[i].to_bits(),
+                            fr.to_bits(),
+                            "{label} row {r} patch_w={patch_w} col {g} row bits differ: {} vs {}",
+                            pr[i],
+                            fr
+                        );
+                    }
+                }
+                x0 += len;
+            }
+            assert_eq!(
+                sum_ok, full_ok,
+                "{label} row {r} patch_w={patch_w} valid count mismatch"
+            );
+        }
+    }
+}
+
+#[test]
+fn row_from_partition_invariant_bit_identical() {
+    // 1. Same-CRS projected (composed-affine fast path).
+    let out_utm = Affine2D::from_gdal([500_000.0, 30.0, 0.0, 4_100_000.0, 0.0, -30.0]);
+    let src_utm = Affine2D::from_gdal([499_990.0, 10.0, 0.0, 4_100_020.0, 0.0, -10.0]);
+    assert_row_from_bit_identical(
+        "same_crs_projected",
+        &tr(32610, 32610),
+        &out_utm,
+        &src_utm,
+        &[0, 17, 128],
+        192,
+    );
+
+    // 2. Cross-CRS projected (UTM 10N <-> Web Mercator).
+    let out_merc = Affine2D::from_gdal([-13_650_000.0, 20.0, 0.0, 4_700_000.0, 0.0, -20.0]);
+    assert_row_from_bit_identical(
+        "cross_crs_utm_to_merc",
+        &tr(32610, 3857),
+        &out_utm,
+        &out_merc,
+        &[0, 33, 127],
+        192,
+    );
+    assert_row_from_bit_identical(
+        "cross_crs_merc_to_utm",
+        &tr(3857, 32610),
+        &out_merc,
+        &out_utm,
+        &[0, 33, 127],
+        192,
+    );
+
+    // 3. Geographic with a = 0.1, c = -180.0 (exact IEEE-754 reassociation case at col 35).
+    let out_geo = Affine2D::from_gdal([-180.0, 0.1, 0.0, 90.0, 0.0, -0.1]);
+    let src_geo = Affine2D::from_gdal([-180.0, 0.25, 0.0, 90.0, 0.0, -0.25]);
+    assert_row_from_bit_identical(
+        "geographic_same_crs",
+        &tr(4326, 4326),
+        &out_geo,
+        &src_geo,
+        &[0, 5, 100],
+        192,
+    );
+    assert_row_from_bit_identical(
+        "geographic_to_webmerc",
+        &tr(4326, 3857),
+        &out_geo,
+        &out_merc,
+        &[0, 50, 100],
+        192,
+    );
+
+    // 4. Rotated and sheared affines (both same-CRS fast path and cross-CRS slow path).
+    let out_rot = Affine2D {
+        a: 25.0,
+        b: 5.0,
+        c: 500_000.0,
+        d: 4.0,
+        e: -25.0,
+        f: 4_200_000.0,
+    };
+    let src_rot = Affine2D {
+        a: 20.0,
+        b: -3.0,
+        c: 498_500.0,
+        d: 2.0,
+        e: -20.0,
+        f: 4_205_000.0,
+    };
+    assert_row_from_bit_identical(
+        "rotated_sheared_same_crs",
+        &tr(32610, 32610),
+        &out_rot,
+        &src_rot,
+        &[0, 13, 99],
+        192,
+    );
+    let src_rot_merc = Affine2D {
+        a: 20.0,
+        b: -3.0,
+        c: -13_600_000.0,
+        d: 2.0,
+        e: -20.0,
+        f: 4_600_000.0,
+    };
+    assert_row_from_bit_identical(
+        "rotated_sheared_cross_crs",
+        &tr(32610, 3857),
+        &out_rot,
+        &src_rot_merc,
+        &[0, 13, 99],
+        192,
+    );
 }

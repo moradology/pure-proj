@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use crate::edge_bounds::{EdgeBoundsAcc, GeoBoundsAcc, PolylineBoundsAcc};
 use crate::ellipsoid::{
-    AlbersEqualArea, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular, Geostationary,
-    HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams, InverseFailure, Krovak,
-    LambertAzimuthalEqualArea, LambertConformalConic, Mercator, Mollweide, ObliqueStereographic,
-    PolarStereographic, RotatedPole, Sinusoidal, SwissObliqueMercator, TransverseMercator,
+    AlbersEqualArea, BitEq, CylindricalEqualArea, Ellipsoid, EqualEarth, Equirectangular,
+    Geostationary, HelmertTransform, HotineObliqueMercator, HotineObliqueMercatorParams,
+    InverseFailure, Krovak, LambertAzimuthalEqualArea, LambertConformalConic, Mercator, Mollweide,
+    ObliqueStereographic, PolarStereographic, RotatedPole, Sinusoidal, SwissObliqueMercator,
+    TransverseMercator,
 };
 use crate::epsg_def::{EpsgDef, Method, unit_metres};
 use crate::gcp::GcpPoly;
@@ -479,6 +480,48 @@ impl Projection {
     }
 }
 
+impl BitEq for Projection {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        match self {
+            Self::Geographic => matches!(other, Self::Geographic),
+            Self::WebMercator => matches!(other, Self::WebMercator),
+            Self::WorldMercator => matches!(other, Self::WorldMercator),
+            Self::TransverseMercator(a) => {
+                matches!(other, Self::TransverseMercator(b) if a.bit_eq(b))
+            }
+            Self::Albers(a) => matches!(other, Self::Albers(b) if a.bit_eq(b)),
+            Self::LambertConformalConic(a) => {
+                matches!(other, Self::LambertConformalConic(b) if a.bit_eq(b))
+            }
+            Self::PolarStereographic(a) => {
+                matches!(other, Self::PolarStereographic(b) if a.bit_eq(b))
+            }
+            Self::Laea(a) => matches!(other, Self::Laea(b) if a.bit_eq(b)),
+            Self::Sinusoidal(a) => matches!(other, Self::Sinusoidal(b) if a.bit_eq(b)),
+            Self::CylindricalEqualArea(a) => {
+                matches!(other, Self::CylindricalEqualArea(b) if a.bit_eq(b))
+            }
+            Self::EqualEarth(a) => matches!(other, Self::EqualEarth(b) if a.bit_eq(b)),
+            Self::Mollweide(a) => matches!(other, Self::Mollweide(b) if a.bit_eq(b)),
+            Self::Equirectangular(a) => matches!(other, Self::Equirectangular(b) if a.bit_eq(b)),
+            Self::Mercator(a) => matches!(other, Self::Mercator(b) if a.bit_eq(b)),
+            Self::ObliqueStereographic(a) => {
+                matches!(other, Self::ObliqueStereographic(b) if a.bit_eq(b))
+            }
+            Self::SwissObliqueMercator(a) => {
+                matches!(other, Self::SwissObliqueMercator(b) if a.bit_eq(b))
+            }
+            Self::Geostationary(a) => matches!(other, Self::Geostationary(b) if a.bit_eq(b)),
+            Self::HotineObliqueMercator(a) => {
+                matches!(other, Self::HotineObliqueMercator(b) if a.bit_eq(b))
+            }
+            Self::RotatedPole(a) => matches!(other, Self::RotatedPole(b) if a.bit_eq(b)),
+            Self::Krovak(a) => matches!(other, Self::Krovak(b) if a.bit_eq(b)),
+        }
+    }
+}
+
 /// How a [`CrsModel`]'s datum is bridged to WGS84.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -591,6 +634,34 @@ impl DatumBridge {
     }
 }
 
+impl BitEq for GridFallback {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        match self {
+            Self::Fail => matches!(other, Self::Fail),
+            Self::Identity => matches!(other, Self::Identity),
+            Self::Helmert(a) => matches!(other, Self::Helmert(b) if a.bit_eq(b)),
+        }
+    }
+}
+
+impl BitEq for DatumBridge {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        match self {
+            Self::Wgs84 => matches!(other, Self::Wgs84),
+            Self::Helmert(a) => matches!(other, Self::Helmert(b) if a.bit_eq(b)),
+            Self::Grid { grid, outside } => matches!(
+                other,
+                Self::Grid {
+                    grid: o_grid,
+                    outside: o_outside,
+                } if Arc::ptr_eq(grid, o_grid) && outside.bit_eq(o_outside)
+            ),
+        }
+    }
+}
+
 /// A Helmert shift of finite input is NaN only when its geodetic iteration did not converge.
 #[inline]
 fn helmert_checked(out: (f64, f64), lon: f64, lat: f64) -> Result<(f64, f64), TransformError> {
@@ -671,6 +742,28 @@ impl CrsModel {
     #[inline]
     pub(crate) fn same_transform_as(&self, other: &Self) -> bool {
         self.proj == other.proj && self.datum == other.datum
+    }
+
+    /// Structural bit-exact equality between two CRS models.
+    ///
+    /// Unlike [`PartialEq`], this compares every numeric parameter via [`f64::to_bits`]
+    /// (distinguishing `-0.0` from `+0.0`), rejects `NaN` (returning `false` if any parameter is
+    /// `NaN`), and compares attached shift grids by [`Arc::ptr_eq`] rather than scanning grid
+    /// payloads.
+    #[inline]
+    #[must_use]
+    pub fn bit_eq(&self, other: &Self) -> bool {
+        let Self {
+            proj,
+            datum,
+            source_gcs,
+        } = self;
+        let Self {
+            proj: o_proj,
+            datum: o_datum,
+            source_gcs: o_source_gcs,
+        } = other;
+        proj.bit_eq(o_proj) && datum.bit_eq(o_datum) && source_gcs == o_source_gcs
     }
 
     /// Bridge this CRS's datum to WGS84 with a Helmert shift, replacing any existing bridge.

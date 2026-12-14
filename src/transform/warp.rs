@@ -74,23 +74,48 @@ impl Warp {
     /// Write the source-grid pixel coordinates `(col, row)` of every output pixel center in
     /// output row `row` into `cols` / `rows`.
     ///
-    /// Output pixel `i` has center `(i + 0.5, row + 0.5)`; results use the same pixel-corner
-    /// convention (`(0.0, 0.0)` is the upper-left corner of source pixel `(0, 0)`). Pixels whose
-    /// center fails the CRS transform, or whose source coordinate is non-finite, become
-    /// `(NaN, NaN)`. Returns the number of valid pixels. Processes `cols.len().min(rows.len())`
-    /// pixels and leaves any trailing elements of the longer slice untouched. No allocation.
+    /// Equivalent to [`Self::row_from`]`(row as usize, 0, cols, rows)`. Output pixel `i` has
+    /// center `(i + 0.5, row + 0.5)`; results use the same pixel-corner convention (`(0.0, 0.0)`
+    /// is the upper-left corner of source pixel `(0, 0)`). Pixels whose center fails the CRS
+    /// transform, or whose source coordinate is non-finite, become `(NaN, NaN)`. Returns the
+    /// number of valid pixels. Processes `cols.len().min(rows.len())` pixels and leaves any
+    /// trailing elements of the longer slice untouched. No allocation.
     ///
     /// Source coordinates are not clipped to the source raster; the caller bounds-checks.
     #[must_use]
     pub fn row(&self, row: u32, cols: &mut [f64], rows: &mut [f64]) -> usize {
+        self.row_from(row as usize, 0, cols, rows)
+    }
+
+    /// Write the source-grid pixel coordinates `(col, row)` of output pixel centers in output row
+    /// `row`, starting at output column `col_start`, into `cols` / `rows`.
+    ///
+    /// Output pixel `i` has global center `(col_start + i + 0.5, row + 0.5)` evaluated directly
+    /// against the unshifted output affine (and, on the same-CRS composed-affine fast path,
+    /// against the composed affine), so patched calls are bit-identical to slicing a full-row
+    /// [`Self::row`] call. Results use the same pixel-corner convention (`(0.0, 0.0)` is the
+    /// upper-left corner of source pixel `(0, 0)`). Pixels whose center fails the CRS transform,
+    /// or whose source coordinate is non-finite, become `(NaN, NaN)`. Returns the number of valid
+    /// pixels. Processes `cols.len().min(rows.len())` pixels and leaves any trailing elements of
+    /// the longer slice untouched. No allocation.
+    ///
+    /// Source coordinates are not clipped to the source raster; the caller bounds-checks.
+    #[must_use]
+    pub fn row_from(
+        &self,
+        row: usize,
+        col_start: usize,
+        cols: &mut [f64],
+        rows: &mut [f64],
+    ) -> usize {
         let n = cols.len().min(rows.len());
         let (cols, rows) = (&mut cols[..n], &mut rows[..n]);
-        let y_c = f64::from(row) + 0.5;
+        let y_c = row as f64 + 0.5;
         if let Some(m) = &self.composed {
             let (bx, by) = (m.b * y_c + m.c, m.e * y_c + m.f);
             let mut ok = 0;
             for (i, (cx, ry)) in cols.iter_mut().zip(rows.iter_mut()).enumerate() {
-                let x = i as f64 + 0.5;
+                let x = (col_start + i) as f64 + 0.5;
                 let (u, v) = (m.a * x + bx, m.d * x + by);
                 if u.is_finite() && v.is_finite() {
                     (*cx, *ry) = (u, v);
@@ -104,7 +129,7 @@ impl Warp {
         let o = &self.out;
         let (bx, by) = (o.b * y_c + o.c, o.e * y_c + o.f);
         for (i, (cx, ry)) in cols.iter_mut().zip(rows.iter_mut()).enumerate() {
-            let x = i as f64 + 0.5;
+            let x = (col_start + i) as f64 + 0.5;
             (*cx, *ry) = (o.a * x + bx, o.d * x + by);
         }
         self.tr.points_soa(cols, rows);
