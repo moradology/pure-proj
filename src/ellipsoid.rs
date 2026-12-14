@@ -598,5 +598,315 @@ fn inverse_isometric_lat(psi: f64, e: f64) -> f64 {
     inverse_isometric_lat_with_delta(psi, e, &delta)
 }
 
+/// Structural bit-exact equality for CRS and projection parameter types.
+///
+/// Compares every `f64` field via [`f64::to_bits`] (distinguishing `-0.0` from `+0.0`) while
+/// rejecting `NaN` (`false` if either side is `NaN`).
+pub(crate) trait BitEq {
+    fn bit_eq(&self, other: &Self) -> bool;
+}
+
+impl BitEq for f64 {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        !self.is_nan() && self.to_bits() == other.to_bits()
+    }
+}
+
+impl<const N: usize> BitEq for [f64; N] {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.iter().zip(other.iter()).all(|(a, b)| a.bit_eq(b))
+    }
+}
+
+impl BitEq for bool {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+impl BitEq for i8 {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+impl BitEq for SweepAxis {
+    #[inline]
+    fn bit_eq(&self, other: &Self) -> bool {
+        match self {
+            Self::X => matches!(other, Self::X),
+            Self::Y => matches!(other, Self::Y),
+        }
+    }
+}
+
+/// Exhaustive structural [`BitEq`] implementation: any newly added struct field fails to compile
+/// until added here.
+macro_rules! impl_bit_eq_struct {
+    ($ty:ty { $($field:ident),+ $(,)? }) => {
+        impl BitEq for $ty {
+            #[inline]
+            fn bit_eq(&self, other: &Self) -> bool {
+                let Self { $($field),+ } = self;
+                $(
+                    if !BitEq::bit_eq($field, &other.$field) {
+                        return false;
+                    }
+                )+
+                true
+            }
+        }
+    };
+}
+
+impl_bit_eq_struct!(Ellipsoid { a, f, e, e2 });
+
+impl_bit_eq_struct!(HelmertTransform {
+    local_ellip,
+    dx,
+    dy,
+    dz,
+    rx,
+    ry,
+    rz,
+    scale,
+});
+
+impl_bit_eq_struct!(TransverseMercator {
+    lon0,
+    k0,
+    false_easting,
+    false_northing,
+    e,
+    rect_a,
+    alpha,
+    beta,
+    delta,
+    m0,
+    unit,
+});
+
+impl_bit_eq_struct!(LambertConformalConic {
+    a,
+    e,
+    lon0,
+    n,
+    f_const,
+    rho0,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(PolarStereographic {
+    a,
+    e,
+    lon0,
+    south,
+    scale_factor,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(Mercator {
+    e,
+    lon0,
+    ak,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(Equirectangular {
+    a,
+    e2,
+    lon0,
+    lat0,
+    cos_lat_ts,
+    r_parallel,
+    rect_a,
+    m0,
+    to_mu,
+    from_mu,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(AlbersEqualArea {
+    a,
+    e,
+    e2,
+    lon0,
+    n,
+    c,
+    rho0,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(LambertAzimuthalEqualArea {
+    a,
+    e,
+    e2,
+    lon0,
+    lat0,
+    pole,
+    qp,
+    rq,
+    sin_b1,
+    cos_b1,
+    d,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(CylindricalEqualArea {
+    a,
+    e,
+    e2,
+    lon0,
+    k0,
+    qp,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(Geostationary {
+    a,
+    b,
+    e2,
+    ab2,
+    ba2,
+    h,
+    big_h,
+    lon0,
+    sweep,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(ObliqueStereographic {
+    e,
+    lon0,
+    k0,
+    r,
+    n,
+    c,
+    ln_c,
+    chi0,
+    sin_chi0,
+    cos_chi0,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(SwissObliqueMercator {
+    e,
+    lon0,
+    alpha,
+    b0,
+    sin_b0,
+    cos_b0,
+    k,
+    r,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(HotineObliqueMercator {
+    e,
+    big_a,
+    big_b,
+    big_e,
+    lat_c,
+    lon_c,
+    k0,
+    lon0,
+    gamma0,
+    sin_gamma0,
+    cos_gamma0,
+    alpha_c,
+    gamma_c,
+    sin_gamma_c,
+    cos_gamma_c,
+    u_c,
+    no_uoff,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(RotatedPole {
+    grid_north_pole_lat,
+    grid_north_pole_lon,
+    north_pole_grid_lon,
+    sin_phi_p,
+    cos_phi_p,
+    lam_p,
+    lam_r0,
+});
+
+impl_bit_eq_struct!(Krovak {
+    e,
+    lat0,
+    lon0,
+    k0,
+    alpha,
+    sin_alpha_c,
+    cos_alpha_c,
+    s0,
+    ln_k,
+    n,
+    rho0,
+    east_north,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(Sinusoidal {
+    a,
+    e2,
+    lon0,
+    rect_a,
+    to_mu,
+    from_mu,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(EqualEarth {
+    a,
+    e,
+    e2,
+    lon0,
+    qp,
+    rq,
+    false_easting,
+    false_northing,
+    unit,
+});
+
+impl_bit_eq_struct!(Mollweide {
+    a,
+    lon0,
+    false_easting,
+    false_northing,
+    unit,
+});
+
 #[cfg(test)]
 mod tests;
