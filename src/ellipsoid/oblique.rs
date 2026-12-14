@@ -299,8 +299,12 @@ pub struct HotineObliqueMercator {
     pub(crate) big_b: f64,
     /// EPSG constant `E`, dimensionless.
     pub(crate) big_e: f64,
+    /// Latitude of the projection centre `phi_c`, in radians.
+    pub(crate) lat_c: f64,
     /// Longitude of the projection centre `lambda_c`, in radians.
     pub(crate) lon_c: f64,
+    /// Scale factor on the initial line, dimensionless.
+    pub(crate) k0: f64,
     /// Longitude of the natural origin `lambda0` (where the initial line crosses the aposphere
     /// equator), in radians.
     pub(crate) lon0: f64,
@@ -410,7 +414,9 @@ impl HotineObliqueMercator {
             big_a,
             big_b,
             big_e,
+            lat_c: phi0,
             lon_c: lam_c,
+            k0,
             lon0,
             gamma0,
             sin_gamma0,

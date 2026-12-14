@@ -824,3 +824,55 @@ fn non_finite_inputs_never_produce_finite_coordinates() {
     let (lo, la) = som.inverse(0.0, f64::INFINITY);
     assert!(lo.is_nan() && la.is_nan());
 }
+
+#[test]
+fn laea_near_polar_origin_and_near_antipode_roundtrip() {
+    let w = Ellipsoid::WGS84;
+    for lat0 in [89.9999999, -89.9999999] {
+        let p = LambertAzimuthalEqualArea::new(w, lat0, 10.0, 0.0, 0.0);
+        let (x, y) = p.forward(0.0, 0.0);
+        assert!(x.is_finite() && y.is_finite(), "lat0={lat0}: ({x}, {y})");
+        let (lon, lat) = p.inverse(x, y);
+        assert!(
+            lon.abs() < 1e-9 && lat.abs() < 1e-9,
+            "lat0={lat0}: ({lon}, {lat})"
+        );
+    }
+
+    // Near-antipode (~5.57 m) must succeed and round-trip; exact antipode must return NaN.
+    let eq = LambertAzimuthalEqualArea::new(w, 0.0, 0.0, 0.0, 0.0);
+    let near_lon = 179.99995_f64.to_radians();
+    let (x, y) = eq.forward(near_lon, 0.0);
+    assert!(x.is_finite() && y.is_finite());
+    let (rlon, rlat) = eq.inverse(x, y);
+    assert!((rlon - near_lon).abs() < 1e-9 && rlat.abs() < 1e-9);
+
+    let (ax, ay) = eq.forward(std::f64::consts::PI, 0.0);
+    assert!(ax.is_nan() && ay.is_nan());
+}
+
+#[test]
+fn albers_inverse_guards_cone_apex_overshoot() {
+    let w = Ellipsoid::WGS84;
+    // Standard parallel at 90° puts the north pole at rho = 0 (cone apex).
+    let aea = AlbersEqualArea::new(w, 60.0, 90.0, 45.0, 10.0, 500_000.0, 0.0);
+    let (ax, ay) = aea.forward(10.0_f64.to_radians(), std::f64::consts::FRAC_PI_2);
+    // 1 nm overshoot past rho0 must not flip atan2 to ±π and return NaN.
+    let (lon, lat) = aea.inverse(ax, ay + 1e-9);
+    assert!((lon.to_degrees() - 10.0).abs() < 1e-9);
+    assert!((lat.to_degrees() - 90.0).abs() < 1e-6);
+}
+
+#[test]
+fn geostationary_min_limb_angle_matches_limb_half_span_at_zero_offset() {
+    let h = 35_785_831.0;
+    for sweep in [SweepAxis::X, SweepAxis::Y] {
+        let geos = Geostationary::new(Ellipsoid::WGS84, h, 0.0, sweep, 0.0, 0.0);
+        let polar_span_rad = geos.limb_half_span(0.0, 1.0, geos.ab2) / h;
+        assert!(
+            (geos.min_limb_angle_rad() - polar_span_rad).abs() < 1e-15,
+            "{sweep:?}: min_limb={} vs limb_half_span={polar_span_rad}",
+            geos.min_limb_angle_rad()
+        );
+    }
+}

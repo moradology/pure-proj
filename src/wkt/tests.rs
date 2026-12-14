@@ -1863,3 +1863,134 @@ fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
         "expected Mismatch for GEODETICCRS with projected EPSG, got {err:?}"
     );
 }
+
+#[test]
+fn validate_against_infers_model_epsg_for_non_greenwich_pm_and_shifted_datums() {
+    let wkt_2065 = r#"PROJCRS["S-JTSK (Ferro) / Krovak",BASEGEOGCRS["S-JTSK (Ferro)",DATUM["System of the Unified Trigonometrical Cadastral Network (Ferro)",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],PRIMEM["Ferro",-17.6666666666667,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4818]],CONVERSION["Krovak",METHOD["Krovak",ID["EPSG",9819]],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of origin",42.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Co-latitude of cone axis",30.2881397527778,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["southing",south,LENGTHUNIT["metre",1]],AXIS["westing",west,LENGTHUNIT["metre",1]],ID["EPSG",2065]]"#;
+    let declared_2065 = DeclaredCrs::from_wkt(wkt_2065).unwrap();
+    let model_2065 = CrsModel::from_epsg(2065).unwrap();
+    declared_2065.validate_against(&model_2065).unwrap();
+
+    // Explicit Greenwich opts.epsg(5513) still rejects Ferro prime meridian.
+    assert!(
+        declared_2065
+            .validate_against_with(&model_2065, &ValidateOptions::new().with_epsg(5513))
+            .is_err()
+    );
+
+    // Tananarive (Paris) EPSG:29702 also validates without manual opts.epsg.
+    let wkt_29702 = r#"PROJCRS["Tananarive (Paris) / Laborde Grid approximation",BASEGEOGCRS["Tananarive (Paris)",DATUM["Tananarive 1925",ELLIPSOID["International 1924",6378388,297,LENGTHUNIT["metre",1]]],PRIMEM["Paris",2.5969213,ANGLEUNIT["grad",0.0157079632679489]],ID["EPSG",4810]],CONVERSION["Laborde Grid approximation",METHOD["Hotine Oblique Mercator (variant B)",ID["EPSG",9815]],PARAMETER["Latitude of projection centre",-21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Longitude of projection centre",49,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Azimuth at projection centre",21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Angle from Rectified to Skew Grid",21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Scale factor at projection centre",0.9995,SCALEUNIT["unity",1]],PARAMETER["Easting at projection centre",400000,LENGTHUNIT["metre",1]],PARAMETER["Northing at projection centre",800000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["easting",east,LENGTHUNIT["metre",1]],AXIS["northing",north,LENGTHUNIT["metre",1]],ID["EPSG",29702]]"#;
+    let declared_29702 = DeclaredCrs::from_wkt(wkt_29702).unwrap();
+    let model_29702 = CrsModel::from_epsg(29702).unwrap();
+    declared_29702.validate_against(&model_29702).unwrap();
+}
+
+#[test]
+fn validate_rejects_mutated_params_on_special_and_eqc_projections() {
+    // 1. Hardcoded EPSG:27700 (Transverse Mercator, lat0 = 49°): mutated lat0 must fail.
+    let bng_bad_lat0 = r#"PROJCRS["OSGB36 / British National Grid",BASEGEOGCRS["OSGB36",DATUM["OSGB 1936",ELLIPSOID["Airy 1830",6377563.396,299.3249646,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["British National Grid",METHOD["Transverse Mercator"],PARAMETER["Latitude of natural origin",54,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",-2,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor at natural origin",0.9996012717,SCALEUNIT["unity",1]],PARAMETER["False easting",400000,LENGTHUNIT["metre",1]],PARAMETER["False northing",-100000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",27700]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(bng_bad_lat0),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 2. Hardcoded EPSG:5514 (Krovak): mutated false easting, lat0, k0, and pseudo std parallel must fail.
+    let krovak_bad_fe = r#"PROJCRS["S-JTSK / Krovak East North",BASEGEOGCRS["S-JTSK",DATUM["System of the Unified Trigonometrical Cadastral Network",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["Krovak East North",METHOD["Krovak (North Orientated)"],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of origin",24.8333333333333,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1]],PARAMETER["False easting",500,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",5514]]"#;
+    assert!(matches!(
+        CrsModel::from_wkt(krovak_bad_fe),
+        Err(crate::CrsError::Mismatch(_))
+    ));
+
+    // 3. Table-driven EPSG:4087 (Equidistant Cylindrical, lat_ts = 0°): mutated lat_ts must fail.
+    #[cfg(feature = "epsg-extended")]
+    {
+        let eqc_bad_lat_ts = r#"PROJCRS["WGS 84 / World Equidistant Cylindrical",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["World Equidistant Cylindrical",METHOD["Equidistant Cylindrical"],PARAMETER["Latitude of 1st standard parallel",5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",4087]]"#;
+        assert!(matches!(
+            CrsModel::from_wkt(eqc_bad_lat_ts),
+            Err(crate::CrsError::Mismatch(_))
+        ));
+    }
+}
+
+#[test]
+fn non_greenwich_epsg_validates_expected_prime_meridian() {
+    let valid_2065 = r#"PROJCS["S-JTSK (Ferro) / Krovak",GEOGCS["S-JTSK (Ferro)",DATUM["System_Jednotne_Trigonometricke_Site_Katastralni_Ferro",SPHEROID["Bessel 1841",6377397.155,299.1528128]],PRIMEM["Ferro",-17.6666666666667],UNIT["degree",0.0174532925199433]],PROJECTION["Krovak"],UNIT["metre",1],AUTHORITY["EPSG","2065"]]"#;
+    assert!(CrsModel::from_wkt(valid_2065).is_ok());
+
+    // Tampered Ferro PM on 2065 and 5221 (including Greenwich 0°).
+    for (code, bad_pm) in [(2065, "90"), (2065, "0"), (5221, "45"), (5221, "0")] {
+        let tampered = valid_2065
+            .replace("-17.6666666666667", bad_pm)
+            .replace("2065", &code.to_string());
+        let err = CrsModel::from_wkt(&tampered).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::PrimeMeridian { .. })),
+            "EPSG:{code} with PM={bad_pm} must fail with PrimeMeridian mismatch, got {err:?}"
+        );
+    }
+
+    // Tampered Paris PM on 29702 must fail while authentic Paris PM (2.5969213 grad) passes.
+    let valid_29702 = r#"PROJCRS["Tananarive (Paris) / Laborde Grid approximation",BASEGEOGCRS["Tananarive (Paris)",DATUM["Tananarive 1925",ELLIPSOID["International 1924",6378388,297,LENGTHUNIT["metre",1]]],PRIMEM["Paris",2.5969213,ANGLEUNIT["grad",0.0157079632679489]],ID["EPSG",4810]],CONVERSION["Laborde Grid approximation",METHOD["Hotine Oblique Mercator (variant B)",ID["EPSG",9815]],PARAMETER["Latitude of projection centre",-21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Longitude of projection centre",49,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Azimuth at projection centre",21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Angle from Rectified to Skew Grid",21,ANGLEUNIT["grad",0.0157079632679489]],PARAMETER["Scale factor at projection centre",0.9995,SCALEUNIT["unity",1]],PARAMETER["Easting at projection centre",400000,LENGTHUNIT["metre",1]],PARAMETER["Northing at projection centre",800000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["easting",east,LENGTHUNIT["metre",1]],AXIS["northing",north,LENGTHUNIT["metre",1]],ID["EPSG",29702]]"#;
+    assert!(CrsModel::from_wkt(valid_29702).is_ok());
+    for bad_pm in ["90", "0"] {
+        let tampered = valid_29702.replace("2.5969213", bad_pm);
+        let err = CrsModel::from_wkt(&tampered).unwrap_err();
+        assert!(
+            matches!(err, crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::PrimeMeridian { .. })),
+            "EPSG:29702 with PM={bad_pm} must fail with PrimeMeridian mismatch, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
+    let base_3168 = r#"PROJCS["Kertau (RSO) / RSO Malaya (m)",GEOGCS["Kertau (RSO)",DATUM["Kertau_RSO",SPHEROID["Everest 1830 (RSO 1969)",6377295.664,300.8017]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Hotine_Oblique_Mercator"],PARAMETER["latitude_of_center",4],PARAMETER["longitude_of_center",102.25],PARAMETER["azimuth",323.0257905],PARAMETER["rectified_grid_angle",323.130102361111],PARAMETER["scale_factor",0.99984],PARAMETER["false_easting",804670.24],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","3168"]]"#;
+    assert!(CrsModel::from_wkt(base_3168).is_ok());
+
+    // Equivalent mod-360° negative azimuth & rectified_grid_angle must still pass.
+    let wrapped_3168 = base_3168
+        .replace("323.0257905", "-36.9742095")
+        .replace("323.130102361111", "-36.869897638889");
+    assert!(CrsModel::from_wkt(&wrapped_3168).is_ok());
+
+    // Each HOM parameter tampered individually must fail with its specific MismatchKind.
+    let err_lat = CrsModel::from_wkt(&base_3168.replace(
+        r#"PARAMETER["latitude_of_center",4]"#,
+        r#"PARAMETER["latitude_of_center",40]"#,
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err_lat,
+        crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::LatitudeOfOrigin { .. })
+    ));
+
+    let err_k0 = CrsModel::from_wkt(&base_3168.replace(
+        r#"PARAMETER["scale_factor",0.99984]"#,
+        r#"PARAMETER["scale_factor",0.5]"#,
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err_k0,
+        crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::ScaleFactor { .. })
+    ));
+
+    let err_az = CrsModel::from_wkt(&base_3168.replace(
+        r#"PARAMETER["azimuth",323.0257905]"#,
+        r#"PARAMETER["azimuth",90]"#,
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err_az,
+        crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::Azimuth { .. })
+    ));
+
+    let err_rga = CrsModel::from_wkt(&base_3168.replace(
+        r#"PARAMETER["rectified_grid_angle",323.130102361111]"#,
+        r#"PARAMETER["rectified_grid_angle",0]"#,
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err_rga,
+        crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::RectifiedGridAngle { .. })
+    ));
+}

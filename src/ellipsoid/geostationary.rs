@@ -87,10 +87,15 @@ impl Geostationary {
         (self.a / self.big_h).min(1.0).asin()
     }
 
-    /// Minimum angular radius of the Earth disk along the polar axis (`asin(b / H)`).
+    /// Minimum angular radius of the Earth disk along the polar axis
+    /// (`atan2(b, sqrt(H^2 - a^2))`).
     #[inline(always)]
     pub fn min_limb_angle_rad(&self) -> f64 {
-        (self.b / self.big_h).min(1.0).asin()
+        self.b.atan2(
+            ((self.big_h - self.a) * (self.big_h + self.a))
+                .max(0.0)
+                .sqrt(),
+        )
     }
 
     // On the tangent cone, u = tan(scan_x), v = tan(scan_y) satisfy

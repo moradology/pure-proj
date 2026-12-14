@@ -51,6 +51,38 @@ impl HelmertTransform {
         }
     }
 
+    /// Checked constructor for a 7-parameter Position Vector Helmert datum shift.
+    ///
+    /// Returns `None` when the local ellipsoid is invalid, any parameter is non-finite, or the
+    /// resulting scale factor `1 + ds_ppm * 1e-6` is non-finite, non-positive (e.g. singular
+    /// `ds_ppm = -1_000_000`, where `scale == 0.0`), or non-invertible.
+    pub fn try_position_vector(
+        local_ellip: Ellipsoid,
+        translation_m: [f64; 3],
+        rotation_arcsec: [f64; 3],
+        ds_ppm: f64,
+    ) -> Option<Self> {
+        if !local_ellip.a.is_finite()
+            || local_ellip.a <= 0.0
+            || !local_ellip.f.is_finite()
+            || local_ellip.f < 0.0
+            || local_ellip.f >= 1.0
+        {
+            return None;
+        }
+        if !translation_m.iter().all(|v| v.is_finite())
+            || !rotation_arcsec.iter().all(|v| v.is_finite())
+            || !ds_ppm.is_finite()
+        {
+            return None;
+        }
+        let h = Self::position_vector(local_ellip, translation_m, rotation_arcsec, ds_ppm);
+        if !h.scale.is_finite() || h.scale <= 0.0 || !(1.0 / h.scale).is_finite() {
+            return None;
+        }
+        Some(h)
+    }
+
     /// OSGB36 (Airy 1830) → WGS84 (EPSG:1314, British National Grid `EPSG:27700`).
     pub const OSGB36_TO_WGS84: Self = Self::position_vector(
         Ellipsoid::AIRY_1830,
@@ -75,7 +107,7 @@ impl HelmertTransform {
         0.0,
     );
 
-    /// NAD27 CONUS (Clarke 1866) → WGS84 (EPSG:1173, `EPSG:4267` & NAD27 UTM `EPSG:26701..=26723`).
+    /// NAD27 CONUS (Clarke 1866) → WGS84 (EPSG:1173, `EPSG:4267` & NAD27 UTM `EPSG:26701..=26722`).
     pub const NAD27_TO_WGS84: Self = Self::position_vector(
         Ellipsoid::CLARKE_1866,
         [-8.0, 160.0, 176.0],
@@ -170,7 +202,11 @@ impl HelmertTransform {
     /// Transform `(lon_deg, lat_deg)` from local datum to WGS84.
     #[inline(always)]
     pub fn datum_to_wgs84_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
-        if !lon_deg.is_finite() || !lat_deg.is_finite() {
+        if !lon_deg.is_finite()
+            || !lat_deg.is_finite()
+            || !self.scale.is_finite()
+            || self.scale <= 0.0
+        {
             return (f64::NAN, f64::NAN);
         }
         let (x, y, z) =
@@ -185,7 +221,11 @@ impl HelmertTransform {
     /// Transform `(lon_deg, lat_deg)` from WGS84 to local datum (exact algebraic inverse of `datum_to_wgs84_deg`).
     #[inline(always)]
     pub fn wgs84_to_datum_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
-        if !lon_deg.is_finite() || !lat_deg.is_finite() {
+        if !lon_deg.is_finite()
+            || !lat_deg.is_finite()
+            || !self.scale.is_finite()
+            || self.scale <= 0.0
+        {
             return (f64::NAN, f64::NAN);
         }
         let (xw, yw, zw) =

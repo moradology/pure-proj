@@ -404,7 +404,12 @@ fn resolve_cf_datum_inner(
     ellip: Ellipsoid,
     declaration: CfDatumDeclaration<'_>,
 ) -> Result<Option<HelmertTransform>, String> {
-    if !ellip.a.is_finite() || ellip.a <= 0.0 || !ellip.f.is_finite() || ellip.f < 0.0 {
+    if !ellip.a.is_finite()
+        || ellip.a <= 0.0
+        || !ellip.f.is_finite()
+        || ellip.f < 0.0
+        || ellip.f >= 1.0
+    {
         return Err("invalid ellipsoid parameters in CF grid_mapping".into());
     }
 
@@ -434,12 +439,14 @@ fn resolve_cf_datum_inner(
         {
             return Ok(None);
         }
-        return Ok(Some(HelmertTransform::position_vector(
-            ellip,
-            [dx, dy, dz],
-            [rx, ry, rz],
-            ds,
-        )));
+        let helmert = HelmertTransform::try_position_vector(ellip, [dx, dy, dz], [rx, ry, rz], ds)
+            .ok_or_else(|| {
+                format!(
+                    "CF towgs84 has invalid or singular scale factor (ds = {ds} ppm, scale = {})",
+                    1.0 + ds * 1e-6
+                )
+            })?;
+        return Ok(Some(helmert));
     }
 
     // No `towgs84` and no EPSG code: apply the 2 m WGS84 datum/ellipsoid gate

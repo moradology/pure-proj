@@ -1,109 +1,182 @@
 //! PROJJSON parameter and identifier extraction (unit-normalised), behind
 //! [`DeclaredCrs::from_projjson`](crate::wkt::DeclaredCrs::from_projjson).
 //!
-//! Linear parameters are converted to metres and angular parameters to degrees.
+//! Linear parameters are converted to metres, angular parameters to degrees, and scale
+//! parameters to dimensionless unity via [`crate::claims::CrsClaims`].
 
 use serde_json::Value;
 
 use crate::LinearUnit;
+use crate::claims::{
+    AngularUnit, CrsClaims, ParameterKind, ScaleUnit, classify_parameter_name,
+    linear_to_metres_saturating, saturate_finite,
+};
 use crate::wkt::{DeclaredCrs, DeclaredKind, DeclaredProjection};
 
-/// Linear PROJJSON `unit` (name or `{conversion_factor}`) as metres per unit.
-fn projjson_unit_to_metres(unit: Option<&Value>) -> Option<f64> {
-    match unit? {
-        Value::String(s) => LinearUnit::from_name(s).map(LinearUnit::metres),
-        Value::Object(obj) => obj
-            .get("conversion_factor")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0),
-        _ => None,
-    }
-}
-
-/// Angular PROJJSON `unit` as degrees per unit (defaults to 1.0).
-fn projjson_unit_to_degrees(unit: Option<&Value>) -> f64 {
-    match unit {
-        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "radian" | "rad" | "radians" => 180.0 / std::f64::consts::PI,
-            "grad" | "gon" => 0.9,
-            _ => 1.0,
-        },
-        Some(Value::Object(obj)) => obj
-            .get("conversion_factor")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            // Saturate: `to_degrees()` of a huge radian factor overflows to `inf`.
-            .map(|r| r.to_degrees().min(f64::MAX))
-            .unwrap_or(1.0),
-        _ => 1.0,
-    }
-}
-
-/// Convert an angle `value` expressed in PROJJSON `unit` to degrees.
+/// Parse a finite positive `conversion_factor` from a PROJJSON unit object.
 ///
-/// For `{conversion_factor}` units the value is scaled to radians *before* converting to
-/// degrees, so a huge factor paired with a tiny value does not overflow in the intermediate.
-fn projjson_angle_to_degrees(value: f64, unit: Option<&Value>) -> f64 {
-    if let Some(Value::Object(obj)) = unit
-        && let Some(f) = obj
-            .get("conversion_factor")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-    {
-        return (value * f).to_degrees();
-    }
-    value * projjson_unit_to_degrees(unit)
+/// Distinguishes absent (`Ok(None)`) from present-but-malformed (`Err`).
+fn parse_conversion_factor(
+    obj: &serde_json::Map<String, Value>,
+    kind: &str,
+) -> Result<Option<f64>, String> {
+    let Some(cf_val) = obj.get("conversion_factor") else {
+        return Ok(None);
+    };
+    let factor = cf_val
+        .as_f64()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| {
+            format!(
+                "invalid PROJJSON {kind} unit conversion_factor {cf_val} (must be finite and > 0)"
+            )
+        })?;
+    Ok(Some(factor))
 }
 
-/// Clamp a non-finite overflow result to `±f64::MAX` while preserving sign.
-fn saturate_finite(v: f64) -> f64 {
-    if v.is_finite() {
-        v
-    } else {
-        f64::MAX.copysign(v)
+/// Parse a PROJJSON linear `unit` (name or `{conversion_factor}`) as a [`LinearUnit`].
+///
+/// Returns `Ok(None)` when the unit name is unrecognized (e.g. `"unknown_unit"`), and `Err`
+/// when `conversion_factor` is present but malformed or the unit has an invalid JSON type.
+fn projjson_linear_unit(unit: &Value) -> Result<Option<LinearUnit>, String> {
+    match unit {
+        Value::String(s) => Ok(LinearUnit::from_name(s)),
+        Value::Object(obj) => {
+            if let Some(factor) = parse_conversion_factor(obj, "linear")? {
+                Ok(LinearUnit::new(factor))
+            } else if let Some(name) = obj.get("name").and_then(Value::as_str) {
+                Ok(LinearUnit::from_name(name))
+            } else {
+                Ok(None)
+            }
+        }
+        _ => Err(format!("invalid PROJJSON linear unit {unit}")),
+    }
+}
+
+/// Parse a PROJJSON angular `unit` (name or `{conversion_factor}`) as an [`AngularUnit`].
+fn projjson_angular_unit(unit: &Value) -> Result<Option<AngularUnit>, String> {
+    match unit {
+        Value::String(s) => Ok(AngularUnit::from_name(s)),
+        Value::Object(obj) => {
+            if let Some(factor) = parse_conversion_factor(obj, "angular")? {
+                Ok(AngularUnit::from_radians(factor))
+            } else if let Some(name) = obj.get("name").and_then(Value::as_str) {
+                Ok(AngularUnit::from_name(name))
+            } else {
+                Ok(None)
+            }
+        }
+        _ => Err(format!("invalid PROJJSON angular unit {unit}")),
+    }
+}
+
+/// Parse a PROJJSON scale `unit` (name or `{conversion_factor}`) as a [`ScaleUnit`].
+fn projjson_scale_unit(unit: &Value) -> Result<Option<ScaleUnit>, String> {
+    match unit {
+        Value::String(s) => Ok(ScaleUnit::from_name(s)),
+        Value::Object(obj) => {
+            if let Some(factor) = parse_conversion_factor(obj, "scale")? {
+                Ok(ScaleUnit::from_factor(factor))
+            } else if let Some(name) = obj.get("name").and_then(Value::as_str) {
+                Ok(ScaleUnit::from_name(name))
+            } else {
+                Ok(None)
+            }
+        }
+        _ => Err(format!("invalid PROJJSON scale unit {unit}")),
     }
 }
 
 /// Convert a PROJJSON linear measure (bare number in metres or `{"value", "unit"}` object)
 /// to metres.
-fn projjson_linear_value_to_metres(val: &Value) -> Option<f64> {
+///
+/// Returns `Err` for malformed numeric values or malformed unit `conversion_factor`, and
+/// `Ok(None)` for an unrecognized unit name so callers do not silently substitute a default.
+fn projjson_linear_value_to_metres(
+    val: &Value,
+    field: &str,
+    unit_overflow: &mut bool,
+) -> Result<Option<f64>, String> {
     match val {
-        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
-        Value::Object(obj) => {
-            let raw = obj.get("value")?.as_f64().filter(|v| v.is_finite())?;
-            let factor = match obj.get("unit") {
-                Some(u) => projjson_unit_to_metres(Some(u))?,
-                None => 1.0,
-            };
-            Some(saturate_finite(raw * factor))
+        Value::Number(n) => {
+            let v = n
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("non-finite PROJJSON {field} value {val}"))?;
+            Ok(Some(v))
         }
-        _ => None,
+        Value::Object(obj) => {
+            let raw_val = obj
+                .get("value")
+                .ok_or_else(|| format!("PROJJSON {field} measure object is missing 'value'"))?;
+            let raw = raw_val
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("invalid PROJJSON {field} value {raw_val}"))?;
+            let unit = match obj.get("unit") {
+                Some(u) => match projjson_linear_unit(u)? {
+                    Some(lu) => lu,
+                    None => return Ok(None),
+                },
+                None => LinearUnit::METRE,
+            };
+            let (m, ov) = linear_to_metres_saturating(raw, unit);
+            if ov {
+                *unit_overflow = true;
+            }
+            Ok(Some(m))
+        }
+        _ => Err(format!("invalid PROJJSON {field} value {val}")),
     }
 }
 
 /// Convert a PROJJSON angular measure (bare number in degrees or `{"value", "unit"}` object)
 /// to degrees.
-fn projjson_angle_value_to_degrees(val: &Value) -> Option<f64> {
+fn projjson_angle_value_to_degrees(
+    val: &Value,
+    field: &str,
+    unit_overflow: &mut bool,
+) -> Result<Option<f64>, String> {
     match val {
-        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
-        Value::Object(obj) => {
-            let raw = obj.get("value")?.as_f64().filter(|v| v.is_finite())?;
-            Some(saturate_finite(projjson_angle_to_degrees(
-                raw,
-                obj.get("unit"),
-            )))
+        Value::Number(n) => {
+            let v = n
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("non-finite PROJJSON {field} value {val}"))?;
+            Ok(Some(v))
         }
-        _ => None,
+        Value::Object(obj) => {
+            let raw_val = obj
+                .get("value")
+                .ok_or_else(|| format!("PROJJSON {field} measure object is missing 'value'"))?;
+            let raw = raw_val
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("invalid PROJJSON {field} value {raw_val}"))?;
+            let unit = match obj.get("unit") {
+                Some(u) => projjson_angular_unit(u)?.unwrap_or(AngularUnit::DEGREE),
+                None => AngularUnit::DEGREE,
+            };
+            let (deg, ov) = unit.to_degrees_saturating(raw);
+            if ov {
+                *unit_overflow = true;
+            }
+            Ok(Some(deg))
+        }
+        _ => Err(format!("invalid PROJJSON {field} value {val}")),
     }
 }
 
-/// Extract a [`DeclaredCrs`] from a PROJJSON object, converting units; `None` when `val` is
-/// not an object.
-pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
-    let obj = val.as_object()?;
-    let mut out = DeclaredCrs {
+/// Extract a [`DeclaredCrs`] from a PROJJSON object, converting units into canonical
+/// [`CrsClaims`].
+pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "PROJJSON CRS must be a JSON object".to_string())?;
+    let mut claims = CrsClaims {
         epsg: extract_epsg_from_projjson(val),
-        ..DeclaredCrs::default()
+        ..CrsClaims::default()
     };
     let mut proj = DeclaredProjection::default();
     let crs_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
@@ -111,7 +184,7 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
     let is_geog = crs_type.eq_ignore_ascii_case("GeographicCRS")
         || crs_type.eq_ignore_ascii_case("GeodeticCRS");
     if is_geog {
-        out.kind = DeclaredKind::Geographic;
+        claims.kind = DeclaredKind::Geographic;
     }
 
     let geog_obj = if is_proj {
@@ -128,65 +201,143 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
             .or_else(|| geog.get("datum_ensemble"))
             .and_then(Value::as_object);
         if let Some(datum) = datum_obj {
-            out.datum.name = datum.get("name").and_then(Value::as_str).map(String::from);
-            out.datum.epsg = datum.get("id").and_then(extract_epsg_from_projjson_id);
+            claims.datum.name = datum.get("name").and_then(Value::as_str).map(String::from);
+            claims.datum.epsg = datum.get("id").and_then(extract_epsg_from_projjson_id);
             if let Some(ellip) = datum.get("ellipsoid").and_then(Value::as_object) {
-                out.datum.ellipsoid_name =
+                claims.datum.ellipsoid_name =
                     ellip.get("name").and_then(Value::as_str).map(String::from);
-                if let Some(a) = ellip
-                    .get("semi_major_axis")
-                    .or_else(|| ellip.get("radius"))
-                    .and_then(projjson_linear_value_to_metres)
-                {
-                    let rf = if let Some(rf) = ellip
-                        .get("inverse_flattening")
-                        .and_then(Value::as_f64)
-                        .filter(|v| v.is_finite())
-                    {
+                let a_opt = if let Some(a_val) = ellip.get("semi_major_axis") {
+                    projjson_linear_value_to_metres(
+                        a_val,
+                        "ellipsoid.semi_major_axis",
+                        &mut claims.meta.unit_overflow,
+                    )?
+                } else if let Some(r_val) = ellip.get("radius") {
+                    projjson_linear_value_to_metres(
+                        r_val,
+                        "ellipsoid.radius",
+                        &mut claims.meta.unit_overflow,
+                    )?
+                } else {
+                    None
+                };
+
+                if let Some(a) = a_opt {
+                    // Distinguish absent `inverse_flattening` from present-but-malformed:
+                    // malformed values must fail parsing instead of silently defaulting to a
+                    // sphere, while explicit `inverse_flattening: 0` or `radius` remain valid
+                    // sphere definitions.
+                    let rf_opt = if let Some(rf_val) = ellip.get("inverse_flattening") {
+                        let rf = rf_val
+                            .as_f64()
+                            .filter(|v| v.is_finite() && *v >= 0.0)
+                            .ok_or_else(|| {
+                                format!(
+                                    "invalid PROJJSON ellipsoid inverse_flattening {rf_val} (must be a finite non-negative number)"
+                                )
+                            })?;
                         Some(rf)
                     } else if let Some(b_val) = ellip.get("semi_minor_axis") {
-                        projjson_linear_value_to_metres(b_val).map(|b| {
+                        projjson_linear_value_to_metres(
+                            b_val,
+                            "ellipsoid.semi_minor_axis",
+                            &mut claims.meta.unit_overflow,
+                        )?
+                        .map(|b| {
                             if (a - b).abs() < 1e-9 {
                                 0.0
                             } else {
-                                // Guard against overflow for degenerate axes (e.g. `a` huge, `a - b`
-                                // subnormal or `inf`): saturate so the value stays finite.
-                                saturate_finite(a / (a - b))
+                                // Guard against overflow for degenerate axes (e.g. `a` huge,
+                                // `a - b` subnormal or `inf`): saturate so the value stays
+                                // finite while recording overflow.
+                                let (rf, ov) = saturate_finite(a / (a - b));
+                                if ov {
+                                    claims.meta.unit_overflow = true;
+                                }
+                                rf
                             }
                         })
                     } else {
                         Some(0.0)
                     };
-                    if let Some(rf) = rf {
-                        out.datum.ellipsoid = Some((a, rf));
+                    if let Some(rf) = rf_opt {
+                        claims.datum.ellipsoid = Some((a, rf));
                     }
                 }
             }
             if let Some(pm) = datum.get("prime_meridian").and_then(Value::as_object)
-                && let Some(lon) = pm
-                    .get("longitude")
-                    .and_then(projjson_angle_value_to_degrees)
+                && let Some(lon_val) = pm.get("longitude")
+                && let Some(lon) = projjson_angle_value_to_degrees(
+                    lon_val,
+                    "prime_meridian.longitude",
+                    &mut claims.meta.unit_overflow,
+                )?
             {
-                out.datum.prime_meridian_deg = Some(lon);
+                claims.datum.prime_meridian_deg = Some(lon);
             }
         }
     }
 
-    if !is_proj {
-        return Some(out);
+    if is_geog {
+        if let Some(cs) = obj.get("coordinate_system").and_then(Value::as_object)
+            && let Some(axes) = cs.get("axis").and_then(Value::as_array)
+        {
+            let mut found: Option<AngularUnit> = None;
+            for axis in axes {
+                let Some(axis_obj) = axis.as_object() else {
+                    continue;
+                };
+                if axis_obj
+                    .get("direction")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| d.eq_ignore_ascii_case("up") || d.eq_ignore_ascii_case("down"))
+                {
+                    continue;
+                }
+                let Some(unit_val) = axis_obj.get("unit") else {
+                    continue;
+                };
+                if unit_val
+                    .as_object()
+                    .and_then(|u| u.get("type"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("LinearUnit"))
+                {
+                    continue;
+                }
+                if let Some(u) = projjson_angular_unit(unit_val)? {
+                    if !u.matches_degrees() {
+                        found = Some(u);
+                        break;
+                    }
+                    if found.is_none() {
+                        found = Some(u);
+                    }
+                }
+            }
+            claims.meta.geographic_angular_unit_rad = found.map(AngularUnit::radians);
+        }
+        return Ok(claims.into_declared());
     }
 
+    if !is_proj {
+        return Ok(claims.into_declared());
+    }
+
+    let mut crs_unit = LinearUnit::METRE;
     if let Some(cs) = obj.get("coordinate_system").and_then(Value::as_object)
         && let Some(axes) = cs.get("axis").and_then(Value::as_array)
     {
         for axis in axes {
-            if let Some(u) = projjson_unit_to_metres(axis.get("unit")) {
-                proj.linear_unit_m = Some(u);
+            if let Some(unit_val) = axis.get("unit")
+                && let Some(u) = projjson_linear_unit(unit_val)?
+            {
+                proj.linear_unit_m = Some(u.metres());
+                crs_unit = u;
                 break;
             }
         }
     }
-    let crs_unit_m = proj.linear_unit_m.unwrap_or(1.0);
 
     if let Some(conv) = obj.get("conversion").and_then(Value::as_object) {
         if let Some(method) = conv.get("method").and_then(Value::as_object) {
@@ -198,28 +349,66 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Option<DeclaredCrs> {
                 let Some(name) = pobj.get("name").and_then(Value::as_str) else {
                     continue;
                 };
-                let Some(raw) = pobj
-                    .get("value")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite())
-                else {
+                let norm = name.trim().to_ascii_lowercase().replace(['_', '-'], " ");
+                let Some(kind) = classify_parameter_name(&norm) else {
                     continue;
                 };
-                let norm = name.trim().to_ascii_lowercase().replace(['_', '-'], " ");
-                let m_per_unit = projjson_unit_to_metres(pobj.get("unit")).unwrap_or(crs_unit_m);
-                let unit = pobj.get("unit");
-                proj.apply_named_parameter_with(
-                    &norm,
+                let Some(raw_val) = pobj.get("value") else {
+                    continue;
+                };
+                let raw = raw_val.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                    format!("invalid PROJJSON parameter '{name}' value {raw_val}")
+                })?;
+                let unit_val = pobj.get("unit");
+                let (angle_unit, linear_unit, scale_unit) = match kind {
+                    ParameterKind::Lon0
+                    | ParameterKind::Lat0
+                    | ParameterKind::StdParallel1
+                    | ParameterKind::StdParallel2
+                    | ParameterKind::Azimuth
+                    | ParameterKind::RectifiedGridAngle => {
+                        let au = match unit_val {
+                            Some(u) => projjson_angular_unit(u)?.unwrap_or(AngularUnit::DEGREE),
+                            None => AngularUnit::DEGREE,
+                        };
+                        (au, crs_unit, ScaleUnit::UNITY)
+                    }
+                    ParameterKind::ScaleFactor => {
+                        let su = match unit_val {
+                            Some(u) => projjson_scale_unit(u)?.ok_or_else(|| {
+                                format!(
+                                    "unrecognized PROJJSON ScaleUnit {u} for parameter '{name}'"
+                                )
+                            })?,
+                            None => ScaleUnit::UNITY,
+                        };
+                        (AngularUnit::DEGREE, crs_unit, su)
+                    }
+                    ParameterKind::FalseEasting
+                    | ParameterKind::FalseNorthing
+                    | ParameterKind::SatelliteHeight => {
+                        let lu = match unit_val {
+                            Some(u) => projjson_linear_unit(u)?.unwrap_or(crs_unit),
+                            None => crs_unit,
+                        };
+                        (AngularUnit::DEGREE, lu, ScaleUnit::UNITY)
+                    }
+                };
+                CrsClaims::apply_parameter(
+                    &mut proj,
+                    &mut claims.meta,
+                    kind,
                     raw,
-                    |v| projjson_angle_to_degrees(v, unit),
-                    m_per_unit,
+                    angle_unit,
+                    linear_unit,
+                    scale_unit,
                 );
             }
         }
     }
 
-    out.kind = DeclaredKind::Projected(proj);
-    Some(out)
+    claims.kind = DeclaredKind::Projected(proj);
+    Ok(claims.into_declared())
 }
 
 /// EPSG code from a PROJJSON `{"authority","code"}` id object.
@@ -403,5 +592,99 @@ mod tests {
             }
         });
         assert!(all_finite(&declared(&overflow)));
+    }
+
+    #[test]
+    fn projjson_sphere_vs_malformed_inverse_flattening() {
+        // Explicit sphere via `inverse_flattening: 0.0` is preserved.
+        let sphere_rf0 = json!({
+            "type": "GeographicCRS",
+            "datum": {
+                "ellipsoid": {
+                    "name": "Sphere",
+                    "semi_major_axis": 6_371_000.0,
+                    "inverse_flattening": 0.0
+                }
+            }
+        });
+        assert_eq!(
+            declared(&sphere_rf0).datum.ellipsoid,
+            Some((6_371_000.0, 0.0))
+        );
+
+        // Explicit sphere via `radius` is preserved.
+        let sphere_radius = json!({
+            "type": "GeographicCRS",
+            "datum": {
+                "ellipsoid": {
+                    "name": "Sphere",
+                    "radius": 6_371_000.0
+                }
+            }
+        });
+        assert_eq!(
+            declared(&sphere_radius).datum.ellipsoid,
+            Some((6_371_000.0, 0.0))
+        );
+
+        // Present-but-malformed `inverse_flattening` must fail parsing.
+        for bad in [json!("not_a_number"), json!(null), json!(true), json!(-1.0)] {
+            let v = json!({
+                "type": "GeographicCRS",
+                "datum": {
+                    "ellipsoid": {
+                        "semi_major_axis": 6_378_137.0,
+                        "inverse_flattening": bad
+                    }
+                }
+            });
+            assert!(
+                DeclaredCrs::from_projjson(&v).is_err(),
+                "expected error for inverse_flattening={bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn projjson_scale_unit_and_geographic_angular_unit_validation() {
+        use crate::CrsModel;
+        use crate::wkt::MismatchKind;
+
+        // Wrong ScaleUnit factor must contradict EPSG:32632.
+        let wrong_scale = json!({
+            "type": "ProjectedCRS",
+            "conversion": {
+                "method": {"name": "Transverse Mercator"},
+                "parameters": [
+                    {"name": "Longitude of natural origin", "value": 9.0, "unit": "degree"},
+                    {
+                        "name": "Scale factor at natural origin",
+                        "value": 999_600.0,
+                        "unit": {"type": "ScaleUnit", "name": "wrong", "conversion_factor": 1e-5}
+                    }
+                ]
+            },
+            "id": {"authority": "EPSG", "code": 32632}
+        });
+        let utm32 = CrsModel::from_epsg(32632).unwrap();
+        let err = declared(&wrong_scale).validate_against(&utm32).unwrap_err();
+        assert!(matches!(err.kind(), MismatchKind::ScaleFactor { .. }));
+
+        // GeographicCRS with radian axis unit must contradict degree-based WGS84.
+        let geog_rad = json!({
+            "type": "GeographicCRS",
+            "coordinate_system": {
+                "subtype": "ellipsoidal",
+                "axis": [
+                    {"name": "Lat", "direction": "north", "unit": "radian"},
+                    {"name": "Lon", "direction": "east", "unit": "radian"}
+                ]
+            },
+            "id": {"authority": "EPSG", "code": 4326}
+        });
+        let err = declared(&geog_rad)
+            .validate_against(&CrsModel::WGS84)
+            .unwrap_err();
+        assert!(matches!(err.kind(), MismatchKind::AngularUnit { .. }));
     }
 }

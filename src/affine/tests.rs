@@ -147,3 +147,37 @@ fn affine2d_same_basis_pixel_offset_and_matches_grid() {
     assert!(singular.pixel_offset_of(&base).is_none());
     assert!(!singular.matches_grid(&singular, 1.0));
 }
+
+#[test]
+fn affine2d_grid_comparison_is_origin_independent_on_large_origins() {
+    // Full invert() overflows c/f here, yet linear basis and local offset remain well-defined.
+    let large = Affine2D::from_gdal([1e308, 0.5, 0.0, -1e308, 0.0, -0.25]);
+    assert!(large.invert().is_none());
+    assert!(large.same_basis(&large, 0.0));
+    assert_eq!(large.pixel_offset_of(&large), Some((0.0, 0.0)));
+    assert!(large.matches_grid(&large, 0.0));
+
+    // Rotated basis on large origin also remains translation-invariant.
+    let rot_large = Affine2D {
+        a: 0.3,
+        b: 0.4,
+        c: 1e308,
+        d: -0.4,
+        e: 0.3,
+        f: -1e308,
+    };
+    assert!(rot_large.invert().is_none());
+    assert!(rot_large.same_basis(&rot_large, 1e-12));
+    assert_eq!(rot_large.pixel_offset_of(&rot_large), Some((0.0, 0.0)));
+    assert!(rot_large.matches_grid(&rot_large, 1e-12));
+
+    // Non-finite self origin still returns None/false for offset & grid matching.
+    let inf_origin = Affine2D {
+        c: f64::INFINITY,
+        ..large
+    };
+    assert!(inf_origin.same_basis(&large, 0.0));
+    assert!(inf_origin.pixel_offset_of(&large).is_none());
+    assert!(!inf_origin.matches_grid(&large, 0.0));
+    assert!(!inf_origin.matches_grid(&inf_origin, 0.0));
+}

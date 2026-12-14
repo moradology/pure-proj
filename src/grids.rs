@@ -39,7 +39,7 @@ impl DatumCode {
     pub fn of_crs_epsg(crs_code: u32) -> Option<Self> {
         let code = u16::try_from(crs_code).ok()?;
         let known = match code {
-            4267 | 26701..=26723 => Some(6267),
+            4267 | 26701..=26722 => Some(6267),
             4277 | 27700 => Some(6277),
             4149 | 21781 => Some(6149),
             4150 | 2056 => Some(6150),
@@ -573,33 +573,13 @@ impl ShiftGrid {
         Some((lon_deg + dlon, lat_deg + dlat))
     }
 
-    /// Target (WGS84) → source datum degrees by fixed-point iteration on [`Self::forward`]
-    /// (typically 3–4 iterations to below 1e-12 rad).
-    ///
-    /// Iterates are kept inside the grid that answered the previous step, so targets just
-    /// past an edge still resolve. Returns `None` unless the iteration converges to a source
-    /// point whose forward shift reproduces the target.
-    pub fn inverse(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
-        if !lon_deg.is_finite() || !lat_deg.is_finite() {
-            return None;
-        }
-        let (mut lon, mut lat) = if self.grid.sample(lon_deg, lat_deg).is_some() {
-            (lon_deg, lat_deg)
-        } else {
-            self.grid
-                .subgrids
-                .iter()
-                .chain(std::iter::once(&self.grid))
-                .filter_map(|g| {
-                    let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
-                    g.sample_own(clon, clat)?;
-                    let dl = clon - lon_deg;
-                    let dt = clat - lat_deg;
-                    Some((dl * dl + dt * dt, (clon, clat)))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))?
-                .1
-        };
+    fn inverse_from_seed(
+        &self,
+        lon_deg: f64,
+        lat_deg: f64,
+        mut lon: f64,
+        mut lat: f64,
+    ) -> Option<(f64, f64)> {
         for _ in 0..Self::MAX_INVERSE_ITERS {
             let ([dlon, dlat], lattice) = self.grid.sample(lon, lat)?;
             // A candidate some grid covers is kept as is, so iterates can cross from a child
@@ -618,6 +598,45 @@ impl ShiftGrid {
                 let ok = (fl - lon_deg).abs() <= Self::INVERSE_CHECK_DEG
                     && (ft - lat_deg).abs() <= Self::INVERSE_CHECK_DEG;
                 return ok.then_some((lon, lat));
+            }
+        }
+        None
+    }
+
+    /// Target (WGS84) → source datum degrees by fixed-point iteration on [`Self::forward`]
+    /// (typically 3–4 iterations to below 1e-12 rad).
+    ///
+    /// Iterates are kept inside the grid that answered the previous step, so targets just
+    /// past an edge still resolve. When the initial seed fails to converge or verify, remaining
+    /// sampleable lattices are retried in distance order so shifted subgrids still resolve.
+    /// Returns `None` unless an iteration converges to a source point whose forward shift
+    /// reproduces the target.
+    pub fn inverse(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() {
+            return None;
+        }
+        if self.grid.sample(lon_deg, lat_deg).is_some()
+            && let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, lon_deg, lat_deg)
+        {
+            return Some(res);
+        }
+        let mut seeds: Vec<(f64, (f64, f64))> = self
+            .grid
+            .subgrids
+            .iter()
+            .chain(std::iter::once(&self.grid))
+            .filter_map(|g| {
+                let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
+                g.sample_own(clon, clat)?;
+                let dl = clon - lon_deg;
+                let dt = clat - lat_deg;
+                Some((dl * dl + dt * dt, (clon, clat)))
+            })
+            .collect();
+        seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, (slon, slat)) in seeds {
+            if let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, slon, slat) {
+                return Some(res);
             }
         }
         None

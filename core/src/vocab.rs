@@ -86,8 +86,8 @@ impl Bounds {
     #[inline]
     pub fn center(self) -> (f64, f64) {
         (
-            0.5 * (self.min_x + self.max_x),
-            0.5 * (self.min_y + self.max_y),
+            midpoint(self.min_x, self.max_x),
+            midpoint(self.min_y, self.max_y),
         )
     }
 
@@ -199,13 +199,12 @@ impl LonSpan {
             return None;
         }
         let delta = east - west;
+        if delta >= 360.0 {
+            return Some(Self::GLOBE);
+        }
         let west = Self::wrap(west);
-        let width = if delta < 0.0 {
-            Self::distance(west, Self::wrap(east))
-        } else {
-            delta
-        };
-        if width >= 360.0 {
+        let width = Self::distance(west, Self::wrap(east));
+        if (delta > 180.0 && width < 180.0) || width >= 360.0 {
             Some(Self::GLOBE)
         } else {
             Some(Self { west, width })
@@ -270,6 +269,8 @@ impl LonSpan {
     pub fn intersects(self, other: Self) -> bool {
         Self::distance(self.west, other.west) <= self.width
             || Self::distance(other.west, self.west) <= other.width
+            || Self::wrap(self.east()) == other.west
+            || Self::wrap(other.east()) == self.west
     }
 
     /// Smallest arc enclosing all inputs, or `None` for empty input. Equal largest gaps
@@ -323,6 +324,16 @@ impl From<Bounds> for geo_types::Rect<f64> {
             geo_types::coord! { x: b.min_x, y: b.min_y },
             geo_types::coord! { x: b.max_x, y: b.max_y },
         )
+    }
+}
+
+#[inline]
+fn midpoint(a: f64, b: f64) -> f64 {
+    let sum = a + b;
+    if sum.is_finite() {
+        0.5 * sum
+    } else {
+        0.5 * a + 0.5 * b
     }
 }
 

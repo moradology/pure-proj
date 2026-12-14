@@ -36,48 +36,44 @@ impl CrsModel {
             .unwrap_or(raw_trimmed)
             .trim();
         let lower = trimmed.to_ascii_lowercase();
-        if lower == "crs84"
-            || lower == "crs:84"
-            || lower.ends_with(":crs84")
-            || lower.ends_with("/crs84")
-        {
+
+        // 1. Canonical short aliases (`CRS84`, `CRS:84`, `OGC:CRS84`).
+        if matches!(lower.as_str(), "crs84" | "crs:84" | "ogc:crs84") {
             return Ok((Self::WGS84, Some(4326)));
         }
-        if lower == "esri:102100" || lower == "esri:102113" {
-            return Ok((Self::WEB_MERCATOR, Some(3857)));
+
+        // 2. Bounded OGC URN (`urn:ogc:def:crs:<authority>:<version>:<code>`).
+        if lower.starts_with("urn:") {
+            let (authority, code) =
+                parse_ogc_urn(&lower).ok_or_else(|| invalid("malformed OGC CRS URN".into()))?;
+            return resolve_authority_code(authority, code, &invalid);
         }
-        if lower == "esri:54009"
-            || lower.ends_with(":esri::54009")
-            || lower.ends_with("/esri/0/54009")
+
+        // 3. Bounded OGC HTTP(S) URI (`http(s)://[www.]opengis.net/def/crs/<authority>/<version>/<code>`).
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            let (authority, code) =
+                parse_ogc_uri(&lower).ok_or_else(|| invalid("malformed OGC CRS URI".into()))?;
+            return resolve_authority_code(authority, code, &invalid);
+        }
+
+        // 4. Common PROJ4 strings (both `%2Bproj=...` and raw `+proj=...` where `+` was decoded as space).
+        if iter_proj_tokens(&lower)
+            .any(|tok| tok.starts_with("proj=") || tok.starts_with("init=epsg:"))
         {
-            return Ok((Self::world_mollweide(), Some(54009)));
-        }
-        // Common PROJ4 strings (both `%2Bproj=...` and raw `+proj=...` where `+` was decoded as space)
-        if lower.contains("proj=") || lower.contains("init=epsg:") {
             let tokens: Vec<&str> = iter_proj_tokens(&lower).collect();
             return parse_proj4(&tokens, &invalid);
         }
-        let digits = if let Some(rest) = lower.strip_prefix("epsg:") {
-            rest.trim()
-        } else if let Some((_, rest)) = lower.split_once("epsg:") {
-            // e.g. urn:ogc:def:crs:epsg::32610 or urn:ogc:def:crs:epsg:6.3:32610
-            rest.rsplit(':').next().unwrap_or("").trim()
-        } else if let Some((_, rest)) = lower.split_once("/epsg/") {
-            // e.g. http://www.opengis.net/def/crs/EPSG/0/32610
-            rest.rsplit('/').next().unwrap_or("").trim()
-        } else {
-            return Err(invalid(
-                "expected EPSG:<code>, CRS84, or PROJ string".into(),
-            ));
-        };
-        if digits == "900913" {
-            return Ok((Self::WEB_MERCATOR, Some(3857)));
+
+        // 5. Bounded `AUTHORITY:CODE` pair (`EPSG:<code>`, `ESRI:<code>`).
+        if let Some((authority, rest)) = lower.split_once(':')
+            && matches!(authority, "epsg" | "esri")
+        {
+            return resolve_authority_code(authority, rest.trim(), &invalid);
         }
-        let Ok(code) = digits.parse::<u32>() else {
-            return Err(invalid("expected EPSG:<code> or CRS84".into()));
-        };
-        let model = Self::from_epsg(code).map_err(|e| invalid(e.to_string()))?;
-        Ok((model, Some(code)))
+
+        Err(invalid(
+            "expected EPSG:<code>, CRS84, or PROJ string".into(),
+        ))
     }
     /// Parse a WKT1 or WKT2 CRS string into the model and its authority code (the top-level
     /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
@@ -126,6 +122,92 @@ impl CrsModel {
             }),
             Err(e) => Err(e.into_crs_error(wkt)),
         }
+    }
+}
+
+/// Valid OGC URN / URI version token: ASCII alphanumeric, `.`, `_`, or `-`.
+fn is_valid_version_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Strict unsigned decimal integer (ASCII digits only; rejects leading `+`/`-` or whitespace).
+fn parse_ascii_u32(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u32>().ok()
+}
+
+/// Parse a bounded OGC URN: `urn:ogc:def:crs:<authority>:<version>:<code>`
+/// (or legacy `urn:x-ogc:def:crs:<authority>:<version>:<code>`).
+fn parse_ogc_urn(lower: &str) -> Option<(&str, &str)> {
+    let rest = lower
+        .strip_prefix("urn:ogc:def:crs:")
+        .or_else(|| lower.strip_prefix("urn:x-ogc:def:crs:"))?;
+    let mut parts = rest.split(':');
+    let authority = parts.next()?;
+    let version = parts.next()?;
+    let code = parts.next()?;
+    if parts.next().is_some() || authority.is_empty() || code.is_empty() {
+        return None;
+    }
+    if !version.is_empty() && !is_valid_version_token(version) {
+        return None;
+    }
+    Some((authority, code))
+}
+
+/// Parse a bounded OGC HTTP(S) URI:
+/// `http(s)://[www.]opengis.net/def/crs/<authority>/<version>/<code>`.
+fn parse_ogc_uri(lower: &str) -> Option<(&str, &str)> {
+    let rest = lower
+        .strip_prefix("http://www.opengis.net/def/crs/")
+        .or_else(|| lower.strip_prefix("https://www.opengis.net/def/crs/"))
+        .or_else(|| lower.strip_prefix("http://opengis.net/def/crs/"))
+        .or_else(|| lower.strip_prefix("https://opengis.net/def/crs/"))?;
+    let mut parts = rest.split('/');
+    let authority = parts.next()?;
+    let version = parts.next()?;
+    let code = parts.next()?;
+    if parts.next().is_some()
+        || authority.is_empty()
+        || !is_valid_version_token(version)
+        || code.is_empty()
+    {
+        return None;
+    }
+    Some((authority, code))
+}
+
+/// Resolve an `(authority, code)` pair parsed by the bounded identifier grammar.
+fn resolve_authority_code(
+    authority: &str,
+    code: &str,
+    invalid: &impl Fn(String) -> CrsError,
+) -> Result<(CrsModel, Option<u32>), CrsError> {
+    match authority {
+        "ogc" => match code {
+            "crs84" => Ok((CrsModel::WGS84, Some(4326))),
+            _ => Err(invalid(format!("unsupported OGC CRS code '{code}'"))),
+        },
+        "esri" => match code {
+            "102100" | "102113" => Ok((CrsModel::WEB_MERCATOR, Some(3857))),
+            "54009" => Ok((CrsModel::world_mollweide(), Some(54009))),
+            _ => Err(invalid(format!("unsupported ESRI CRS code '{code}'"))),
+        },
+        "epsg" => {
+            if code == "900913" {
+                return Ok((CrsModel::WEB_MERCATOR, Some(3857)));
+            }
+            let Some(num) = parse_ascii_u32(code) else {
+                return Err(invalid("expected EPSG:<code> or CRS84".into()));
+            };
+            let model = CrsModel::from_epsg(num).map_err(|e| invalid(e.to_string()))?;
+            Ok((model, Some(num)))
+        }
+        _ => Err(invalid(format!("unsupported CRS authority '{authority}'"))),
     }
 }
 
@@ -682,9 +764,9 @@ fn parse_proj4(
                     }
                 }
                 ProjDatum::Nad27 => {
-                    if is_south || !(1..=23).contains(&zone_num) {
+                    if is_south || !(1..=22).contains(&zone_num) {
                         return Err(invalid(format!(
-                            "NAD27 UTM is only supported for northern zones 1..=23 (got zone={zone_num}, south={is_south})"
+                            "NAD27 UTM is only supported for northern zones 1..=22 (got zone={zone_num}, south={is_south})"
                         )));
                     }
                     26700 + zone_num
