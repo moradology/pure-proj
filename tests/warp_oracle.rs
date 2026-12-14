@@ -380,3 +380,72 @@ fn utm_inverse_out_of_domain_is_error() {
     let (lon, lat) = t.point(500_000.0, 4_649_776.224819178).unwrap();
     assert!((lon - 3.0).abs() < 1e-9 && (lat - 42.0).abs() < 1e-9);
 }
+
+#[test]
+fn wrapped_web_mercator_world_and_seams() {
+    let t = tr(3857, 4326);
+    let radius = 6_378_137.0;
+    let step = 0.25_f64.to_radians() * radius;
+    // Extend across both antimeridians to mix fast and fallback lanes.
+    let dst = Affine2D::from_gdal([-722.1 * step, step, 0., 9_876_543., 0., -step]);
+    for west in [0., -0.125, -180.] {
+        let src = Affine2D::from_gdal([west, 0.25, 0., 90., 0., -0.25]);
+        let w = warp(&t, &dst, &src).unwrap().with_source_width(1440);
+        for row in [0, 37, 123, 400, 700] {
+            let (mut cols, mut rows) = ([0.; 1444], [0.; 1444]);
+            assert_eq!(w.row(row, &mut cols, &mut rows), 1444);
+            for i in 0..1444 {
+                let (x, y) = dst.forward(i as f64 + 0.5, row as f64 + 0.5);
+                let col = ((x / radius).to_degrees() - west).rem_euclid(360.) * 4.;
+                let r = (90. - (y / radius).sinh().atan().to_degrees()) * 4.;
+                assert!(
+                    (cols[i] - col).abs() < 1e-10 && (rows[i] - r).abs() < 1e-10,
+                    "{west} {row} {i}: {} vs {col}",
+                    cols[i]
+                );
+                let (_, lat) = t.point(x, y).unwrap();
+                assert_eq!(rows[i].to_bits(), ((90. - lat) * 4.).to_bits(), "{row} {i}");
+                let (mut c, mut rr) = ([0.], [0.]);
+                assert_eq!(w.row_from(row as usize, i, &mut c, &mut rr), 1);
+                assert_eq!(
+                    (c[0].to_bits(), rr[0].to_bits()),
+                    (cols[i].to_bits(), rows[i].to_bits()),
+                    "{row} {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn regional_wrapping_preserves_out_of_bounds_and_projected_coordinates() {
+    // Both 20° grids cover 170°E to 170°W. Sample one pixel beyond each end.
+    let t = tr(4326, 4326);
+    for west in [170., -190.] {
+        let src = Affine2D::from_gdal([west, 1., 0., 10., 0., -1.]);
+        for (start, expected) in [(169., [-1., 0., 1.]), (-171., [19., 20., 21.])] {
+            let dst = Affine2D::from_gdal([start - 0.5, 1., 0., 10., 0., -1.]);
+            let w = warp(&t, &dst, &src).unwrap().with_source_width(20);
+            let (mut cols, mut rows) = ([0.; 3], [0.; 3]);
+            assert_eq!(w.row(0, &mut cols, &mut rows), 3);
+            // Regional domains may shift a point in the gap by a full turn.
+            for (c, want) in cols.into_iter().zip(expected) {
+                if (0.0..20.).contains(&want) {
+                    assert_eq!(c, want);
+                } else {
+                    assert!(!(0.0..20.).contains(&c));
+                }
+            }
+            assert_eq!(rows, [0.5; 3]);
+        }
+    }
+    // A projected 360-metre raster must never be interpreted as a globe.
+    let src = Affine2D::IDENTITY;
+    let dst = Affine2D::from_gdal([-2., 1., 0., 0., 0., 1.]);
+    let w = warp(&tr(3857, 3857), &dst, &src)
+        .unwrap()
+        .with_source_width(360);
+    let mut cols = [0.; 3];
+    assert_eq!(w.row(0, &mut cols, &mut [0.; 3]), 3);
+    assert_eq!(cols, [-1.5, -0.5, 0.5]);
+}

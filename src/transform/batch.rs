@@ -13,10 +13,10 @@ use crate::crs::{DatumBridge, Projection, normalize_lon};
 use crate::ellipsoid::{
     AlbersEqualArea, LambertConformalConic, Mercator, PolarStereographic, TransverseMercator,
     authalic_beta_from_e2, authalic_q, clenshaw_sin2_complex, conformal_delta_from_e,
-    eval_sin2_series_from_sc, inverse_isometric_lat_with_delta, lat_from_authalic_q_with_coeffs,
-    lat_from_isometric_t_with_delta, sinh_cosh_fast, wrap_dlon,
+    inverse_isometric_lat_with_delta, lat_from_authalic_q_with_coeffs,
+    lat_from_isometric_t_with_delta, wrap_dlon,
 };
-use crate::tiles::{ORIGIN_SHIFT, WEB_MERCATOR_R};
+use crate::tiles::{ORIGIN_SHIFT, WEB_MERCATOR_R, mercator_to_lonlat_deg};
 
 /// Stack chunk length (64 × 8 B = 512 B per coordinate array, fits comfortably in L1).
 const CHUNK: usize = 64;
@@ -25,7 +25,6 @@ const DEG_TO_RAD: f64 = PI / 180.0;
 const RAD_TO_DEG: f64 = 180.0 / PI;
 const INV_R: f64 = 1.0 / WEB_MERCATOR_R;
 const DEG_TO_MERC: f64 = DEG_TO_RAD * WEB_MERCATOR_R;
-const MERC_TO_DEG: f64 = 180.0 / ORIGIN_SHIFT;
 
 /// Exact-to-1-ULP `atanh(x)` polynomial for `|x| <= 0.09` (covers all Earth ellipsoids).
 #[inline(always)]
@@ -92,7 +91,7 @@ struct TmForwardPre {
     lon0: f64,
     e: f64,
     small_e: bool,
-    alpha: [f64; 4],
+    alpha: [f64; 6],
     scale: f64,
     fe: f64,
     fn_adj: f64,
@@ -121,8 +120,12 @@ impl TmForwardPre {
             .ln()
             .copysign(sin_dlon);
         let (d_xi, d_eta) = clenshaw_sin2_complex(xi_p, eta_p, &self.alpha);
+        let eta = eta_p + d_eta;
+        if eta.abs() > TransverseMercator::MAX_ETA {
+            return (f64::NAN, f64::NAN);
+        }
         (
-            self.fe + self.scale * (eta_p + d_eta),
+            self.fe + self.scale * eta,
             self.fn_adj + self.scale * (xi_p + d_xi),
         )
     }
@@ -144,49 +147,21 @@ impl TmForwardPre {
 }
 
 #[derive(Clone, Copy)]
-struct TmInversePre {
-    lon0: f64,
-    beta: [f64; 4],
-    delta: [f64; 4],
+struct TmInversePre<'a> {
+    tm: &'a TransverseMercator,
     scale_in: f64,
     m0_scaled: f64,
-    fe: f64,
-    fn_: f64,
 }
 
-impl TmInversePre {
+impl<'a> TmInversePre<'a> {
     #[inline]
-    fn from(tm: &TransverseMercator) -> Self {
+    fn from(tm: &'a TransverseMercator) -> Self {
         let inv_kr = 1.0 / (tm.k0 * tm.rect_a);
         Self {
-            lon0: tm.lon0,
-            beta: tm.beta,
-            delta: tm.delta,
+            tm,
             scale_in: tm.unit * inv_kr,
             m0_scaled: tm.m0 * inv_kr,
-            fe: tm.false_easting,
-            fn_: tm.false_northing,
         }
-    }
-
-    #[inline(always)]
-    fn unproject_eta_xi(&self, eta: f64, xi: f64) -> (f64, f64) {
-        let (d_xi, d_eta) = clenshaw_sin2_complex(xi, eta, &self.beta);
-        let xi_p = xi - d_xi;
-        let eta_p = eta - d_eta;
-        let (sin_xi_p, cos_xi_p) = xi_p.sin_cos();
-        let (sinh_eta_p, cosh_eta_p) = sinh_cosh_fast(eta_p);
-        let sin_chi = sin_xi_p / cosh_eta_p;
-        let chi = sin_chi.asin();
-        let cos_chi = (1.0 - sin_chi * sin_chi).max(0.0).sqrt();
-        let lat = eval_sin2_series_from_sc(
-            chi,
-            2.0 * sin_chi * cos_chi,
-            1.0 - 2.0 * sin_chi * sin_chi,
-            &self.delta,
-        );
-        let lon = self.lon0 + sinh_eta_p.atan2(cos_xi_p);
-        (lon, lat)
     }
 }
 
@@ -816,12 +791,10 @@ fn chunk_3857_to_4326(tr: &BorrowedTransformer<'_>, xs: &mut [f64], ys: &mut [f6
         all_fast &= (x.abs() < ORIGIN_SHIFT) & y.is_finite();
     }
     if all_fast {
-        for x in xs.iter_mut() {
-            *x *= MERC_TO_DEG;
-        }
-        for y in ys.iter_mut() {
-            let psi = *y * INV_R;
-            *y = (2.0 * psi.exp().atan() - FRAC_PI_2) * RAD_TO_DEG;
+        // Use the scalar formula (division by R, not reciprocal multiplication)
+        // so a fallback at the antimeridian cannot change adjacent pixels.
+        for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
+            (*x, *y) = mercator_to_lonlat_deg(*x, *y);
         }
         len
     } else {
@@ -860,6 +833,9 @@ fn chunk_4326_to_tm(
     let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
         let (x, y) = pre.project_rad(dlons[i], lats[i]);
+        if !x.is_finite() || !y.is_finite() {
+            return fallback_chunk(tr, xs, ys);
+        }
         ox[i] = x;
         oy[i] = y;
     }
@@ -872,7 +848,7 @@ fn chunk_4326_to_tm(
 #[inline(always)]
 fn chunk_tm_to_4326(
     tr: &BorrowedTransformer<'_>,
-    pre: &TmInversePre,
+    pre: &TmInversePre<'_>,
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
@@ -882,8 +858,8 @@ fn chunk_tm_to_4326(
     let mut xis = [0.0f64; CHUNK];
     let mut all_fast = true;
     for i in 0..len {
-        let eta = (xs[i] - pre.fe) * pre.scale_in;
-        let xi = (ys[i] - pre.fn_) * pre.scale_in + pre.m0_scaled;
+        let eta = (xs[i] - pre.tm.false_easting) * pre.scale_in;
+        let xi = (ys[i] - pre.tm.false_northing) * pre.scale_in + pre.m0_scaled;
         etas[i] = eta;
         xis[i] = xi;
         all_fast &= (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
@@ -894,7 +870,7 @@ fn chunk_tm_to_4326(
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
-        let (lon, lat) = pre.unproject_eta_xi(etas[i], xis[i]);
+        let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
         ox[i] = wrap_deg_fast(lon * RAD_TO_DEG);
         oy[i] = lat * RAD_TO_DEG;
     }
@@ -939,6 +915,9 @@ fn chunk_3857_to_tm(
             pre.e * (pre.e * sin_lat).atanh()
         };
         let (x, y) = pre.project_from_t_dlon((psi - u).sinh(), dlons[i]);
+        if !x.is_finite() || !y.is_finite() {
+            return fallback_chunk(tr, xs, ys);
+        }
         ox[i] = x;
         oy[i] = y;
     }
@@ -951,7 +930,7 @@ fn chunk_3857_to_tm(
 #[inline(always)]
 fn chunk_tm_to_3857(
     tr: &BorrowedTransformer<'_>,
-    pre: &TmInversePre,
+    pre: &TmInversePre<'_>,
     xs: &mut [f64],
     ys: &mut [f64],
 ) -> usize {
@@ -961,8 +940,8 @@ fn chunk_tm_to_3857(
     let mut xis = [0.0f64; CHUNK];
     let mut all_fast = true;
     for i in 0..len {
-        let eta = (xs[i] - pre.fe) * pre.scale_in;
-        let xi = (ys[i] - pre.fn_) * pre.scale_in + pre.m0_scaled;
+        let eta = (xs[i] - pre.tm.false_easting) * pre.scale_in;
+        let xi = (ys[i] - pre.tm.false_northing) * pre.scale_in + pre.m0_scaled;
         etas[i] = eta;
         xis[i] = xi;
         all_fast &= (eta.abs() <= 2.0) & (xi.abs() <= 1.55);
@@ -973,7 +952,7 @@ fn chunk_tm_to_3857(
     let mut ox = [0.0f64; CHUNK];
     let mut oy = [0.0f64; CHUNK];
     for i in 0..len {
-        let (lon, lat) = pre.unproject_eta_xi(etas[i], xis[i]);
+        let (lon, lat) = pre.tm.inverse_normalized(etas[i], xis[i]);
         ox[i] = wrap_rad(lon) * WEB_MERCATOR_R;
         oy[i] = mercator_psi_from_rad(lat) * WEB_MERCATOR_R;
     }
@@ -1454,8 +1433,9 @@ fn stage_src_inverse(
         Projection::WebMercator => {
             for i in 0..len {
                 if valid[i] {
-                    xs[i] = wrap_deg_fast(xs[i] * MERC_TO_DEG);
-                    ys[i] = (2.0 * (ys[i] * INV_R).exp().atan() - FRAC_PI_2) * RAD_TO_DEG;
+                    let (lon, lat) = mercator_to_lonlat_deg(xs[i], ys[i]);
+                    xs[i] = wrap_deg_fast(lon);
+                    ys[i] = lat;
                 }
             }
         }
@@ -1463,9 +1443,9 @@ fn stage_src_inverse(
             let pre = TmInversePre::from(tm);
             for i in 0..len {
                 if valid[i] {
-                    let eta = (xs[i] - pre.fe) * pre.scale_in;
-                    let xi = (ys[i] - pre.fn_) * pre.scale_in + pre.m0_scaled;
-                    let (lon, lat) = pre.unproject_eta_xi(eta, xi);
+                    let eta = (xs[i] - pre.tm.false_easting) * pre.scale_in;
+                    let xi = (ys[i] - pre.tm.false_northing) * pre.scale_in + pre.m0_scaled;
+                    let (lon, lat) = pre.tm.inverse_normalized(eta, xi);
                     let lon_deg = lon * RAD_TO_DEG;
                     let lat_deg = lat * RAD_TO_DEG;
                     if lon_deg.is_finite() && lat_deg.is_finite() {

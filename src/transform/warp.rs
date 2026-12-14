@@ -17,7 +17,6 @@ pub struct Warp {
     src_inv: Affine2D,
     /// `src_inv ∘ out`; set only when the CRS transform is the identity and needs no domain check.
     composed: Option<Affine2D>,
-    src_crs: CrsModel,
     src_affine: Affine2D,
     /// Longitude wrapping applied to transformed coordinates; `Unwrapped` by default.
     lon_domain: LonDomain,
@@ -29,6 +28,11 @@ impl Warp {
     /// Arguments read in natural order: `src_crs` / `src_affine` describe the source raster
     /// (pixel → CRS coordinates), `dst_crs` / `dst_affine` describe the output grid. The
     /// backward `dst -> src` mapping is built internally.
+    ///
+    /// For geographic grids, call [`Self::with_source_width`] to enable longitude
+    /// wrapping. The affine alone cannot distinguish a regional grid starting
+    /// at Greenwich from a global 0..360° grid. Without a width, longitudes
+    /// pass through to the inverse affine unchanged.
     ///
     /// Returns `None` when `src_affine` cannot be inverted ([`Affine2D::invert`]).
     ///
@@ -72,7 +76,6 @@ impl Warp {
             out: *out,
             src_inv,
             composed,
-            src_crs: src_crs.clone(),
             src_affine: *src_affine,
             lon_domain: LonDomain::Unwrapped,
         })
@@ -101,7 +104,10 @@ impl Warp {
     /// ```
     #[must_use]
     pub fn with_source_width(mut self, src_width: u32) -> Self {
-        self.lon_domain = self.src_crs.lon_domain(&self.src_affine, src_width);
+        self.lon_domain = self
+            .tr
+            .destination()
+            .lon_domain(&self.src_affine, src_width);
         self
     }
 

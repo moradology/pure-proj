@@ -23,8 +23,8 @@ mod helmert;
 mod oblique;
 mod pseudocylindrical;
 
+pub(crate) use conformal::clenshaw_sin2_complex;
 pub use conformal::{LambertConformalConic, Mercator, PolarStereographic, TransverseMercator};
-pub(crate) use conformal::{clenshaw_sin2_complex, sinh_cosh_fast};
 pub use cylindrical::Equirectangular;
 pub use equal_area::{AlbersEqualArea, CylindricalEqualArea, LambertAzimuthalEqualArea};
 pub use geostationary::{Geostationary, SweepAxis};
@@ -362,20 +362,19 @@ fn lat_from_isometric_t(e: f64, t: f64) -> f64 {
     lat
 }
 
-/// Evaluate `angle + sum_{i=0..4} coeffs[i] * sin(2 * (i + 1) * angle)` via Clenshaw summation
-/// given precomputed `(sin(2 * angle), cos(2 * angle))`.
+/// Evaluate a sine series with precomputed double-angle terms via Clenshaw summation.
 #[inline(always)]
-pub(crate) fn eval_sin2_series_from_sc(
+pub(crate) fn eval_sin2_series_from_sc<const N: usize>(
     angle: f64,
     sin_2a: f64,
     cos_2a: f64,
-    coeffs: &[f64; 4],
+    coeffs: &[f64; N],
 ) -> f64 {
     let x = 2.0 * cos_2a;
-    let b3 = coeffs[3];
-    let b2 = coeffs[2] + x * b3;
-    let b1 = coeffs[1] + x * b2 - b3;
-    let b0 = coeffs[0] + x * b1 - b2;
+    let (mut b0, mut b1) = (coeffs[N - 1], 0.0);
+    for &c in coeffs[..N - 1].iter().rev() {
+        (b0, b1) = (c + x * b0 - b1, b0);
+    }
     angle + b0 * sin_2a
 }
 
