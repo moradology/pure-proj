@@ -517,10 +517,10 @@ pub struct RotatedPole {
     pub(crate) grid_north_pole_lon: f64,
     /// Longitude of the true north pole in the rotated grid, in degrees.
     pub(crate) north_pole_grid_lon: f64,
-    sin_phi_p: f64,
-    cos_phi_p: f64,
-    lam_p: f64,
-    lam_r0: f64,
+    pub(crate) sin_phi_p: f64,
+    pub(crate) cos_phi_p: f64,
+    pub(crate) lam_p: f64,
+    pub(crate) lam_r0: f64,
 }
 
 impl RotatedPole {
