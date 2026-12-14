@@ -153,7 +153,8 @@ impl Ellipsoid {
     /// `inv_f` must be non-zero; unlike [`Ellipsoid::new`], `0.0` is not mapped to a sphere
     /// (use [`Ellipsoid::sphere`] instead).
     pub const fn from_a_inv_f(a: f64, inv_f: f64) -> Self {
-        let f = 1.0 / inv_f;
+        // `inv_f == 0.0` denotes a sphere, consistent with `Ellipsoid::new`.
+        let f = if inv_f == 0.0 { 0.0 } else { 1.0 / inv_f };
         let e2 = f * (2.0 - f);
         // Const sqrt on the minimum supported Rust version. Start above the root and
         // stop when Newton's iteration can no longer decrease the estimate.

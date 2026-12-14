@@ -1491,3 +1491,52 @@ fn wgs84_bounds_affine_preserves_narrow_utm_antimeridian_crossing() {
     assert!(gb.lon.width() < 10.0, "expected narrow span, got {gb:?}");
     assert!(gb.west() > 177.0 && gb.east() < -177.0, "got {gb:?}");
 }
+
+/// Reference (unfiltered) scan that `lookup_epsg_table` must agree with.
+fn lookup_epsg_table_naive(proj: &Projection) -> Option<u16> {
+    use crate::epsg_def::Method;
+    use crate::epsg_table::{EPSG_TABLE, expand_entry};
+    let unit = proj.linear_unit().metres();
+    EPSG_TABLE.iter().find_map(|&entry| {
+        let ok = matches!(
+            (proj, entry.method()),
+            (Projection::TransverseMercator(_), Method::Tm)
+                | (
+                    Projection::LambertConformalConic(_),
+                    Method::Lcc2sp | Method::Lcc1sp
+                )
+                | (Projection::Albers(_), Method::Albers)
+                | (
+                    Projection::PolarStereographic(_),
+                    Method::PolarTs | Method::PolarK
+                )
+                | (Projection::Laea(_), Method::Laea)
+                | (Projection::Sinusoidal(_), Method::Sinusoidal)
+                | (Projection::CylindricalEqualArea(_), Method::Cea)
+                | (Projection::EqualEarth(_), Method::EqualEarth)
+                | (
+                    Projection::HotineObliqueMercator(_),
+                    Method::OmercA | Method::OmercB
+                )
+        );
+        if !ok || (unit_metres(entry.unit()) - unit).abs() > 1e-12 {
+            return None;
+        }
+        let cand = expand_entry(entry).to_model();
+        (cand.projection() == proj && cand.helmert().is_none()).then_some(entry.code)
+    })
+}
+
+#[test]
+fn lookup_epsg_table_matches_unfiltered_scan_for_every_code() {
+    for &entry in crate::epsg_table::EPSG_TABLE {
+        let model = crate::epsg_table::expand_entry(entry).to_model();
+        let proj = model.projection();
+        assert_eq!(
+            lookup_epsg_table(proj),
+            lookup_epsg_table_naive(proj),
+            "EPSG:{}",
+            entry.code
+        );
+    }
+}

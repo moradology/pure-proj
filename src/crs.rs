@@ -1816,10 +1816,40 @@ fn utm_wgs84_epsg(tm: &TransverseMercator) -> Option<u16> {
     }
 }
 
+/// `(false_easting, false_northing)` in CRS units for the projection kinds the table covers.
+fn false_origin(proj: &Projection) -> Option<(f64, f64)> {
+    Some(match proj {
+        Projection::TransverseMercator(p) => (p.false_easting(), p.false_northing()),
+        Projection::LambertConformalConic(p) => (p.false_easting(), p.false_northing()),
+        Projection::Albers(p) => (p.false_easting(), p.false_northing()),
+        Projection::PolarStereographic(p) => (p.false_easting(), p.false_northing()),
+        Projection::Laea(p) => (p.false_easting(), p.false_northing()),
+        Projection::Sinusoidal(p) => (p.false_easting(), p.false_northing()),
+        Projection::CylindricalEqualArea(p) => (p.false_easting(), p.false_northing()),
+        Projection::EqualEarth(p) => (p.false_easting(), p.false_northing()),
+        Projection::HotineObliqueMercator(p) => (p.false_easting(), p.false_northing()),
+        _ => return None,
+    })
+}
+
+/// Positions of `(x0, y0)` within a compact entry's parameter indices, per method layout.
+const fn false_origin_indices(method: Method) -> (usize, usize) {
+    match method {
+        Method::Tm | Method::Lcc1sp | Method::PolarK => (3, 4),
+        Method::Lcc2sp | Method::Albers => (4, 5),
+        Method::PolarTs | Method::Laea | Method::Cea => (2, 3),
+        Method::Sinusoidal | Method::EqualEarth => (1, 2),
+        Method::OmercA | Method::OmercB => (5, 6),
+        // Not reachable via `lookup_epsg_table`'s method filter.
+        _ => (0, 0),
+    }
+}
+
 /// Reverse-lookup a WGS84-datum projected [`Projection`] in the built-in EPSG table.
 fn lookup_epsg_table(proj: &Projection) -> Option<u16> {
     use crate::epsg_table::{EPSG_TABLE, expand_entry};
     let model_unit = proj.linear_unit().metres();
+    let (fe, fnorth) = false_origin(proj)?;
     for &entry in EPSG_TABLE {
         let method_matches = matches!(
             (proj, entry.method()),
@@ -1846,6 +1876,12 @@ fn lookup_epsg_table(proj: &Projection) -> Option<u16> {
             continue;
         }
         if (unit_metres(entry.unit()) - model_unit).abs() > 1e-12 {
+            continue;
+        }
+        // Cheap reject on the false origin (two pool reads) before building a candidate model.
+        let (xi, yi) = false_origin_indices(entry.method());
+        let pool = |i: usize| crate::epsg_table::PARAM_POOL[entry.p[i] as usize];
+        if (pool(xi) - fe).abs() > 1e-6 || (pool(yi) - fnorth).abs() > 1e-6 {
             continue;
         }
         let cand = expand_entry(entry).to_model();
