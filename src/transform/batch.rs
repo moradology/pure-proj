@@ -227,12 +227,17 @@ struct AlbersInversePre {
     fn_: f64,
     unit: f64,
     qp: f64,
-    qp_lim: f64,
+    qp_scalar: f64,
     inv_qp: f64,
     beta_coeffs: [f64; 4],
+    al: AlbersEqualArea,
 }
 
 impl AlbersInversePre {
+    /// `|q| / qp` above which a point is handed to the scalar inverse. Must stay below
+    /// [`AlbersEqualArea::POLAR_Q_FRACTION`].
+    const SCALAR_Q_FRACTION: f64 = 0.98;
+
     #[inline]
     fn from(al: &AlbersEqualArea) -> Self {
         let qp = authalic_q(al.e, al.e2, 1.0);
@@ -249,19 +254,29 @@ impl AlbersInversePre {
             fn_: al.false_northing,
             unit: al.unit,
             qp,
-            qp_lim: qp + 1e-12,
+            qp_scalar: Self::SCALAR_Q_FRACTION * qp,
             inv_qp: 1.0 / qp,
             beta_coeffs: authalic_beta_from_e2(al.e2),
+            al: *al,
         }
     }
 
+    /// `(lon, lat)` in radians, or `None` outside the projection's domain.
+    ///
+    /// The fast path covers `|q| <= SCALAR_Q_FRACTION * qp`. Everything beyond it (the polar
+    /// cap, the pole snap, and the domain boundary) goes through the scalar
+    /// [`AlbersEqualArea::inverse_dx_dy`], because there a 1-ULP difference between this
+    /// kernel's `sqrt(dx² + dy²)` and the scalar `hypot` decides between the pole and a point
+    /// decimetres away from it. The margin below the scalar's own switch at
+    /// [`AlbersEqualArea::POLAR_Q_FRACTION`] is many orders of magnitude wider than the
+    /// rounding difference in `q`, so the two paths always take the same latitude branch.
     #[inline(always)]
     fn unproject_dx_dy(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
         let rho = (dx * dx + dy * dy).sqrt();
         let rn = rho * self.n_over_a;
         let q = (self.c - rn * rn) * self.inv_n;
-        if q.abs() > self.qp_lim {
-            return None;
+        if q.is_nan() || q.abs() > self.qp_scalar {
+            return self.unproject_dx_dy_scalar(dx, dy);
         }
         let dlon = if rho <= 1e-6 {
             0.0
@@ -282,6 +297,13 @@ impl AlbersInversePre {
             &self.beta_coeffs,
         );
         Some((self.lon0 + dlon, lat))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unproject_dx_dy_scalar(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let (lon, lat) = self.al.inverse_dx_dy(dx, dy);
+        (lon.is_finite() && lat.is_finite()).then_some((lon, lat))
     }
 }
 
@@ -500,7 +522,7 @@ impl UnitScalePre {
                 let ratio = a.unit / b.unit;
                 let kr = a.k0 * a.rect_a;
                 // At |eta| <= 0.25 and |xi| <= 1.45, max |dlon| <= atan2(sinh(0.25), cos(1.45))
-                // ≈ 1.126 rad < 1.32 rad and |lat| < 1.56 rad, strictly inside TM's valid domain.
+                // ≈ 1.126 rad < 1.32 rad, strictly inside TM's valid domain at every latitude.
                 Some(Self {
                     ratio,
                     x_off: b.false_easting - a.false_easting * ratio,
@@ -1617,14 +1639,20 @@ fn stage_dst_forward(
                 if valid[i] && xs[i].is_finite() && ys[i].abs() <= 90.0 {
                     let dlon = wrap_dlon(xs[i] * DEG_TO_RAD - pre.lon0);
                     let lat = ys[i] * DEG_TO_RAD;
-                    if dlon.abs() <= 1.32 && lat.abs() <= 1.56 {
-                        let (ox, oy) = pre.project_rad(dlon, lat);
-                        if ox.is_finite() && oy.is_finite() {
-                            xs[i] = ox;
-                            ys[i] = oy;
-                            ok += 1;
-                            continue;
-                        }
+                    // The polar caps take the scalar path, which owns their domain rule
+                    // and the exact pole.
+                    let (ox, oy) = if dlon.abs() <= TransverseMercator::MAX_DLON
+                        && lat.abs() <= TransverseMercator::POLAR_CAP_LAT
+                    {
+                        pre.project_rad(dlon, lat)
+                    } else {
+                        tm.forward(xs[i] * DEG_TO_RAD, lat)
+                    };
+                    if ox.is_finite() && oy.is_finite() {
+                        xs[i] = ox;
+                        ys[i] = oy;
+                        ok += 1;
+                        continue;
                     }
                 }
                 xs[i] = f64::NAN;
