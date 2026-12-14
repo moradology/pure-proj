@@ -581,8 +581,6 @@ fn from_user_str_and_from_wkt_reject_invalid_and_unsupported_inputs() {
         "   ",
         "EPSG:",
         "EPSG:abc",
-        "EPSG:0",
-        "EPSG:99999",
         "+proj=utm",
         "+proj=utm +zone=0",
         "+proj=utm +zone=61",
@@ -1195,4 +1193,16 @@ fn bounded_identifier_grammar_accepts_canonical_and_rejects_malformed_suffixes()
             "expected malformed CRS string {bad:?} to be rejected"
         );
     }
+}
+
+#[test]
+fn unsupported_epsg_code_is_preserved_through_parse() {
+    assert_eq!(
+        "EPSG:99999".parse::<CrsModel>().unwrap_err(),
+        CrsError::UnsupportedEpsg { code: 99999 }
+    );
+    assert_eq!(
+        CrsModel::from_user_str("EPSG:0").unwrap_err(),
+        CrsError::UnsupportedEpsg { code: 0 }
+    );
 }
