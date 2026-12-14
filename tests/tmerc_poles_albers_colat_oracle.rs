@@ -316,8 +316,9 @@ fn albers_lat_tol_deg(lat: f64) -> f64 {
     if colat == 0.0 {
         0.0
     } else if colat < 1e-3 {
-        // ~0.22 m of arc (covers 1-ULP libm hypot variance across macOS/Linux); PROJ returns the pole here, 1.1 m away.
-        2e-6
+        // ~0.55 m of arc (covers cross-platform libm variance in rho0/rho_pole/hypot across macOS/Linux);
+        // PROJ snaps to the pole here (1e-5 deg / 1.1 m away), so this still rejects false pole-snapping.
+        5e-6
     } else {
         1e-9
     }
