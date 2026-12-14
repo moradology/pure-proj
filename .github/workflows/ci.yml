@@ -6,15 +6,20 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_MIN_STACK: "8388608"
 
 jobs:
   ci:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -29,17 +34,21 @@ jobs:
       - run: cargo test --doc --all-features
 
   arm64:
-    runs-on: arm64-mini
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-features
 
   wasm:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -51,9 +60,11 @@ jobs:
       - run: cargo check --target wasm32-unknown-unknown --all-features
 
   msrv:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.88.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets --all-features
@@ -61,9 +72,11 @@ jobs:
       - run: cargo test --all-features
 
   docs:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --all-features --no-deps
@@ -71,9 +84,11 @@ jobs:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
 
   package:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Package contents exclude fuzz/
@@ -94,13 +109,15 @@ jobs:
       - run: cargo package --allow-dirty --config 'patch.crates-io.pure-proj-core.path="core"' --config 'patch.crates-io.pure-proj-sensor.path="sensor"'
 
   fuzz-smoke:
-    runs-on: thales
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         target: [wkt_crs, projjson_crs]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: x86_64-unknown-linux-gnu
