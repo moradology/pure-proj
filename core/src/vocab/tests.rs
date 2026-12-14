@@ -153,3 +153,36 @@ fn lon_span_west_east_accessors() {
     assert_eq!(LonSpan::from_west_east(-200.0, 200.0), Some(LonSpan::GLOBE));
     assert_eq!(LonSpan::GLOBE.east(), 180.0);
 }
+
+#[test]
+fn bounds_center_overflow_safe_on_extreme_finite_coords() {
+    let pos = Bounds::new(1e308, -1.6e308, 1.6e308, -1e308);
+    let (cx, cy) = pos.center();
+    assert!(cx.is_finite() && (cx - 1.3e308).abs() < 1e306);
+    assert!(cy.is_finite() && (cy + 1.3e308).abs() < 1e306);
+
+    let symmetric = Bounds::new(-f64::MAX, -1e308, f64::MAX, 1e308);
+    assert_eq!(symmetric.center(), (0.0, 0.0));
+
+    let max_point = Bounds::new(f64::MAX, -f64::MAX, f64::MAX, -f64::MAX);
+    assert_eq!(max_point.center(), (f64::MAX, -f64::MAX));
+}
+
+#[test]
+fn lon_span_intersects_shared_endpoints_symmetrically() {
+    for (w, e) in [
+        (0.1, 256.2),
+        (-215.17123435941895, -102.98454112022687),
+        (-198.09573264517198, 152.0548022246738),
+        (-76.001, 180.0),
+        (170.0, -170.0),
+    ] {
+        let span = LonSpan::from_west_east(w, e).unwrap();
+        let east_pt = LonSpan::from_west_east(e, e).unwrap();
+        let east_accessor_pt = LonSpan::from_west_east(span.east(), span.east()).unwrap();
+        assert!(span.intersects(east_pt), "w={w}, e={e}");
+        assert!(east_pt.intersects(span), "w={w}, e={e}");
+        assert!(span.intersects(east_accessor_pt), "w={w}, e={e}");
+        assert!(east_accessor_pt.intersects(span), "w={w}, e={e}");
+    }
+}

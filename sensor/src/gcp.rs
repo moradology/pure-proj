@@ -221,6 +221,9 @@ impl GcpPoly {
     /// local Jacobian is singular or a Newton step fails to reduce the residual.
     #[inline]
     pub fn crs_to_pixel(&self, x: f64, y: f64) -> (f64, f64) {
+        const MAX_NEWTON_ITERS: usize = 32;
+        const MAX_BACKTRACK_STEPS: usize = 32;
+
         let xn = (x - self.x_mean) / self.x_scale;
         let yn = (y - self.y_mean) / self.y_scale;
         let b = eval_basis(xn, yn, self.order);
@@ -228,7 +231,7 @@ impl GcpPoly {
         let mut pixel = (dot_terms(&self.inv_c, &b, n), dot_terms(&self.inv_r, &b, n));
         let mut projected = self.pixel_to_crs(pixel.0, pixel.1);
         let mut err = hypot(x - projected.0, y - projected.1);
-        for _ in 0..20 {
+        for _ in 0..MAX_NEWTON_ITERS {
             let (dx, dy) = (x - projected.0, y - projected.1);
             if (dx == 0.0 && dy == 0.0) || !err.is_finite() {
                 break;
@@ -243,6 +246,9 @@ impl GcpPoly {
             }
             let dcol = (yv * dx - xv * dy) / det * self.u_scale;
             let drow = (xu * dy - yu * dx) / det * self.v_scale;
+            if !dcol.is_finite() || !drow.is_finite() || (dcol == 0.0 && drow == 0.0) {
+                break;
+            }
             let step_px = hypot(dcol, drow);
             if step_px <= 1e-12 || err <= 1e-12 * (x.abs() + y.abs() + self.x_scale + self.y_scale)
             {
@@ -256,9 +262,12 @@ impl GcpPoly {
             }
             let mut step = 1.0;
             let mut improved = false;
-            for _ in 0..8 {
+            for _ in 0..MAX_BACKTRACK_STEPS {
                 let col = pixel.0 + step * dcol;
                 let row = pixel.1 + step * drow;
+                if col == pixel.0 && row == pixel.1 {
+                    break;
+                }
                 let next = self.pixel_to_crs(col, row);
                 let next_err = hypot(x - next.0, y - next.1);
                 if next_err < err {

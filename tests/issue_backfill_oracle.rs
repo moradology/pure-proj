@@ -168,13 +168,15 @@ fn issue_68_projjson_malformed_inverse_flattening_must_not_default_to_sphere() {
 }
 
 #[test]
-#[ignore = "tracks #70: wgs84_bounds ignores antimeridian crossings on gcp_poly path"]
 fn issue_70_wgs84_bounds_gcp_poly_must_handle_antimeridian_crossing() {
-    // 6 slightly curved GCPs so fit_gcps selects a degree-2 polynomial spanning 170°E..170°W.
+    // 3x3 slightly curved GCPs so fit_gcps selects a degree-2 polynomial spanning 170°E..170°W.
     let gcps = [
         0.0, 0.0, 0.0, 170.0, 10.0, 0.0, //
         5.0, 0.0, 0.0, 180.0, 10.5, 0.0, //
         10.0, 0.0, 0.0, 190.0, 10.0, 0.0, //
+        0.0, 5.0, 0.0, 170.0, 5.0, 0.0, //
+        5.0, 5.0, 0.0, 180.0, 5.0, 0.0, //
+        10.0, 5.0, 0.0, 190.0, 5.0, 0.0, //
         0.0, 10.0, 0.0, 170.0, 0.0, 0.0, //
         5.0, 10.0, 0.0, 180.0, -0.5, 0.0, //
         10.0, 10.0, 0.0, 190.0, 0.0, 0.0, //
@@ -190,7 +192,6 @@ fn issue_70_wgs84_bounds_gcp_poly_must_handle_antimeridian_crossing() {
 }
 
 #[test]
-#[ignore = "tracks #70: LonSpan::intersects can miss its own shared endpoint"]
 fn issue_70_lon_span_intersects_must_include_own_east_endpoint() {
     let a = LonSpan::from_west_east(0.1, 256.2).unwrap();
     let b = LonSpan::from_west_east(256.2, 256.2).unwrap();
@@ -201,7 +202,6 @@ fn issue_70_lon_span_intersects_must_include_own_east_endpoint() {
 }
 
 #[test]
-#[ignore = "tracks #70: Bounds::center overflows on large finite coordinates"]
 fn issue_70_bounds_center_must_not_overflow_large_finite_coords() {
     let b = Bounds::new(1e308, 0.0, 1.6e308, 2.0);
     let (cx, cy) = b.center();
@@ -274,7 +274,6 @@ fn issue_80_resolve_cf_datum_must_reject_singular_helmert_scale() {
 }
 
 #[test]
-#[ignore = "tracks #81: Transformer::bounds misses RotatedPole longitude seam crossings"]
 fn issue_81_transformer_bounds_must_detect_rotated_pole_seam_crossing() {
     let rp = CrsModel::new(Projection::RotatedPole(RotatedPole::new(90.0, 0.0, 0.0)));
     let tr = Transformer::new(CrsModel::WGS84, rp);
@@ -286,7 +285,6 @@ fn issue_81_transformer_bounds_must_detect_rotated_pole_seam_crossing() {
 }
 
 #[test]
-#[ignore = "tracks #81: Transformer::bounds misses Web Mercator pole clamping for boxes past +/-90 deg"]
 fn issue_81_transformer_bounds_must_clamp_web_mercator_for_box_past_pole() {
     let tr = Transformer::from_epsg(4326, 3857).unwrap();
     let out = tr.bounds(Bounds::new(-10.0, 0.0, 10.0, 1000.0)).unwrap();
@@ -326,7 +324,6 @@ fn issue_84_from_user_str_must_reject_malformed_crs84_and_esri_suffixes() {
 }
 
 #[test]
-#[ignore = "tracks #85: adjacent tile_bounds_3857 tiles can fail Bounds::intersects due to edge rounding gap"]
 fn issue_85_adjacent_tile_bounds_3857_must_intersect() {
     let a = tile_bounds_3857(TileCoord::new(3, 3, 3).unwrap());
     let b = tile_bounds_3857(TileCoord::new(3, 4, 3).unwrap());
@@ -337,7 +334,6 @@ fn issue_85_adjacent_tile_bounds_3857_must_intersect() {
 }
 
 #[test]
-#[ignore = "tracks #86: same_basis/pixel_offset_of/matches_grid fail on large origins despite documented origin-independence"]
 fn issue_86_affine_same_basis_must_be_origin_independent_on_large_origins() {
     let a = Affine2D::from_gdal([1e308, 0.5, 0.0, 0.0, 0.0, 1.0]);
     assert!(

@@ -217,3 +217,37 @@ fn tile_coord_validation_and_accessors() {
         Bounds::new(-ORIGIN_SHIFT, -ORIGIN_SHIFT, ORIGIN_SHIFT, ORIGIN_SHIFT)
     );
 }
+
+#[test]
+fn adjacent_tile_bounds_share_bit_identical_edges() {
+    for z in 1..=5 {
+        let n = 1u32 << z;
+        for y in 0..n {
+            for x in 0..n {
+                let t = tile_bounds_3857(TileCoord::new(z, x, y).unwrap());
+                if x + 1 < n {
+                    let east = tile_bounds_3857(TileCoord::new(z, x + 1, y).unwrap());
+                    assert_eq!(t.max_x.to_bits(), east.min_x.to_bits(), "z={z} x={x} y={y}");
+                    assert!(t.intersects(east));
+                }
+                if y + 1 < n {
+                    let south = tile_bounds_3857(TileCoord::new(z, x, y + 1).unwrap());
+                    assert_eq!(
+                        t.min_y.to_bits(),
+                        south.max_y.to_bits(),
+                        "z={z} x={x} y={y}"
+                    );
+                    assert!(t.intersects(south));
+                }
+            }
+        }
+    }
+    // Deep zoom near u32::MAX must also share exact edges without u32 overflow.
+    let a = tile_bounds_3857(TileCoord::new(MAX_TILE_ZOOM, u32::MAX - 1, u32::MAX - 1).unwrap());
+    let b = tile_bounds_3857(TileCoord::new(MAX_TILE_ZOOM, u32::MAX, u32::MAX - 1).unwrap());
+    let c = tile_bounds_3857(TileCoord::new(MAX_TILE_ZOOM, u32::MAX - 1, u32::MAX).unwrap());
+    assert_eq!(a.max_x.to_bits(), b.min_x.to_bits());
+    assert_eq!(a.min_y.to_bits(), c.max_y.to_bits());
+    assert!(a.intersects(b));
+    assert!(a.intersects(c));
+}

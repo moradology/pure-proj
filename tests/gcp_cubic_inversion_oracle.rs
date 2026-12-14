@@ -248,7 +248,6 @@ fn seeded_200_cubic_gcp_inversion_sweep() {
 /// everywhere on `[-1, 1]^2`) where 8 backtracking trials (`1 .. 1/128`) fail with a 160 px
 /// error while trial 9 (`1/256`) converges to machine precision.
 #[test]
-#[ignore = "tracks #91: 8 Newton backtracking trials fail on strictly invertible cubic"]
 fn strictly_monotone_cubic_requires_deeper_backtracking_91() {
     let warp = |u: f64, v: f64| {
         (

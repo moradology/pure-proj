@@ -1,5 +1,16 @@
 //! Raster edge-walk bounding-box accumulation: [`EdgeBoundsAcc`] and [`walk_edge_bounds`].
 
+use crate::{GeoBounds, LonSpan, wrap_degrees};
+
+/// Internal trait abstracting polyline walking over planar ([`EdgeBoundsAcc`]) and
+/// spherical-longitude ([`GeoBoundsAcc`]) accumulators.
+pub(crate) trait PolylineBoundsAcc {
+    fn walk_polyline_with<I, F>(&mut self, pts: I, project: F)
+    where
+        I: IntoIterator<Item = (f64, f64)>,
+        F: FnMut(f64, f64) -> Option<(f64, f64)>;
+}
+
 /// Bounding-box accumulator for sampling raster edges and polylines in a target CRS.
 ///
 /// Tracks the accumulated `[min_x, min_y, max_x, max_y]` extent, whether every sampled
@@ -151,6 +162,148 @@ where
     let mut acc = EdgeBoundsAcc::new(jump_threshold);
     acc.walk_edges(width, height, steps, project);
     acc
+}
+
+impl PolylineBoundsAcc for EdgeBoundsAcc {
+    #[inline]
+    fn walk_polyline_with<I, F>(&mut self, pts: I, project: F)
+    where
+        I: IntoIterator<Item = (f64, f64)>,
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        self.walk_polyline(pts, project);
+    }
+}
+
+/// Spherical-longitude bounding accumulator for WGS84 `(lon, lat)` footprints.
+///
+/// Unwraps consecutive finite samples along each walked polyline by shortest signed
+/// longitude step before converting each contiguous run into a [`LonSpan`], then combines
+/// all runs and pushed points via [`LonSpan::enclosing`]. This preserves narrow
+/// antimeridian-crossing spans (e.g. `170°E..170°W`) instead of collapsing them to the
+/// 340° complement or expanding to the full globe.
+pub(crate) struct GeoBoundsAcc {
+    lon_spans: Vec<LonSpan>,
+    south: f64,
+    north: f64,
+}
+
+impl GeoBoundsAcc {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            lon_spans: Vec::new(),
+            south: f64::INFINITY,
+            north: f64::NEG_INFINITY,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.lon_spans.is_empty() && self.south.is_finite() && self.north.is_finite()
+    }
+
+    #[inline]
+    pub(crate) fn push_point(&mut self, pt: Option<(f64, f64)>) {
+        if let Some((lon, lat)) = pt
+            && lon.is_finite()
+            && lat.is_finite()
+        {
+            if let Some(span) = LonSpan::from_west_east(lon, lon) {
+                self.lon_spans.push(span);
+            }
+            self.south = self.south.min(lat);
+            self.north = self.north.max(lat);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn force_globe_lon(&mut self) {
+        self.lon_spans.push(LonSpan::GLOBE);
+    }
+
+    #[inline]
+    pub(crate) fn include_lat(&mut self, lat: f64) {
+        if lat.is_finite() {
+            self.south = self.south.min(lat);
+            self.north = self.north.max(lat);
+        }
+    }
+
+    pub(crate) fn walk_polyline<I, F>(&mut self, pts: I, mut project: F)
+    where
+        I: IntoIterator<Item = (f64, f64)>,
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        let mut run: Option<(f64, f64, f64)> = None;
+        for (col, row) in pts {
+            if let Some((lon, lat)) = project(col, row)
+                && lon.is_finite()
+                && lat.is_finite()
+            {
+                self.south = self.south.min(lat);
+                self.north = self.north.max(lat);
+                run = Some(match run {
+                    None => (lon, lon, lon),
+                    Some((prev, lo, hi)) => {
+                        let cur = prev + wrap_degrees(lon - prev);
+                        (cur, lo.min(cur), hi.max(cur))
+                    }
+                });
+            } else if let Some((_, lo, hi)) = run.take()
+                && let Some(span) = LonSpan::from_west_east(lo, hi)
+            {
+                self.lon_spans.push(span);
+            }
+        }
+        if let Some((_, lo, hi)) = run
+            && let Some(span) = LonSpan::from_west_east(lo, hi)
+        {
+            self.lon_spans.push(span);
+        }
+    }
+
+    pub(crate) fn walk_edges<F>(&mut self, width: f64, height: f64, steps: usize, mut project: F)
+    where
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        let steps = steps.max(1);
+        let denom = steps as f64;
+        for edge in 0..4 {
+            self.walk_polyline(
+                (0..=steps).map(|i| {
+                    let t = (i as f64) / denom;
+                    match edge {
+                        0 => (t * width, 0.0),
+                        1 => (t * width, height),
+                        2 => (0.0, t * height),
+                        _ => (width, t * height),
+                    }
+                }),
+                &mut project,
+            );
+        }
+    }
+
+    pub(crate) fn finish(self) -> Option<GeoBounds> {
+        let lon = LonSpan::enclosing(self.lon_spans)?;
+        (self.south.is_finite() && self.north.is_finite()).then_some(GeoBounds {
+            lon,
+            south: self.south.min(self.north),
+            north: self.north.max(self.south),
+        })
+    }
+}
+
+impl PolylineBoundsAcc for GeoBoundsAcc {
+    #[inline]
+    fn walk_polyline_with<I, F>(&mut self, pts: I, project: F)
+    where
+        I: IntoIterator<Item = (f64, f64)>,
+        F: FnMut(f64, f64) -> Option<(f64, f64)>,
+    {
+        self.walk_polyline(pts, project);
+    }
 }
 
 #[cfg(test)]
