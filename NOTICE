@@ -1,7 +1,12 @@
 pure-proj — Third-Party Notices and Data Attribution
 ===================================================
 
-pure-proj is licensed under the MIT License (see LICENSE).
+pure-proj, pure-proj-core, and pure-proj-sensor are licensed under the MIT
+License (see LICENSE).
+
+pure-proj does not link to, bundle, or redistribute PROJ (libproj) or its
+`proj.db` database. It contains parameter tables and test reference values
+generated from them, attributed below.
 
 
 -------------------------------------------------------------------------------
@@ -9,9 +14,14 @@ pure-proj is licensed under the MIT License (see LICENSE).
 -------------------------------------------------------------------------------
 
 The projected and geographic CRS parameter tables in
-`src/epsg_table.rs`, `src/epsg_extended_table.rs` (and the reference test points in
-`tests/data/*.csv`) are extracted from PROJ
-9.8.1's EPSG database by `scripts/gen_epsg_table.py`.
+`src/epsg_table.rs` and `src/epsg_extended_table.rs`, and the reference test
+points in `tests/data/*.csv`, are extracted from the EPSG database bundled with
+PROJ 9.8.1 (EPSG v12.029, via pyproj 3.8.0) by `scripts/gen_epsg_table.py`.
+
+The differential test fixtures `tests/data/oracle_transform.tsv` and
+`tests/data/proj_reference_data.rs` contain coordinates computed by PROJ
+(`scripts/gen_oracle_fixtures.py`). These test files are not included in the
+published crate.
 
   EPSG Geodetic Parameter Dataset (IOGP)
   This software incorporates data derived from the EPSG Geodetic Parameter
@@ -42,3 +52,20 @@ The projected and geographic CRS parameter tables in
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
+
+
+-------------------------------------------------------------------------------
+2. Algorithms
+-------------------------------------------------------------------------------
+
+The geodesic solvers (`src/geodesic.rs`) and authalic-latitude series
+(`src/ellipsoid.rs`) are independent Rust implementations of the methods
+published in:
+
+  C. F. F. Karney, "Algorithms for geodesics", Journal of Geodesy 87:43-55
+  (2013). https://doi.org/10.1007/s00190-012-0578-z
+
+  C. F. F. Karney, "On auxiliary latitudes", Survey Review (2023).
+  https://doi.org/10.1080/00396265.2023.2217604
+
+No GeographicLib source code is included.
