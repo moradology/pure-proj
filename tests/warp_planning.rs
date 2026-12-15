@@ -253,3 +253,48 @@ fn utm31_degenerate_boxes_enclose_proj_reference() {
         );
     }
 }
+
+#[test]
+fn axis_aligned_overview_excludes_exact_right_edge() {
+    let crs = CrsModel::WEB_MERCATOR;
+    let base = Affine2D::from_gdal([0., 3., 0., 0., 0., 0.1]);
+    let dst = Affine2D::from_gdal([2999.5, 1., 0., 0., 0., 0.1]);
+    let warp = Warp::new(&crs, &base, &crs, &dst)
+        .unwrap()
+        .with_source_overview([1000, 100], [500, 50])
+        .unwrap();
+    assert_eq!(warp.source_bounds_for_rect(0, 0, 1, 1).unwrap().min_x, 500.);
+    assert!(warp.source_bounds_in_grid(0, 0, 1, 1, [500, 50]).is_none());
+}
+
+#[test]
+fn periodic_source_preserves_large_longitude_remainder() {
+    let crs = CrsModel::WGS84;
+    let base = Affine2D::from_gdal([-180., 1., 0., 90., 0., -1.]);
+    for (longitude, column) in [(1e20, 100.), (-1e20, 260.), (540., 0.), (-540., 360.)] {
+        let dst = Affine2D::from_gdal([longitude, 0., 0., 0., 0., -1.]);
+        let warp = Warp::new(&crs, &base, &crs, &dst)
+            .unwrap()
+            .with_periodic_source([360, 180])
+            .unwrap();
+        assert_eq!(
+            warp.source_bounds_for_rect(0, 0, 1, 1).unwrap().min_x,
+            column
+        );
+    }
+}
+
+#[test]
+fn row_from_marks_only_overflowing_columns_invalid() {
+    let geo = CrsModel::WGS84;
+    let web = CrsModel::WEB_MERCATOR;
+    let base = Affine2D::from_gdal([0., 1., 0., 0., 0., 1.]);
+    let dst = Affine2D::from_gdal([0., 1. / usize::MAX as f64, 0., 0., 0., 1.]);
+    for (src, out) in [(&web, &web), (&geo, &geo), (&web, &geo)] {
+        let warp = Warp::new(src, &base, out, &dst).unwrap();
+        let (mut cols, mut rows) = ([0.; 2], [0.; 2]);
+        assert_eq!(warp.row_from(0, usize::MAX, &mut cols, &mut rows), 1);
+        assert!(cols[0] > 0. && rows[0].is_finite());
+        assert!(cols[1].is_nan() && rows[1].is_nan());
+    }
+}
