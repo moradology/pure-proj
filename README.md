@@ -4,7 +4,23 @@
 
 A pure-Rust coordinate reference system (CRS) and map-projection engine. It ships 4,000+ built-in EPSG codes, parses WKT and PROJJSON, runs closed-form projections and WGS84 geodesics, and evaluates RPC00B and GCP sensor models. It does not need `libproj`, `proj.db`, a C toolchain, or network access.
 
+## Installation
+
+```sh
+cargo add pure-proj
+```
+
+Or add this line under `[dependencies]` in `Cargo.toml`.
+
+```toml
+pure-proj = "0.1"
+```
+
 ## Example
+
+From the repository root, run `cargo run --example quickstart`. The [`examples/quickstart.rs`](https://github.com/moradology/pure-proj/blob/main/examples/quickstart.rs) example converts a point from WGS84 to UTM and back, then computes the geodesic distance from San Francisco to New York.
+
+The example below also covers batch transforms, bounding boxes, and raster reprojection.
 
 ```rust
 use pure_proj::geodesic::geodesic_distance_m;
@@ -54,8 +70,7 @@ Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 - `#![forbid(unsafe_code)]`
 - Builds for `wasm32-unknown-unknown`
 - MSRV 1.88
-- Dependencies: `thiserror` plus the workspace crates [`pure-proj-core`](core) and [`pure-proj-sensor`](sensor). `serde_json` and `geo-types` are optional.
-- Not yet published to crates.io.
+- Dependencies: `thiserror` plus the companion crates [`pure-proj-core`](https://github.com/moradology/pure-proj/tree/main/core) and [`pure-proj-sensor`](https://github.com/moradology/pure-proj/tree/main/sensor). `serde_json` and `geo-types` are optional.
 
 A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84. The bridge is either none, a Helmert shift, or a shift grid with an explicit `GridFallback`. You transform through a `Transformer`. Its `point` and `bounds` methods return a typed `TransformError` on failure, and its bulk `points` method writes NaN for points that fail. Resolution and parsing errors are `CrsError`.
 
@@ -96,12 +111,12 @@ See the method documentation for numerical assumptions. Run
 
 CI builds `wasm32-unknown-unknown` with and without default features.
 
-### Workspace crates
+### Companion crates
 
-- [`pure-proj-core`](core): raster geometry, XYZ tile math, and GeoTIFF GeoKeys, with no CRS engine.
-- [`pure-proj-sensor`](sensor): GCP fitting and RPC coefficients.
+- [`pure-proj-core`](https://github.com/moradology/pure-proj/tree/main/core): raster geometry, XYZ tile math, and GeoTIFF GeoKeys, with no CRS engine.
+- [`pure-proj-sensor`](https://github.com/moradology/pure-proj/tree/main/sensor): GCP fitting and RPC coefficients.
 
-Both support `no_std` with `alloc`. `pure-proj` re-exports their types. If you depend on more than one of these crates, use the same source and version for all of them so Cargo resolves a single copy of the shared types. [benchmarks/README.md](benchmarks/README.md) covers build cost and feature selection.
+Both support `no_std` with `alloc`. `pure-proj` re-exports their types. If you depend on more than one of these crates, use the same source and version for all of them so Cargo resolves a single copy of the shared types. [benchmarks/README.md](https://github.com/moradology/pure-proj/blob/main/benchmarks/README.md) covers build cost and feature selection.
 
 ## Limitations
 
@@ -130,7 +145,7 @@ If the counts change, update the numbers above. The `table_tests::epsg_counts` u
 ## Testing
 
 - **Unit and reference tests:** `RUST_MIN_STACK=8388608 cargo test` (CI sets the same stack size).
-- **Differential oracle:** the [oracle workflow](.github/workflows/oracle.yml) regenerates transforms from a pinned `libproj` (pyproj 3.8.0) and compares pure-proj against them on pushes to `main`, release tags, pull requests, and weekly.
+- **Differential oracle:** the [oracle workflow](https://github.com/moradology/pure-proj/blob/main/.github/workflows/oracle.yml) regenerates transforms from a pinned `libproj` (pyproj 3.8.0) and compares pure-proj against them on pushes to `main`, release tags, pull requests, and weekly.
 - **Fuzzing:** `fuzz/` is a standalone [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) crate. It is not part of the published package. CI runs each target for 60 seconds.
   - `wkt_crs` feeds `CrsModel::from_wkt` and `wkt::extract_epsg` raw text and structured mutations. It checks that nothing panics, that oversized inputs return `CrsError::WktLimitExceeded`, that unit factors are finite and positive, and that EPSG codes round-trip.
   - `projjson_crs` feeds `wkt::DeclaredCrs::from_projjson`. It checks that nothing panics, that parameters are finite, that EPSG ids round-trip, and that PROJJSON and WKT validation agree.
@@ -146,8 +161,8 @@ Seeds in `fuzz/seeds/` are built from the unit-test WKT fixtures and `fuzz/projj
 
 ## Releasing
 
-See [RELEASING.md](RELEASING.md).
+See [RELEASING.md](https://github.com/moradology/pure-proj/blob/main/RELEASING.md).
 
 ## License
 
-[MIT](LICENSE). EPSG, PROJ, and algorithm attributions are in [NOTICE](NOTICE).
+[MIT](https://github.com/moradology/pure-proj/blob/main/LICENSE). EPSG, PROJ, and algorithm attributions are in [NOTICE](https://github.com/moradology/pure-proj/blob/main/NOTICE).
