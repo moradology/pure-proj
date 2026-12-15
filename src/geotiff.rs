@@ -24,7 +24,7 @@ pub fn is_geographic_epsg(code: u32) -> bool {
 }
 
 /// Why a set of [`GeoKeys`] could not be resolved to a [`CrsModel`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 #[error(
     "unsupported GeoTIFF CRS: {reason} (GeoKeys: projected={projected:?}, geographic={geographic:?}, coord_trans={coord_trans:?})"
 )]

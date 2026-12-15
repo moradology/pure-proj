@@ -1,7 +1,7 @@
 use super::{Ellipsoid, wrap_dlon};
 
 /// Scan sweep axis for Geostationary satellite projections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SweepAxis {
     /// GOES-R ABI (`sweep="x"`).
     X,
