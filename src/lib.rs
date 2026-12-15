@@ -165,6 +165,10 @@ const _: () = {
     assert_error::<TransformError>();
     assert_error::<geotiff::GeoKeyError>();
     assert_error::<wkt::CrsMismatch>();
+
+    const fn assert_hash<T: std::hash::Hash>() {}
+    assert_hash::<projections::SweepAxis>();
+    assert_hash::<geotiff::GeoKeyError>();
 };
 
 #[cfg(test)]

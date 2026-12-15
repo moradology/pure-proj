@@ -143,6 +143,7 @@ impl Bounds {
 
     /// Smallest axis-aligned bounding box enclosing both `self` and `other`.
     #[inline]
+    #[must_use]
     pub fn union(self, other: Self) -> Self {
         Self {
             min_x: self.min_x.min(other.min_x),
@@ -154,6 +155,7 @@ impl Bounds {
 
     /// Expand (or shrink when negative) the bounding box by `dx` on left/right and `dy` on bottom/top.
     #[inline]
+    #[must_use]
     pub fn expand(self, dx: f64, dy: f64) -> Self {
         Self {
             min_x: self.min_x - dx,

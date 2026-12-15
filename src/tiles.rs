@@ -18,10 +18,12 @@ pub fn from_3857(crs: &CrsModel, mx: f64, my: f64) -> (f64, f64) {
 /// Target pixel resolution `(rx, ry)` in `crs` units at the centre of an XYZ tile of
 /// `tile_size` pixels, for picking a source overview. Falls back to interior quadrant probes
 /// when the tile centre is outside the projection domain (e.g. UTM at low zoom).
+/// A zero tile size is treated as one pixel.
 pub fn target_resolution_for_tile(crs: &CrsModel, tile: TileCoord, tile_size: u32) -> (f64, f64) {
     let b = tile_bounds_3857(tile);
-    let dx = b.width() / f64::from(tile_size);
-    let dy = b.height() / f64::from(tile_size);
+    let tile_size = f64::from(tile_size.max(1));
+    let dx = b.width() / tile_size;
+    let dy = b.height() / tile_size;
 
     let probe = |fx: f64, fy: f64| -> (f64, f64) {
         let cx = b.min_x + fx * b.width();
@@ -45,3 +47,6 @@ pub fn target_resolution_for_tile(crs: &CrsModel, tile: TileCoord, tile_size: u3
         .find(|&r| usable(r))
         .unwrap_or(centre)
 }
+
+#[cfg(test)]
+mod tests;
