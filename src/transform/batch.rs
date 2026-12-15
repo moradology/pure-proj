@@ -19,7 +19,7 @@ use crate::ellipsoid::{
 use crate::tiles::{ORIGIN_SHIFT, WEB_MERCATOR_R, mercator_to_lonlat_deg};
 
 /// Stack chunk length (64 × 8 B = 512 B per coordinate array, fits comfortably in L1).
-const CHUNK: usize = 64;
+pub(super) const CHUNK: usize = 64;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
 const RAD_TO_DEG: f64 = 180.0 / PI;

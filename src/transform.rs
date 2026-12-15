@@ -1,6 +1,7 @@
 //! [`Transformer`]: checked point, bulk, and bounding-box transforms between two [`CrsModel`]s.
 
 mod batch;
+mod envelope;
 mod warp;
 
 pub use warp::Warp;
