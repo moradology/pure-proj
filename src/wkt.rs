@@ -1845,13 +1845,11 @@ impl<'a> WktNode<'a> {
             let south = direction.eq_ignore_ascii_case("south");
             let west = direction.eq_ignore_ascii_case("west");
             let supported = match projection {
+                // Polar axes can both point south along different meridians.
+                _ if south && axis.find_child(&["MERIDIAN"]).is_some() => true,
                 // Native Krovak computes southing first, westing second.
                 Some(Projection::Krovak(k)) if !k.east_north => {
                     (i == 0 && south) || (i == 1 && west)
-                }
-                // Polar axes can both point south along different meridians.
-                Some(Projection::PolarStereographic(_)) if south => {
-                    axis.find_child(&["MERIDIAN"]).is_some()
                 }
                 _ => !west && !south,
             };

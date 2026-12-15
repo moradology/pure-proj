@@ -2081,3 +2081,31 @@ fn krovak_axes_must_match_the_authority() {
         assert!(CrsModel::from_wkt(&wkt(code, a, b)).is_err());
     }
 }
+
+#[cfg(feature = "epsg-extended")]
+#[test]
+fn north_polar_laea_accepts_south_axes_with_meridians() {
+    let wkt = r#"PROJCRS["WGS 84 / NSIDC EASE-Grid 2.0 North",
+        BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]]],
+        CONVERSION["US NSIDC EASE-Grid 2.0 North",METHOD["Lambert Azimuthal Equal Area"],
+            PARAMETER["Latitude of natural origin",90],PARAMETER["Longitude of natural origin",0],
+            PARAMETER["False easting",0],PARAMETER["False northing",0]],
+        CS[Cartesian,2],
+        AXIS["easting (X)",south,MERIDIAN[90,ANGLEUNIT["degree",0.0174532925199433]],ORDER[1],LENGTHUNIT["metre",1]],
+        AXIS["northing (Y)",south,MERIDIAN[180,ANGLEUNIT["degree",0.0174532925199433]],ORDER[2],LENGTHUNIT["metre",1]],
+        ID["EPSG",6931]]"#;
+    CrsModel::from_wkt(wkt).unwrap();
+}
+
+#[test]
+fn idless_north_polar_stereographic_accepts_south_axes_with_meridians() {
+    let wkt = r#"PROJCRS["unknown",
+        BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]]],
+        CONVERSION["unknown",METHOD["Polar Stereographic (variant B)"],
+            PARAMETER["Latitude of standard parallel",70],PARAMETER["Longitude of origin",-45],
+            PARAMETER["False easting",0],PARAMETER["False northing",0]],
+        CS[Cartesian,2],
+        AXIS["(E)",south,MERIDIAN[90,ANGLEUNIT["degree",0.0174532925199433]],ORDER[1],LENGTHUNIT["metre",1]],
+        AXIS["(N)",south,MERIDIAN[180,ANGLEUNIT["degree",0.0174532925199433]],ORDER[2],LENGTHUNIT["metre",1]]]"#;
+    assert_eq!(DeclaredCrs::from_wkt(wkt).unwrap().epsg, None);
+}
