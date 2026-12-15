@@ -93,11 +93,12 @@ impl LonDomain {
         }
         match *self {
             Self::Global { west, east, px } => {
-                // Pixel-centred grids can overhang the conventional antimeridian by half a cell.
-                if lon > east && lon <= east + px && (east - 180.0).abs() <= 0.5 * px {
+                // Clamp only the half-cell between a pixel-centred edge and ±180°.
+                // Longitudes beyond the antimeridian belong to the next world copy.
+                if lon > east && lon <= 180.0 && 180.0 - east <= 0.5 * px {
                     return east - 1e-9;
                 }
-                if lon < west && lon >= west - px && (west + 180.0).abs() <= 0.5 * px {
+                if lon < west && lon >= -180.0 && west + 180.0 <= 0.5 * px {
                     return west + 1e-9;
                 }
                 if lon < west || lon >= east {
