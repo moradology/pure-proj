@@ -263,16 +263,16 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         src.sample_lobe_bounds(&mut acc, [x0, y0, x1, y1], project);
 
         // The nearest point to the pole can lie between edge samples.
-        if let Some((px, py)) = src.projection().polar_center() {
+        if let Some((px, py, _)) = src.projection().polar_origin() {
             acc.push_point(project(px.clamp(x0, x1), py.clamp(y0, y1)));
         }
 
         // Polar parallels are circular arcs with extrema a quarter turn apart.
         if src.is_geographic()
-            && let Projection::PolarStereographic(ps) = dst.projection()
+            && let Some((_, _, lon0)) = dst.projection().polar_origin()
         {
             for quadrant in 0..4 {
-                let lon = ps.lon0.to_degrees() + f64::from(quadrant) * 90.0;
+                let lon = lon0.to_degrees() + f64::from(quadrant) * 90.0;
                 if (lon - x0).rem_euclid(360.0) <= w {
                     acc.push_point(project(lon, y0));
                     acc.push_point(project(lon, y1));

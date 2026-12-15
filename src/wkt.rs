@@ -1659,7 +1659,7 @@ fn classify_projection_method(name: &str) -> Option<ExpectedMethod> {
         || norm.contains("plate carree")
     {
         Some(ExpectedMethod::Equirectangular)
-    } else if norm.contains("krovak") {
+    } else if norm.contains("krovak") && !norm.contains("modified") {
         Some(ExpectedMethod::Krovak)
     } else if norm.contains("geostationary") {
         Some(ExpectedMethod::Geostationary)
@@ -1921,6 +1921,15 @@ impl<'a> WktNode<'a> {
             }
         }
         last
+    }
+
+    fn projection_method_name(&self) -> PResult<Option<String>> {
+        if let Some(code @ (1042 | 1043)) = self.epsg_code() {
+            return Err(WktParseError::Invalid(format!(
+                "unsupported Krovak Modified method (EPSG:{code})"
+            )));
+        }
+        Ok(self.first_str().map(str::to_owned))
     }
 
     fn epsg_code(&self) -> Option<u16> {
@@ -2833,10 +2842,8 @@ impl DeclaredCrs {
             .unwrap_or(LinearUnit::METRE);
 
         // WKT1: direct PROJECTION[...] and PARAMETER[...] children of PROJCS.
-        if let Some(p) = root.find_child(&["PROJECTION"])
-            && let Some(name) = p.first_str()
-        {
-            proj.method = Some(name.to_string());
+        if let Some(p) = root.find_child(&["PROJECTION"]) {
+            proj.method = p.projection_method_name()?;
         }
         for child in root.children() {
             if child.keyword.eq_ignore_ascii_case("PARAMETER") {
@@ -2852,10 +2859,8 @@ impl DeclaredCrs {
 
         // WKT2: CONVERSION[..., METHOD[...], PARAMETER[...], ...]
         if let Some(conv) = root.find_child(&["CONVERSION"]) {
-            if let Some(method) = conv.find_child(&["METHOD"])
-                && let Some(name) = method.first_str()
-            {
-                proj.method = Some(name.to_string());
+            if let Some(method) = conv.find_child(&["METHOD"]) {
+                proj.method = method.projection_method_name()?;
             }
             for child in conv.children() {
                 if child.keyword.eq_ignore_ascii_case("PARAMETER") {
