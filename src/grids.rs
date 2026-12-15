@@ -401,6 +401,8 @@ impl<const K: usize> Grid<K> {
 
     /// Samples from the finest covering grid with valid nodes, and that grid's lattice.
     fn sample(&self, lon: f64, lat: f64) -> Option<([f64; K], &GridLattice)> {
+        #[cfg(test)]
+        tests::SAMPLE_CALLS.with(|count| count.set(count.get() + 1));
         self.subgrids
             .iter()
             .find_map(|g| g.sample_own(lon, lat).map(|v| (v, &g.lat)))
@@ -580,21 +582,26 @@ impl ShiftGrid {
         mut lon: f64,
         mut lat: f64,
     ) -> Option<(f64, f64)> {
+        let mut sample = self.grid.sample(lon, lat)?;
         for _ in 0..Self::MAX_INVERSE_ITERS {
-            let ([dlon, dlat], lattice) = self.grid.sample(lon, lat)?;
+            let ([dlon, dlat], lattice) = sample;
             // A candidate some grid covers is kept as is, so iterates can cross from a child
             // into its parent; only uncovered candidates are pulled back into the last grid.
             let (clon, clat) = (lon_deg - dlon, lat_deg - dlat);
-            let (nlon, nlat) = if self.grid.sample(clon, clat).is_some() {
+            let (nlon, nlat) = if let Some(candidate) = self.grid.sample(clon, clat) {
+                sample = candidate;
                 (clon, clat)
             } else {
-                lattice.clamp(clon, clat)
+                let (x, y) = lattice.clamp(clon, clat);
+                sample = self.grid.sample(x, y)?;
+                (x, y)
             };
             let done = (nlon - lon).abs() <= Self::INVERSE_TOL_DEG
                 && (nlat - lat).abs() <= Self::INVERSE_TOL_DEG;
             (lon, lat) = (nlon, nlat);
             if done {
-                let (fl, ft) = self.forward(lon, lat)?;
+                let ([dx, dy], _) = sample;
+                let (fl, ft) = (lon + dx, lat + dy);
                 let ok = (fl - lon_deg).abs() <= Self::INVERSE_CHECK_DEG
                     && (ft - lat_deg).abs() <= Self::INVERSE_CHECK_DEG;
                 return ok.then_some((lon, lat));
@@ -615,9 +622,7 @@ impl ShiftGrid {
         if !lon_deg.is_finite() || !lat_deg.is_finite() {
             return None;
         }
-        if self.grid.sample(lon_deg, lat_deg).is_some()
-            && let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, lon_deg, lat_deg)
-        {
+        if let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, lon_deg, lat_deg) {
             return Some(res);
         }
         let mut seeds: Vec<(f64, (f64, f64))> = self

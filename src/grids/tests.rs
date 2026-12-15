@@ -167,6 +167,7 @@ fn inverse_rejects_non_convergence() {
     let dlon: Vec<f64> = (0..16).map(|i| f64::from(i % 4)).collect();
     let g = shift_grid(0.0, 3.0, 1.0, 1.0, 4, 4, true, dlon, vec![0.0; 16]).unwrap();
     assert_eq!(g.forward(1.0, 1.0), Some((2.0, 1.0)));
+    assert_eq!(g.inverse(2.0, 1.0), g.uncached_inverse(2.0, 1.0));
     assert!(g.inverse(2.0, 1.0).is_none());
 }
 
@@ -610,6 +611,157 @@ fn inverse_seeds_disjoint_subgrid_edge_targets() {
 
     let (tx, ty) = combined.forward(-154.0, 20.0).unwrap();
     assert!(combined.sample(tx, ty).is_none());
+    assert_eq!(combined.inverse(tx, ty), combined.uncached_inverse(tx, ty));
     let (bl, bt) = combined.inverse(tx, ty).unwrap();
     assert!((bl - (-154.0)).abs() < 1e-10 && (bt - 20.0).abs() < 1e-10);
+}
+
+thread_local! {
+    pub(super) static SAMPLE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Original fixed-point loop and seed selection, independent of sample reuse.
+impl ShiftGrid {
+    fn uncached_from_seed(
+        &self,
+        lon_deg: f64,
+        lat_deg: f64,
+        mut lon: f64,
+        mut lat: f64,
+    ) -> Option<(f64, f64)> {
+        for _ in 0..Self::MAX_INVERSE_ITERS {
+            let ([dlon, dlat], lattice) = self.grid.sample(lon, lat)?;
+            // A candidate some grid covers is kept as is, so iterates can cross from a child
+            // into its parent; only uncovered candidates are pulled back into the last grid.
+            let (clon, clat) = (lon_deg - dlon, lat_deg - dlat);
+            let (nlon, nlat) = if self.grid.sample(clon, clat).is_some() {
+                (clon, clat)
+            } else {
+                lattice.clamp(clon, clat)
+            };
+            let done = (nlon - lon).abs() <= Self::INVERSE_TOL_DEG
+                && (nlat - lat).abs() <= Self::INVERSE_TOL_DEG;
+            (lon, lat) = (nlon, nlat);
+            if done {
+                let (fl, ft) = self.forward(lon, lat)?;
+                let ok = (fl - lon_deg).abs() <= Self::INVERSE_CHECK_DEG
+                    && (ft - lat_deg).abs() <= Self::INVERSE_CHECK_DEG;
+                return ok.then_some((lon, lat));
+            }
+        }
+        None
+    }
+
+    fn uncached_inverse(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() {
+            return None;
+        }
+        if self.grid.sample(lon_deg, lat_deg).is_some()
+            && let Some(res) = self.uncached_from_seed(lon_deg, lat_deg, lon_deg, lat_deg)
+        {
+            return Some(res);
+        }
+        let mut seeds: Vec<(f64, (f64, f64))> = self
+            .grid
+            .subgrids
+            .iter()
+            .chain(std::iter::once(&self.grid))
+            .filter_map(|g| {
+                let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
+                g.sample_own(clon, clat)?;
+                let dl = clon - lon_deg;
+                let dt = clat - lat_deg;
+                Some((dl * dl + dt * dt, (clon, clat)))
+            })
+            .collect();
+        seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, (slon, slat)) in seeds {
+            if let Some(res) = self.uncached_from_seed(lon_deg, lat_deg, slon, slat) {
+                return Some(res);
+            }
+        }
+        None
+    }
+}
+
+#[test]
+fn inverse_samples_once_per_candidate() {
+    // The step shrinks from 1e-5 to 1e-10 to roughly 1e-15 degrees.
+    let g = shift_grid(
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        2,
+        2,
+        true,
+        vec![0.0, 1e-5, 0.0, 1e-5],
+        vec![0.0; 4],
+    )
+    .unwrap();
+    SAMPLE_CALLS.set(0);
+    let expected = g.uncached_inverse(1.0, 0.5).unwrap();
+    assert_eq!(SAMPLE_CALLS.replace(0), 8);
+    assert_eq!(g.inverse(1.0, 0.5), Some(expected));
+    assert_eq!(SAMPLE_CALLS.get(), 4); // seed plus three candidates
+}
+
+#[test]
+fn inverse_matches_uncached_bit_for_bit() {
+    let check = |g: &ShiftGrid, lon, lat| {
+        let bits = |(x, y): (f64, f64)| (x.to_bits(), y.to_bits());
+        assert_eq!(
+            g.inverse(lon, lat).map(bits),
+            g.uncached_inverse(lon, lat).map(bits),
+            "{g:?} target ({lon}, {lat})"
+        );
+    };
+    let fine = flat(1.5, 2.0, 0.125, 5, 5, (0.002, -0.001));
+    let child = flat(1.0, 2.5, 0.25, 7, 7, (0.001, 0.0))
+        .with_subgrids([fine])
+        .unwrap();
+    let nested = grid(0.0, 3.0, 1.0, true).with_subgrids([child]).unwrap();
+    // At x = 2.0005 the first step can enter a hole that clamping cannot fix.
+    let mut offsets = vec![0.001; 16];
+    offsets[5] = f64::NAN;
+    let holed = shift_grid(0.0, 3.0, 1.0, 1.0, 4, 4, true, offsets, vec![0.0; 16]).unwrap();
+    for g in [
+        holed,
+        grid(0.0, 3.0, 1.0, true),
+        grid(-0.5, 3.5, 1.0, false),
+        nested,
+    ] {
+        // Probe both sides of each edge, including targets shifted beyond coverage.
+        for wrap in [-360.0, 0.0, 360.0] {
+            for i in 0..=6 {
+                for j in 0..=6 {
+                    for delta in [-0.0005, 0.0, 0.0005] {
+                        let lon = wrap + 0.5 * f64::from(i) + delta;
+                        let lat = 0.5 * f64::from(j) - delta;
+                        check(&g, lon, lat);
+                        if let Some((x, y)) = g.forward(lon, lat) {
+                            check(&g, x, y);
+                        }
+                    }
+                }
+            }
+        }
+        check(&g, 90.0, -40.0);
+        check(&g, f64::NAN, 0.0);
+    }
+    let periodic = shift_grid(
+        0.0,
+        1.0,
+        90.0,
+        1.0,
+        4,
+        2,
+        true,
+        [0.01, 0.02, 0.03, 0.04].repeat(2),
+        vec![0.0; 8],
+    )
+    .unwrap();
+    for lon in [-360.0, -0.001, 0.0, 360.0, 720.001] {
+        check(&periodic, lon, 0.5);
+    }
 }
