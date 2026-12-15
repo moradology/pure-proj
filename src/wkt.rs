@@ -1812,7 +1812,7 @@ impl<'a> WktNode<'a> {
             .filter(|v| v.is_finite())
     }
 
-    fn children(&self) -> impl Iterator<Item = &WktNode<'a>> {
+    fn children(&self) -> impl Iterator<Item = &WktNode<'a>> + Clone {
         self.args.iter().filter_map(|a| match a {
             WktArg::Node(n) => Some(n),
             _ => None,
@@ -1824,9 +1824,17 @@ impl<'a> WktNode<'a> {
             .find(|n| keywords.iter().any(|kw| n.keyword.eq_ignore_ascii_case(kw)))
     }
 
+    fn axis_direction(&self) -> PResult<&str> {
+        match self.args.get(1) {
+            Some(WktArg::Atom(s)) => Ok(*s),
+            Some(WktArg::Str(s)) => Ok(s.trim()),
+            _ => Err("missing AXIS direction".to_string().into()),
+        }
+    }
+
     // The model normalizes east/north order but has no general axis sign transform.
     // Check before discarding AXIS nodes, including on authority-backed paths.
-    fn validate_axes(&self, epsg: Option<u32>) -> PResult<()> {
+    fn validate_axes(&self, epsg: Option<u32>, proj: &DeclaredProjection) -> PResult<()> {
         let mut axes = self
             .children()
             .filter(|c| c.keyword.eq_ignore_ascii_case("AXIS"))
@@ -1836,16 +1844,39 @@ impl<'a> WktNode<'a> {
         }
         let model = epsg.and_then(|code| CrsModel::from_epsg(code).ok());
         let projection = model.as_ref().map(CrsModel::projection);
+        // GDAL WKT1 omits the meridians distinguishing the two southward
+        // axes at the north pole. South-polar NORTH axes already pass below.
+        let north_polar = match projection {
+            Some(Projection::PolarStereographic(p)) => !p.south,
+            Some(Projection::Laea(p)) => p.pole == 1,
+            None => match proj.method.as_deref().and_then(classify_projection_method) {
+                Some(ExpectedMethod::PolarStereographic) => {
+                    proj.lat0_deg.is_some_and(|lat| lat > 0.0)
+                }
+                Some(ExpectedMethod::Laea) => {
+                    proj.lat0_deg.is_some_and(|lat| (lat - 90.0).abs() < 1e-10)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        let polar_pair = north_polar
+            && self.keyword.eq_ignore_ascii_case("PROJCS")
+            && axes
+                .clone()
+                .take(2)
+                .map(|axis| {
+                    axis.axis_direction()
+                        .is_ok_and(|d| d.eq_ignore_ascii_case("south"))
+                })
+                .eq([true, true]);
         for (i, axis) in axes.enumerate() {
-            let direction = match axis.args.get(1) {
-                Some(WktArg::Atom(s)) => *s,
-                Some(WktArg::Str(s)) => s.trim(),
-                _ => return Err("missing AXIS direction".to_string().into()),
-            };
+            let direction = axis.axis_direction()?;
             let south = direction.eq_ignore_ascii_case("south");
             let west = direction.eq_ignore_ascii_case("west");
             let supported = match projection {
                 // Polar axes can both point south along different meridians.
+                _ if polar_pair && i < 2 => true,
                 _ if south && axis.find_child(&["MERIDIAN"]).is_some() => true,
                 // Native Krovak computes southing first, westing second.
                 Some(Projection::Krovak(k)) if !k.east_north => {
@@ -2661,7 +2692,6 @@ impl DeclaredCrs {
         if !is_proj && !is_geog {
             return Ok(claims.into_declared());
         }
-        root.validate_axes(claims.epsg)?;
         let mut proj = DeclaredProjection::default();
 
         // Geographic node: the root itself (GEOGCS/GEOGCRS) or nested GEOGCS/BASEGEOGCRS.
@@ -2775,6 +2805,7 @@ impl DeclaredCrs {
         }
 
         if !is_proj {
+            root.validate_axes(claims.epsg, &proj)?;
             claims.kind = DeclaredKind::Geographic;
             return Ok(claims.into_declared());
         }
@@ -2838,6 +2869,8 @@ impl DeclaredCrs {
                 }
             }
         }
+
+        root.validate_axes(claims.epsg, &proj)?;
 
         // Geostationary sweep axis from the WKT2 method name, WKT1 EXTENSION["PROJ4", ...], or
         // the ESRI Option parameter.

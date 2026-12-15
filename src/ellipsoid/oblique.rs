@@ -755,18 +755,13 @@ impl Krovak {
         let rho =
             self.rho0 * ((std::f64::consts::FRAC_PI_4 + 0.5 * self.s0).tan() / tan_s).powf(self.n);
         let (sin_eps, cos_eps) = eps.sin_cos();
-        let xs = rho * cos_eps;
-        let yw = rho * sin_eps;
+        // Apply offsets before axis ordering: southing carries FN, westing FE.
+        let south = self.false_northing + rho * cos_eps / self.unit;
+        let west = self.false_easting + rho * sin_eps / self.unit;
         if self.east_north {
-            (
-                -self.false_easting - yw / self.unit,
-                -self.false_northing - xs / self.unit,
-            )
+            (-west, -south)
         } else {
-            (
-                self.false_easting + xs / self.unit,
-                self.false_northing + yw / self.unit,
-            )
+            (south, west)
         }
     }
 
@@ -779,17 +774,9 @@ impl Krovak {
         if !x.is_finite() || !y.is_finite() {
             return (f64::NAN, f64::NAN);
         }
-        let (xs, yw) = if self.east_north {
-            (
-                (-y - self.false_northing) * self.unit,
-                (-x - self.false_easting) * self.unit,
-            )
-        } else {
-            (
-                (x - self.false_easting) * self.unit,
-                (y - self.false_northing) * self.unit,
-            )
-        };
+        let (south, west) = if self.east_north { (-y, -x) } else { (x, y) };
+        let xs = (south - self.false_northing) * self.unit;
+        let yw = (west - self.false_easting) * self.unit;
         let rho = xs.hypot(yw);
         if rho <= 0.0 || !rho.is_finite() {
             return (f64::NAN, f64::NAN);

@@ -1701,3 +1701,37 @@ fn crs_model_bit_eq_semantics() {
     assert!(g1_h_pos.bit_eq(&g1_h_pos));
     assert!(!g1_h_pos.bit_eq(&g1_h_neg));
 }
+
+#[test]
+fn cea_bounds_include_both_sides_of_longitude_cut() {
+    let cea = CrsModel::from_epsg(6933).unwrap();
+    let wgs = CrsModel::WGS84;
+    let t = wgs.transformer_to(&cea);
+    let b = t.bounds(Bounds::new(170., 0., 191., 10.)).unwrap();
+    assert_eq!(b.max_x, t.point(180., 0.).unwrap().0);
+    assert_eq!(b.min_x, t.point(-180., 0.).unwrap().0);
+
+    // Merely touching the cut must not include the opposite side.
+    for (west, east) in [(170., 180.), (-180., -170.)] {
+        let b = t.bounds(Bounds::new(west, 0., east, 10.)).unwrap();
+        assert_eq!(b.min_x, t.point(west, 0.).unwrap().0);
+        assert_eq!(b.max_x, t.point(east, 0.).unwrap().0);
+    }
+}
+
+#[test]
+fn polar_bounds_include_closest_point_to_pole() {
+    for code in [3413, 6931] {
+        let polar = CrsModel::from_epsg(code).unwrap();
+        let wgs = CrsModel::WGS84;
+        let t = polar.transformer_to(&wgs);
+        let north = t.point(0., 10_000.).unwrap().1;
+        let b = t
+            .bounds(Bounds::new(-1_000_000., 10_000., 2_100_000., 200_000.))
+            .unwrap();
+        assert!((b.max_y - north).abs() < 1e-10, "{code}: {b:?} vs {north}");
+        let affine = Affine2D::from_gdal([-1_000_000., 1000., 0., 200_000., 0., -1000.]);
+        let raster = polar.wgs84_bounds_affine(&affine, 3100, 190);
+        assert!((raster.north - north).abs() < 1e-10, "{code}: {raster:?}");
+    }
+}

@@ -2109,3 +2109,76 @@ fn idless_north_polar_stereographic_accepts_south_axes_with_meridians() {
         AXIS["(N)",south,MERIDIAN[180,ANGLEUNIT["degree",0.0174532925199433]],ORDER[2],LENGTHUNIT["metre",1]]]"#;
     assert_eq!(DeclaredCrs::from_wkt(wkt).unwrap().epsg, None);
 }
+
+#[test]
+fn gdal_polar_wkt1_axes() {
+    // GDAL 3.12.2 WKT1 exports share the same geographic CRS.
+    let geog = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]]"#;
+    for (code, wkt) in [
+        (
+            3413,
+            format!(
+                r#"PROJCS["WGS 84 / NSIDC Sea Ice Polar Stereographic North",{geog},PROJECTION["Polar_Stereographic"],PARAMETER["latitude_of_origin",70],PARAMETER["central_meridian",-45],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",SOUTH],AXIS["Northing",SOUTH],AUTHORITY["EPSG","3413"]]"#
+            ),
+        ),
+        (
+            32661,
+            format!(
+                r#"PROJCS["WGS 84 / UPS North (N,E)",{geog},PROJECTION["Polar_Stereographic"],PARAMETER["latitude_of_origin",90],PARAMETER["central_meridian",0],PARAMETER["scale_factor",0.994],PARAMETER["false_easting",2000000],PARAMETER["false_northing",2000000],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Northing",SOUTH],AXIS["Easting",SOUTH],AUTHORITY["EPSG","32661"]]"#
+            ),
+        ),
+        (
+            5041,
+            format!(
+                r#"PROJCS["WGS 84 / UPS North (E,N)",{geog},PROJECTION["Polar_Stereographic"],PARAMETER["latitude_of_origin",90],PARAMETER["central_meridian",0],PARAMETER["scale_factor",0.994],PARAMETER["false_easting",2000000],PARAMETER["false_northing",2000000],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",SOUTH],AXIS["Northing",SOUTH],AUTHORITY["EPSG","5041"]]"#
+            ),
+        ),
+        (
+            6931,
+            format!(
+                r#"PROJCS["WGS 84 / NSIDC EASE-Grid 2.0 North",{geog},PROJECTION["Lambert_Azimuthal_Equal_Area"],PARAMETER["latitude_of_center",90],PARAMETER["longitude_of_center",0],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",SOUTH],AXIS["Northing",SOUTH],AUTHORITY["EPSG","6931"]]"#
+            ),
+        ),
+        (
+            6932,
+            format!(
+                r#"PROJCS["WGS 84 / NSIDC EASE-Grid 2.0 South",{geog},PROJECTION["Lambert_Azimuthal_Equal_Area"],PARAMETER["latitude_of_center",-90],PARAMETER["longitude_of_center",0],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",NORTH],AXIS["Northing",NORTH],AUTHORITY["EPSG","6932"]]"#
+            ),
+        ),
+    ] {
+        let (_, authority) = CrsModel::from_wkt(&wkt).unwrap();
+        assert_eq!(authority, Some(code));
+        let xy = wkt.replace("Easting", "X").replace("Northing", "Y");
+        CrsModel::from_wkt(&xy).unwrap();
+        let idless = xy.replace(&format!(r#",AUTHORITY["EPSG","{code}"]"#), "");
+        DeclaredCrs::from_wkt(&idless).unwrap();
+    }
+}
+
+#[test]
+fn wkt1_rejects_inverted_axes_outside_polar_pair() {
+    for code in [32631, 5514, 3035] {
+        let wkt = format!(
+            r#"PROJCS["inverted",AXIS["X",SOUTH],AXIS["Y",WEST],AUTHORITY["EPSG","{code}"]]"#
+        );
+        let err = CrsModel::from_wkt(&wkt).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unsupported AXIS direction 'SOUTH'"),
+            "{err}"
+        );
+    }
+
+    for (method, lat, second) in [
+        ("Transverse_Mercator", 0, "WEST"),
+        ("Krovak", 49, "WEST"),
+        ("Lambert_Azimuthal_Equal_Area", 52, "SOUTH"),
+        ("Polar_Stereographic", 70, "EAST"),
+    ] {
+        let wkt = format!(
+            r#"PROJCS["custom",PROJECTION["{method}"],PARAMETER["latitude_of_origin",{lat}],UNIT["metre",1],AXIS["X",SOUTH],AXIS["Y",{second}]]"#
+        );
+        let err = DeclaredCrs::from_wkt(&wkt).unwrap_err();
+        assert!(err.to_string().contains("unsupported AXIS"), "{err}");
+    }
+}

@@ -262,6 +262,11 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         let project = |x, y| self.point(x, y).ok();
         src.sample_lobe_bounds(&mut acc, [x0, y0, x1, y1], project);
 
+        // The nearest point to the pole can lie between edge samples.
+        if let Some((px, py)) = src.projection().polar_center() {
+            acc.push_point(project(px.clamp(x0, x1), py.clamp(y0, y1)));
+        }
+
         // Polar parallels are circular arcs with extrema a quarter turn apart.
         if src.is_geographic()
             && let Projection::PolarStereographic(ps) = dst.projection()
@@ -275,23 +280,31 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             }
         }
 
-        if src.is_geographic()
-            && let Projection::Mollweide(m) = dst.projection()
-        {
-            let lat = 0.0_f64.clamp(y0, y1);
-            acc.push_point(self.point(x0, lat).ok());
-            acc.push_point(self.point(x1, lat).ok());
-            // First copy of the cut at or east of the west edge. At the cut the
-            // two limiting eastings are symmetric about false easting.
-            let cut = x0 + (m.lon0.to_degrees() + 180.0 - x0).rem_euclid(360.0);
-            if cut <= x1 {
-                let (x, y) = m.forward(m.lon0 + std::f64::consts::PI, lat.to_radians());
-                let radius = (x - m.false_easting).abs();
-                if cut < x1 {
-                    acc.push_point(Some((m.false_easting - radius, y)));
+        if src.is_geographic() {
+            // Mollweide is widest nearest the equator. CEA has constant width.
+            let cut_origin = match dst.projection() {
+                Projection::Mollweide(m) => Some((m.lon0, m.false_easting)),
+                Projection::CylindricalEqualArea(p) if self.same_datum => {
+                    Some((p.lon0, p.false_easting))
                 }
-                if cut > x0 || cut + 360.0 <= x1 {
-                    acc.push_point(Some((m.false_easting + radius, y)));
+                _ => None,
+            };
+            if let Some((lon0, fe)) = cut_origin {
+                let lat = 0.0_f64.clamp(y0, y1);
+                acc.push_point(project(x0, lat));
+                acc.push_point(project(x1, lat));
+                // First copy of the cut at or east of the west edge. At the cut the
+                // two limiting eastings are symmetric about false easting.
+                let cut = x0 + (lon0.to_degrees() + 180.0 - x0).rem_euclid(360.0);
+                if cut <= x1 {
+                    let (x, y) = dst.projection().forward_deg(lon0.to_degrees() + 180.0, lat);
+                    let radius = (x - fe).abs();
+                    if cut < x1 {
+                        acc.push_point(Some((fe - radius, y)));
+                    }
+                    if cut > x0 || cut + 360.0 <= x1 {
+                        acc.push_point(Some((fe + radius, y)));
+                    }
                 }
             }
         }
