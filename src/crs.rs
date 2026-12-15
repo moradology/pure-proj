@@ -329,11 +329,11 @@ macro_rules! match_proj_linear {
 }
 
 impl Projection {
-    /// Centre of projections whose latitude depends only on radius from the pole.
-    pub(crate) fn polar_center(&self) -> Option<(f64, f64)> {
+    /// Projected pole (x, y) and central meridian (radians) for circular polar parallels.
+    pub(crate) fn polar_origin(&self) -> Option<(f64, f64, f64)> {
         match self {
-            Self::PolarStereographic(p) => Some((p.false_easting(), p.false_northing())),
-            Self::Laea(p) if p.pole != 0 => Some((p.false_easting(), p.false_northing())),
+            Self::PolarStereographic(p) => Some((p.false_easting(), p.false_northing(), p.lon0)),
+            Self::Laea(p) if p.pole != 0 => Some((p.false_easting(), p.false_northing(), p.lon0)),
             _ => None,
         }
     }
@@ -1331,7 +1331,7 @@ impl CrsModel {
         let mut acc = GeoBoundsAcc::new();
         acc.walk_edges(w, h, steps, sample_pt);
 
-        if let Some((px, py)) = self.proj.polar_center() {
+        if let Some((px, py, _)) = self.proj.polar_origin() {
             // Latitude is monotonic in distance from the projected pole. Its nearest
             // point on a rotated or sheared edge can fall between regular samples.
             let a = pixel_to_crs.forward(0.0, 0.0);
