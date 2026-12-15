@@ -1824,6 +1824,48 @@ impl<'a> WktNode<'a> {
             .find(|n| keywords.iter().any(|kw| n.keyword.eq_ignore_ascii_case(kw)))
     }
 
+    // The model normalizes east/north order but has no general axis sign transform.
+    // Check before discarding AXIS nodes, including on authority-backed paths.
+    fn validate_axes(&self, epsg: Option<u32>) -> PResult<()> {
+        let mut axes = self
+            .children()
+            .filter(|c| c.keyword.eq_ignore_ascii_case("AXIS"))
+            .peekable();
+        if axes.peek().is_none() {
+            return Ok(());
+        }
+        let model = epsg.and_then(|code| CrsModel::from_epsg(code).ok());
+        let projection = model.as_ref().map(CrsModel::projection);
+        for (i, axis) in axes.enumerate() {
+            let direction = match axis.args.get(1) {
+                Some(WktArg::Atom(s)) => *s,
+                Some(WktArg::Str(s)) => s.trim(),
+                _ => return Err("missing AXIS direction".to_string().into()),
+            };
+            let south = direction.eq_ignore_ascii_case("south");
+            let west = direction.eq_ignore_ascii_case("west");
+            let supported = match projection {
+                // Native Krovak computes southing first, westing second.
+                Some(Projection::Krovak(k)) if !k.east_north => {
+                    (i == 0 && south) || (i == 1 && west)
+                }
+                // Polar axes can both point south along different meridians.
+                Some(Projection::PolarStereographic(_)) if south => {
+                    axis.find_child(&["MERIDIAN"]).is_some()
+                }
+                _ => !west && !south,
+            };
+            if !supported {
+                return Err(format!(
+                    "unsupported AXIS direction '{direction}' at position {}",
+                    i + 1
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     fn authority_code(&self, authority: &str, exclude_inner: bool) -> Option<u16> {
         let mut last = None;
         for child in self.children() {
@@ -1933,6 +1975,9 @@ fn parse_proj4_extension(root: &WktNode<'_>) -> Result<Proj4ExtensionHints, Stri
                 continue;
             };
             match key {
+                "axis" if val.contains(['w', 's']) => {
+                    return Err(format!("unsupported +axis={val} in PROJ4 extension"));
+                }
                 "proj" => {
                     if hints.proj.as_deref().is_some_and(|prev| prev != val) {
                         return Err(
@@ -2618,6 +2663,7 @@ impl DeclaredCrs {
         if !is_proj && !is_geog {
             return Ok(claims.into_declared());
         }
+        root.validate_axes(claims.epsg)?;
         let mut proj = DeclaredProjection::default();
 
         // Geographic node: the root itself (GEOGCS/GEOGCRS) or nested GEOGCS/BASEGEOGCRS.

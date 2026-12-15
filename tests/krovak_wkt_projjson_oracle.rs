@@ -60,8 +60,14 @@ fn build_krovak_wkt2(
             4156,
         )
     };
+    // Keep orientation consistent with the authentic fixtures so the sweep
+    // varies only the intended numeric parameter.
+    let (method, method_id, x, y) = match code {
+        5513 | 2065 => ("Krovak", 9819, "south", "west"),
+        _ => ("Krovak (North Orientated)", 1041, "east", "north"),
+    };
     format!(
-        r#"PROJCRS["S-JTSK / Krovak",BASEGEOGCRS["{geog_name}",DATUM["{datum_name}",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],PRIMEM["{pm_name}",{pm_val},ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",{geog_epsg}]],CONVERSION["Krovak",METHOD["Krovak (North Orientated)",ID["EPSG",1041]],PARAMETER["Latitude of projection centre",{lat0},ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8811]],PARAMETER["Longitude of origin",{lon0},ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8833]],PARAMETER["Co-latitude of cone axis",30.2881397527778,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",1036]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8818]],PARAMETER["Scale factor on pseudo standard parallel",{k0},SCALEUNIT["unity",1],ID["EPSG",8819]],PARAMETER["False easting",{fe},LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",{fn_},LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["easting (X)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["northing (Y)",north,ORDER[2],LENGTHUNIT["metre",1]],ID["EPSG",{code}]]"#
+        r#"PROJCRS["S-JTSK / Krovak",BASEGEOGCRS["{geog_name}",DATUM["{datum_name}",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],PRIMEM["{pm_name}",{pm_val},ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",{geog_epsg}]],CONVERSION["Krovak",METHOD["{method}",ID["EPSG",{method_id}]],PARAMETER["Latitude of projection centre",{lat0},ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8811]],PARAMETER["Longitude of origin",{lon0},ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8833]],PARAMETER["Co-latitude of cone axis",30.2881397527778,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",1036]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8818]],PARAMETER["Scale factor on pseudo standard parallel",{k0},SCALEUNIT["unity",1],ID["EPSG",8819]],PARAMETER["False easting",{fe},LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",{fn_},LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["{x}ing (X)",{x},ORDER[1],LENGTHUNIT["metre",1]],AXIS["{y}ing (Y)",{y},ORDER[2],LENGTHUNIT["metre",1]],ID["EPSG",{code}]]"#
     )
 }
 

@@ -2003,3 +2003,81 @@ fn declared_crs_eq_ignores_hidden_angular_unit_ulp_noise() {
     let b = DeclaredCrs::from_wkt(wkt_b).unwrap();
     assert_eq!(a, b);
 }
+
+#[test]
+fn wkt_horizontal_axis_directions() {
+    let projected = |method: &str, a: &str, b: &str| {
+        let height = if method.starts_with("Geostationary") {
+            r#",PARAMETER["Satellite Height",35785831]"#
+        } else {
+            ""
+        };
+        format!(
+            r#"PROJCRS["unknown",BASEGEOGCRS["unknown",DATUM["Unknown based on WGS 84 ellipsoid",ELLIPSOID["WGS 84",6378137,298.257223563]]],
+        CONVERSION["unknown",METHOD["{method}"]{height}],CS[Cartesian,2],
+        AXIS["X",{a},ORDER[1],LENGTHUNIT["metre",1]],AXIS["Y",{b},ORDER[2],LENGTHUNIT["metre",1]]]"#
+        )
+    };
+    for (a, b) in [("east", "north"), ("north", "east")] {
+        let (model, _) = CrsModel::from_wkt(&projected("Mollweide", a, b)).unwrap();
+        let (x, y) = model.projection().forward_deg(1.0, 2.0);
+        assert!((x - 100185.08827080029).abs() < 1e-8 && (y - 247270.49102313418).abs() < 1e-8);
+    }
+    let reject = |wkt: &str| {
+        let err = CrsModel::from_wkt(wkt).unwrap_err();
+        assert!(err.to_string().contains("AXIS"), "{err}");
+    };
+    for (a, b) in [
+        ("west", "south"),
+        ("South", "WEST"),
+        ("west", "north"),
+        ("east", "south"),
+    ] {
+        reject(&projected("Mollweide", a, b));
+    }
+    reject(&projected(
+        "Transverse Mercator (South Orientated)",
+        "west",
+        "south",
+    ));
+    let geos = "Geostationary Satellite (Sweep X)";
+    assert!(CrsModel::from_wkt(&projected(geos, "east", "north")).is_ok());
+    reject(&projected(geos, "west", "south"));
+    reject(
+        r#"PROJCS["World",PROJECTION["Mollweide"],AXIS["X",WEST],AXIS["Y",SOUTH],AUTHORITY["ESRI","54009"]]"#,
+    );
+    reject(r#"GEOGCRS["WGS 84",AXIS["Lon",west],AXIS["Lat",north],ID["EPSG",4326]]"#);
+    for axis in ["wsu", "swu"] {
+        let ext = format!(
+            r#"PROJCS["World",PROJECTION["Mollweide"],EXTENSION["PROJ4","+proj=moll +axis={axis}"]]"#
+        );
+        assert!(
+            CrsModel::from_wkt(&ext)
+                .unwrap_err()
+                .to_string()
+                .contains("+axis")
+        );
+        assert!(CrsModel::from_user_str(&format!("+proj=moll +ellps=WGS84 +axis={axis}")).is_err());
+    }
+}
+
+#[test]
+fn krovak_axes_must_match_the_authority() {
+    let wkt = |code, a: &str, b: &str| {
+        format!(r#"PROJCRS["Krovak",AXIS["X",{a}],AXIS["Y",{b}],ID["EPSG",{code}]]"#)
+    };
+    for (code, a, b) in [
+        (5513, "south", "west"),
+        (2065, "south", "west"),
+        (5514, "east", "north"),
+    ] {
+        assert!(CrsModel::from_wkt(&wkt(code, a, b)).is_ok());
+    }
+    for (code, a, b) in [
+        (5513, "west", "south"),
+        (5513, "east", "north"),
+        (5514, "south", "west"),
+    ] {
+        assert!(CrsModel::from_wkt(&wkt(code, a, b)).is_err());
+    }
+}

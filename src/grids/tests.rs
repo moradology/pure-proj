@@ -765,3 +765,56 @@ fn inverse_matches_uncached_bit_for_bit() {
         check(&periodic, lon, 0.5);
     }
 }
+
+#[test]
+fn inverse_across_nodata_edges() {
+    for (w, h, dx, dy, source) in [
+        (3, 2, 0.001, 0.0, (0.9995, 0.5)),
+        (3, 2, -0.001, 0.0, (1.0005, 0.5)),
+        (2, 3, 0.0, 0.001, (0.5, 0.9995)),
+        (2, 3, 0.0, -0.001, (0.5, 1.0005)),
+        (3, 3, 0.001, 0.001, (0.9995, 0.9995)),
+    ] {
+        let mut lon = vec![dx; w * h];
+        let mut lat = vec![dy; w * h];
+        for i in 0..w * h {
+            if (dx > 0.0 && i % w == 2) || (dx < 0.0 && i % w == 0) {
+                lon[i] = f64::NAN;
+            }
+            if (dy > 0.0 && i / w == 0) || (dy < 0.0 && i / w == 2) {
+                lat[i] = f64::NAN;
+            }
+        }
+        let g = shift_grid(0.0, (h - 1) as f64, 1.0, 1.0, w, h, true, lon, lat).unwrap();
+        let (x, y) = g.forward(source.0, source.1).unwrap();
+        assert!(g.sample(x, y).is_none());
+        let (a, b) = g.inverse(x, y).unwrap();
+        assert!(close((a, b), source));
+        assert!(close(g.forward(a, b).unwrap(), (x, y)));
+        assert_eq!(g.inverse(x + 100.0 * dx, y + 100.0 * dy), None);
+    }
+}
+
+#[test]
+fn inverse_nodata_seed_requires_forward_agreement() {
+    // A varying shift across the valid cell requires more than one correction.
+    let g = shift_grid(
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        3,
+        2,
+        true,
+        [0.002, 0.001, f64::NAN].repeat(2),
+        vec![0.0; 6],
+    )
+    .unwrap();
+    let (x, y) = g.forward(0.9999, 0.5).unwrap();
+    let (lon, lat) = g.inverse(x, y).unwrap();
+    assert!((lon - 0.9999).abs() < 1e-12);
+    assert!(close(g.forward(lon, lat).unwrap(), (x, y)));
+    // Clamping pins the iteration at the north edge, but the forward latitude
+    // cannot reach this target.
+    assert_eq!(g.inverse(x, 1.0001), None);
+}
