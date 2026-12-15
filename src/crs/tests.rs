@@ -269,6 +269,54 @@ fn ferro_and_paris_prime_meridians_are_scoped_to_corresponding_epsg() {
 }
 
 #[test]
+fn lon_domain_wraps_across_both_global_edges() {
+    for width in [360, 2] {
+        let grid = LonDomain::from_bounds(-180.0, 180.0, width);
+        for (lon, expected) in [
+            (-180.5, 179.5),
+            (180.5, -179.5),
+            (181.0, -179.0),
+            (-181.0, 179.0),
+            (180.0, -180.0),
+            (-180.0, -180.0),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(grid.wrap(lon), expected, "width={width}, lon={lon}");
+        }
+        assert!(grid.wrap(f64::NAN).is_nan());
+    }
+
+    let grid = LonDomain::from_bounds(0.0, 360.0, 360);
+    assert_eq!(grid.wrap(-0.5), 359.5);
+    assert_eq!(grid.wrap(360.5), 0.5);
+    assert_eq!(grid.wrap(360.0), 0.0);
+}
+
+#[test]
+fn lon_domain_limits_half_cell_clamping_to_the_antimeridian() {
+    let grid = LonDomain::from_bounds(-180.5, 179.5, 360);
+    assert_eq!(grid.wrap(179.5), -180.5);
+    assert_eq!(grid.wrap(179.75), 179.5 - 1e-9);
+    assert_eq!(grid.wrap(180.5), -179.5);
+    assert_eq!(grid.wrap(-181.0), 179.0);
+
+    let mirrored = LonDomain::from_bounds(-179.5, 180.5, 360);
+    assert_eq!(mirrored.wrap(-179.75), -179.5 + 1e-9);
+    assert_eq!(mirrored.wrap(-180.5), 179.5);
+    assert_eq!(mirrored.wrap(181.0), -179.0);
+
+    // A gap of at most half a pixel still qualifies as global.
+    let short = LonDomain::from_bounds(-179.875, 179.875, 360);
+    assert_eq!(short.wrap(-179.95), -179.875 + 1e-9);
+    assert_eq!(short.wrap(179.95), 179.875 - 1e-9);
+    assert_eq!(
+        LonDomain::from_bounds(-179.5, 179.5, 359),
+        LonDomain::Unwrapped
+    );
+}
+
+#[test]
 fn lon_domain_matches_between_pixel_to_crs_and_crs_to_pixel() {
     // (a) Global 0.25° pixel-centered GFS grid: outer bounds [-180.125, 179.875], width 1440
     let gfs_p2c = Affine2D {
