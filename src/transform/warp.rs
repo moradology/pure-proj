@@ -1,6 +1,6 @@
 //! [`Warp`]: per-row output-pixel → source-pixel coordinate generation for raster reprojection.
 
-use crate::{Affine2D, CrsModel, LonDomain, Transformer};
+use crate::{Affine2D, Bounds, CrsModel, LonDomain, Transformer};
 
 /// A prepared output-grid → source-grid mapping, created by [`Warp::new`].
 ///
@@ -20,6 +20,8 @@ pub struct Warp {
     src_affine: Affine2D,
     /// Longitude wrapping applied to transformed coordinates; `Unwrapped` by default.
     lon_domain: LonDomain,
+    overview: Option<([u32; 2], [u32; 2])>,
+    periodic: Option<(f64, f64)>,
 }
 
 impl Warp {
@@ -78,6 +80,8 @@ impl Warp {
             composed,
             src_affine: *src_affine,
             lon_domain: LonDomain::Unwrapped,
+            overview: None,
+            periodic: None,
         })
     }
 
@@ -109,6 +113,136 @@ impl Warp {
             .destination()
             .lon_domain(&self.src_affine, src_width);
         self
+    }
+
+    /// Use a reduced source level. Pass the **base** pixel-edge affine to
+    /// [`Self::new`], and sizes in [width, height] order. Both axes must
+    /// be nonempty and no larger than the base. Equal sizes are allowed.
+    /// Invert in base pixels before scaling to preserve the half-open far
+    /// edges even when the decimation factor is not representable.
+    /// Any longitude wrapping is also defined against the base grid.
+    #[must_use]
+    pub fn with_source_overview(mut self, base: [u32; 2], level: [u32; 2]) -> Option<Self> {
+        if (0..2).any(|i| level[i] == 0 || level[i] > base[i]) {
+            return None;
+        }
+        self.overview = Some((base, level));
+        self.composed = None;
+        Some(self)
+    }
+
+    /// Choose the world copy nearest the base raster center before inversion,
+    /// retaining x on half-world ties. Supports geographic degrees and Web
+    /// Mercator metres, including rotated affines and regional seam crossings.
+    /// Returns None for other CRSs, empty sizes or a nonfinite center.
+    /// Takes precedence over [`Self::with_source_width`].
+    #[must_use]
+    pub fn with_periodic_source(mut self, base: [u32; 2]) -> Option<Self> {
+        let crs = self.tr.destination();
+        let period = if crs.is_geographic() {
+            360.
+        } else if crs.is_web_mercator() {
+            2. * crate::tiles::ORIGIN_SHIFT
+        } else {
+            return None;
+        };
+        let center = self
+            .src_affine
+            .forward(base[0] as f64 * 0.5, base[1] as f64 * 0.5)
+            .0;
+        if base.contains(&0) || !center.is_finite() {
+            return None;
+        }
+        self.periodic = Some((center, period));
+        self.composed = None;
+        Some(self)
+    }
+
+    #[inline]
+    fn source_pixel(&self, x: f64, y: f64) -> (f64, f64) {
+        let x = if let Some((center, period)) = self.periodic {
+            let delta = center - x;
+            if delta.abs() <= period * 0.5 {
+                x
+            } else {
+                x + (delta / period).round() * period
+            }
+        } else {
+            self.lon_domain.wrap(x)
+        };
+        if self.overview.is_none() && self.periodic.is_none() {
+            return self.src_inv.forward(x, y);
+        }
+        let a = self.src_affine;
+        let det = a.a * a.e - a.b * a.d;
+        let (dx, dy) = (x - a.c, y - a.f);
+        let (u, v) = ((a.e * dx - a.b * dy) / det, (a.a * dy - a.d * dx) / det);
+        match self.overview {
+            Some((base, level)) => (rescale(u, base[0], level[0]), rescale(v, base[1], level[1])),
+            None => (u, v),
+        }
+    }
+
+    /// Exact [`Self::row_from`] extrema over finite pairs in an output rectangle.
+    /// No clipping or rounding. Returns None for an empty, overflowing or
+    /// entirely invalid rectangle. Uses constant stack space and no UV output.
+    #[must_use]
+    pub fn source_bounds_for_rect(
+        &self,
+        col_start: usize,
+        row_start: usize,
+        cols: usize,
+        rows: usize,
+    ) -> Option<Bounds> {
+        self.reduce_rect(col_start, row_start, cols, rows, |_| true)
+    }
+
+    /// Like [`Self::source_bounds_for_rect`], discarding pairs outside the
+    /// half-open source level before reduction. Floor minima and add one to
+    /// floored maxima for the half-open window of owning texels.
+    #[must_use]
+    pub fn source_bounds_in_grid(
+        &self,
+        col_start: usize,
+        row_start: usize,
+        cols: usize,
+        rows: usize,
+        size: [u32; 2],
+    ) -> Option<Bounds> {
+        self.reduce_rect(col_start, row_start, cols, rows, |(u, v)| {
+            (0.0..size[0] as f64).contains(&u) && (0.0..size[1] as f64).contains(&v)
+        })
+    }
+
+    fn reduce_rect(
+        &self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        keep: impl Fn((f64, f64)) -> bool,
+    ) -> Option<Bounds> {
+        x.checked_add(w)?;
+        if w == 0 {
+            return None;
+        }
+        let mut b = Bounds::new(
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for row in y..y.checked_add(h)? {
+            self.visit_row(row, x, w, |_, u, v| {
+                if u.is_finite() && keep((u, v)) {
+                    b.min_x = b.min_x.min(u);
+                    b.max_x = b.max_x.max(u);
+                    b.min_y = b.min_y.min(v);
+                    b.max_y = b.max_y.max(v);
+                }
+            });
+        }
+        b.is_finite().then_some(b)
     }
 
     /// Write the source-grid pixel coordinates `(col, row)` of every output pixel center in
@@ -149,42 +283,86 @@ impl Warp {
         rows: &mut [f64],
     ) -> usize {
         let n = cols.len().min(rows.len());
-        let (cols, rows) = (&mut cols[..n], &mut rows[..n]);
-        let y_c = row as f64 + 0.5;
-        if let Some(m) = &self.composed {
-            let (bx, by) = (m.b * y_c + m.c, m.e * y_c + m.f);
-            let mut ok = 0;
-            for (i, (cx, ry)) in cols.iter_mut().zip(rows.iter_mut()).enumerate() {
-                let x = (col_start + i) as f64 + 0.5;
-                let (u, v) = (m.a * x + bx, m.d * x + by);
-                if u.is_finite() && v.is_finite() {
-                    (*cx, *ry) = (u, v);
-                    ok += 1;
+        self.visit_row(row, col_start, n, |i, u, v| {
+            cols[i] = u;
+            rows[i] = v;
+        })
+    }
+
+    fn visit_row(
+        &self,
+        row: usize,
+        col_start: usize,
+        n: usize,
+        mut emit: impl FnMut(usize, f64, f64),
+    ) -> usize {
+        let m = self.composed.as_ref().unwrap_or(&self.out);
+        let y = row as f64 + 0.5;
+        let (bx, by) = (m.b * y + m.c, m.e * y + m.f);
+        let center = |col: usize| {
+            let x = col as f64 + 0.5;
+            (m.a * x + bx, m.d * x + by)
+        };
+        let mut ok = 0;
+        let mut record = |i, (u, v): (f64, f64)| {
+            if u.is_finite() && v.is_finite() {
+                ok += 1;
+                emit(i, u, v)
+            } else {
+                emit(i, f64::NAN, f64::NAN)
+            }
+        };
+        if self.composed.is_some() {
+            for i in 0..n {
+                record(i, center(col_start + i));
+            }
+        } else if self.tr.identity {
+            let check_lat = self.tr.source().has_latitude_axis();
+            for i in 0..n {
+                let (x, y) = center(col_start + i);
+                if check_lat && y.abs() > 90. {
+                    record(i, (f64::NAN, f64::NAN));
                 } else {
-                    (*cx, *ry) = (f64::NAN, f64::NAN);
+                    record(i, self.source_pixel(x, y));
                 }
             }
-            return ok;
-        }
-        let o = &self.out;
-        let (bx, by) = (o.b * y_c + o.c, o.e * y_c + o.f);
-        for (i, (cx, ry)) in cols.iter_mut().zip(rows.iter_mut()).enumerate() {
-            let x = (col_start + i) as f64 + 0.5;
-            (*cx, *ry) = (o.a * x + bx, o.d * x + by);
-        }
-        self.tr.points_soa(cols, rows);
-        let s = &self.src_inv;
-        let dom = self.lon_domain;
-        let mut ok = 0;
-        for (cx, ry) in cols.iter_mut().zip(rows.iter_mut()) {
-            let (u, v) = s.forward(dom.wrap(*cx), *ry);
-            if u.is_finite() && v.is_finite() {
-                (*cx, *ry) = (u, v);
-                ok += 1;
-            } else {
-                (*cx, *ry) = (f64::NAN, f64::NAN);
+        } else {
+            // Only CRS inputs need scratch. Consume source pixels directly.
+            const N: usize = super::batch::CHUNK;
+            let (mut xs, mut ys) = ([0.; N], [0.; N]);
+            // Some kernels fall back to scalar math for a whole chunk.
+            // Keep that decision independent of patch boundaries.
+            let mut start = 0;
+            while start < n {
+                let col = col_start + start;
+                let skip = col % N;
+                let len = (n - start).min(N - skip);
+                for i in 0..N {
+                    (xs[i], ys[i]) = center(col - skip + i);
+                }
+                self.tr.points_soa(&mut xs, &mut ys);
+                for i in 0..len {
+                    record(start + i, self.source_pixel(xs[skip + i], ys[skip + i]));
+                }
+                start += len;
             }
         }
         ok
+    }
+}
+
+fn rescale(value: f64, base: u32, level: u32) -> f64 {
+    if base == level {
+        return value;
+    }
+    let (base, level) = (base as f64, level as f64);
+    if value == base {
+        return level;
+    }
+    let scaled = value * level / base;
+    if value < base && scaled == level {
+        level.next_down()
+    } else {
+        scaled
     }
 }

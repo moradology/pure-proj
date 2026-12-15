@@ -59,6 +59,25 @@ Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
 A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84. The bridge is either none, a Helmert shift, or a shift grid with an explicit `GridFallback`. You transform through a `Transformer`. Its `point` and `bounds` methods return a typed `TransformError` on failure, and its bulk `points` method writes NaN for points that fail. Resolution and parsing errors are `CrsError`.
 
+## Planning raster reads
+
+Use the base pixel-edge affine in `Warp::new`. For a reduced source, call
+`with_source_overview([517, 517], [259, 259])`. For geographic or Web
+Mercator grids spanning a world seam, call `with_periodic_source([517, 517])`
+with the base size. Both builders return `Option<Warp>` and can be combined.
+
+`source_bounds_for_rect(x, y, width, height)` reduces the same finite source
+coordinates as `row_from`. To discard pixels outside a level first, use
+`source_bounds_in_grid(x, y, width, height, [259, 259])`. Neither writes a UV
+tile. Both evaluate discrete output pixel centers.
+
+For continuous rectangles, `Transformer::conservative_bounds` encloses the
+whole transform using interval arithmetic on supported paths, including
+same-datum UTM to Web Mercator and its reverse. If it returns `None`, keep
+all candidates. The sampled `bounds` method can miss interior extrema.
+See the method documentation for numerical assumptions. Run
+`cargo run --release --example warp_planning` for the microbenchmarks.
+
 ## Features
 
 - **EPSG table:** 3,247 projected codes, 842 extended projected codes (datum-shifted), 70 shifted geographic codes, and 229 WGS84-like geographic codes. CI tests every projected entry in the core table against PROJ reference coordinates (`tests/data/*.csv`) to within 1 mm.
