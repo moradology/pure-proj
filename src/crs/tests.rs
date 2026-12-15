@@ -1493,6 +1493,16 @@ fn wgs84_bounds_gcp_poly_preserves_antimeridian_crossing_span() {
 }
 
 #[test]
+fn wgs84_bounds_affine_includes_polar_edge_latitude_extremum() {
+    let polar = CrsModel::from_epsg(3413).unwrap();
+    let affine = Affine2D::from_gdal([-900_000.0, 1000.0, 0.0, -100_000.0, 0.0, -1000.0]);
+    // The nearest point to the pole is at column 900 on the top edge.
+    let bounds = polar.wgs84_bounds_affine(&affine, 2000, 100);
+    assert!(bounds.north >= 89.076, "got {bounds:?}");
+    assert!((bounds.north - polar.to_lonlat_deg(0.0, -100_000.0).1).abs() < 1e-10);
+}
+
+#[test]
 fn wgs84_bounds_affine_preserves_narrow_utm_antimeridian_crossing() {
     let utm60 = CrsModel::from_epsg(32660).unwrap();
     let (x0, y0) = utm60.from_lonlat_deg(178.0, 10.0);
