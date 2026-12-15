@@ -1321,6 +1321,24 @@ impl CrsModel {
         let mut acc = GeoBoundsAcc::new();
         acc.walk_edges(w, h, steps, sample_pt);
 
+        if let Projection::PolarStereographic(p) = &self.proj {
+            // Latitude is monotonic in distance from the projected pole. Its nearest
+            // point on a rotated or sheared edge can fall between regular samples.
+            let (px, py) = (p.false_easting(), p.false_northing());
+            let a = pixel_to_crs.forward(0.0, 0.0);
+            let b = pixel_to_crs.forward(w, 0.0);
+            let c = pixel_to_crs.forward(w, h);
+            let d = pixel_to_crs.forward(0.0, h);
+            for ((x, y), (x1, y1)) in [(a, b), (b, c), (c, d), (d, a)] {
+                let (dx, dy) = (x1 - x, y1 - y);
+                let len_sq = dx * dx + dy * dy;
+                if len_sq > 0.0 {
+                    let t = (((px - x) * dx + (py - y) * dy) / len_sq).clamp(0.0, 1.0);
+                    acc.include_lat(self.to_lonlat_deg(x + t * dx, y + t * dy).1);
+                }
+            }
+        }
+
         // For rotated/sheared lobe-bounded projections, intersect the 4-corner CRS bbox and
         // symmetry axes with the projection footprint and filter samples back to the raster.
         if matches!(
