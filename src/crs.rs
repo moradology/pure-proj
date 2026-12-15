@@ -329,6 +329,15 @@ macro_rules! match_proj_linear {
 }
 
 impl Projection {
+    /// Centre of projections whose latitude depends only on radius from the pole.
+    pub(crate) fn polar_center(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::PolarStereographic(p) => Some((p.false_easting(), p.false_northing())),
+            Self::Laea(p) if p.pole != 0 => Some((p.false_easting(), p.false_northing())),
+            _ => None,
+        }
+    }
+
     /// Whether coordinates are geographic longitude/latitude degrees.
     #[inline]
     pub fn is_geographic(&self) -> bool {
@@ -1322,10 +1331,9 @@ impl CrsModel {
         let mut acc = GeoBoundsAcc::new();
         acc.walk_edges(w, h, steps, sample_pt);
 
-        if let Projection::PolarStereographic(p) = &self.proj {
+        if let Some((px, py)) = self.proj.polar_center() {
             // Latitude is monotonic in distance from the projected pole. Its nearest
             // point on a rotated or sheared edge can fall between regular samples.
-            let (px, py) = (p.false_easting(), p.false_northing());
             let a = pixel_to_crs.forward(0.0, 0.0);
             let b = pixel_to_crs.forward(w, 0.0);
             let c = pixel_to_crs.forward(w, h);

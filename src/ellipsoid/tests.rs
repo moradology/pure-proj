@@ -928,3 +928,25 @@ fn from_a_inv_f_zero_is_a_sphere_like_new() {
     assert_eq!(s, Ellipsoid::new(6_371_000.0, 0.0));
     assert_eq!(s, Ellipsoid::sphere(6_371_000.0));
 }
+
+#[test]
+fn krovak_nonzero_offsets_follow_proj_axis_order() {
+    // PROJ 9.8.1 +proj=krovak +ellps=bessel +x_0=100 +y_0=200 +axis=swu/enu
+    let (lon, lat) = (15_f64.to_radians(), 50_f64.to_radians());
+    for (east_north, x, y) in [
+        (false, 1_058_419.600_826, 703_205.689_937),
+        (true, -703_205.689_937, -1_058_419.600_826),
+    ] {
+        let mut k = Krovak::sjtsk(east_north);
+        k.false_easting = 100.0;
+        k.false_northing = 200.0;
+        let (fx, fy) = k.forward(lon, lat);
+        assert!((fx - x).abs() < 2e-6 && (fy - y).abs() < 2e-6, "{fx}, {fy}");
+        for (a, b) in [k.inverse(x, y), k.inverse(fx, fy)] {
+            assert!(
+                (a - lon).abs() < 1e-12 && (b - lat).abs() < 1e-12,
+                "{a}, {b}"
+            );
+        }
+    }
+}
