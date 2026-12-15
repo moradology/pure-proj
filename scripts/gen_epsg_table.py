@@ -36,8 +36,8 @@ Reproducible regeneration (using the pinned PROJ / EPSG wheel in scripts/require
     # Extended table only (keeps existing core table):
     .venv/bin/python scripts/gen_epsg_table.py --extended-only --max-accuracy 2.0
 
-See docs/architecture.md#regenerating-the-epsg-tables for how to intentionally
-bump PROJ / EPSG versions.
+See "EPSG data version" in README.md for how to verify the regenerated
+tables and update the documented counts if they change.
 """
 
 from __future__ import annotations

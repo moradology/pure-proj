@@ -1,4 +1,4 @@
-# Pinned Python environment for scripts/gen_epsg_table.py (#1807).
+# Pinned Python environment for scripts/gen_epsg_table.py.
 #
 # pyproj 3.8.0 wheels bundle:
 #   PROJ: 9.8.1
