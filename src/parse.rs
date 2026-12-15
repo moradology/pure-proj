@@ -79,7 +79,8 @@ impl CrsModel {
     /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
     /// Mollweide/Geostationary definition), validating syntax and checking that any explicit
     /// parameters (CRS kind, datum/ellipsoid, prime meridian, projection method and parameters,
-    /// linear unit) agree with the code's definition.
+    /// linear unit) agree with the code's definition. East/north axes use the usual x/y
+    /// order even when listed north first. Unsupported west/south directions are rejected.
     ///
     /// # Errors
     ///

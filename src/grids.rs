@@ -615,7 +615,8 @@ impl ShiftGrid {
     ///
     /// Iterates are kept inside the grid that answered the previous step, so targets just
     /// past an edge still resolve. When the initial seed fails to converge or verify, remaining
-    /// sampleable lattices are retried in distance order so shifted subgrids still resolve.
+    /// sampleable lattices are retried in distance order. For a target in a nodata cell,
+    /// these retries include seeds in cells sharing an edge or corner with it.
     /// Returns `None` unless an iteration converges to a source point whose forward shift
     /// reproduces the target.
     pub fn inverse(&self, lon_deg: f64, lat_deg: f64) -> Option<(f64, f64)> {
@@ -625,19 +626,34 @@ impl ShiftGrid {
         if let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, lon_deg, lat_deg) {
             return Some(res);
         }
-        let mut seeds: Vec<(f64, (f64, f64))> = self
-            .grid
-            .subgrids
-            .iter()
-            .chain(std::iter::once(&self.grid))
-            .filter_map(|g| {
-                let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
-                g.sample_own(clon, clat)?;
-                let dl = clon - lon_deg;
-                let dt = clat - lat_deg;
-                Some((dl * dl + dt * dt, (clon, clat)))
-            })
-            .collect();
+        let mut seeds = Vec::new();
+        for g in self.grid.subgrids.iter().chain(std::iter::once(&self.grid)) {
+            let (clon, clat) = g.lat.clamp(lon_deg, lat_deg);
+            let mut add_seed = |x: f64, y: f64| {
+                let dl = x - lon_deg;
+                let dt = y - lat_deg;
+                seeds.push((dl * dl + dt * dt, (x, y)));
+            };
+            if g.sample_own(clon, clat).is_some() {
+                add_seed(clon, clat);
+            } else if let Some((_, weights)) = g.lat.locate(clon, clat) {
+                // A forward shift can cross a nodata edge or corner. Probe just inside
+                // each adjacent cell, preserving the target's longitude wrap. Starting
+                // near the shared edge limits overshoot on spatially varying shifts.
+                // Sum the right and bottom weights to recover each fractional index.
+                const INSET: f64 = 1e-7; // fraction of a cell, above locate's edge tolerance
+                let offsets = |fraction: f64| [-fraction - INSET, 0.0, 1.0 - fraction + INSET];
+                for dc in offsets(weights[1] + weights[3]) {
+                    for dr in offsets(weights[2] + weights[3]) {
+                        let x = clon + dc * g.lat.step_lon;
+                        let y = clat - dr * g.lat.step_lat;
+                        if (dc != 0.0 || dr != 0.0) && g.sample_own(x, y).is_some() {
+                            add_seed(x, y);
+                        }
+                    }
+                }
+            }
+        }
         seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, (slon, slat)) in seeds {
             if let Some(res) = self.inverse_from_seed(lon_deg, lat_deg, slon, slat) {
