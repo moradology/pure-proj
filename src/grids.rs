@@ -743,6 +743,7 @@ pub fn metres_to_degrees(lat_deg: f64, east_m: f64, north_m: f64) -> (f64, f64) 
 
 /// Vertical reference for DEM / elevation heights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum VerticalDatum {
     /// Heights above the WGS84 ellipsoid (no geoid applied).
     Ellipsoid,
