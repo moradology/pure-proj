@@ -161,11 +161,23 @@ impl Warp {
     #[inline]
     fn source_pixel(&self, x: f64, y: f64) -> (f64, f64) {
         let x = if let Some((center, period)) = self.periodic {
-            let delta = center - x;
-            if delta.abs() <= period * 0.5 {
+            let half = period * 0.5;
+            if (center - x).abs() <= half {
                 x
             } else {
-                x + (delta / period).round() * period
+                // Reduce both operands before subtracting to retain the local offset.
+                let delta = (x % period - center % period) % period;
+                let offset = if delta.abs() == half {
+                    // Beyond the first world, round the world count away from zero.
+                    half.copysign(center - x)
+                } else if delta > half {
+                    delta - period
+                } else if delta < -half {
+                    delta + period
+                } else {
+                    delta
+                };
+                center + offset
             }
         } else {
             self.lon_domain.wrap(x)
@@ -174,9 +186,13 @@ impl Warp {
             return self.src_inv.forward(x, y);
         }
         let a = self.src_affine;
-        let det = a.a * a.e - a.b * a.d;
         let (dx, dy) = (x - a.c, y - a.f);
-        let (u, v) = ((a.e * dx - a.b * dy) / det, (a.a * dy - a.d * dx) / det);
+        let (u, v) = if a.b == 0.0 && a.d == 0.0 {
+            (dx / a.a, dy / a.e)
+        } else {
+            let det = a.a * a.e - a.b * a.d;
+            ((a.e * dx - a.b * dy) / det, (a.a * dy - a.d * dx) / det)
+        };
         match self.overview {
             Some((base, level)) => (rescale(u, base[0], level[0]), rescale(v, base[1], level[1])),
             None => (u, v),
@@ -263,6 +279,7 @@ impl Warp {
 
     /// Write the source-grid pixel coordinates `(col, row)` of output pixel centers in output row
     /// `row`, starting at output column `col_start`, into `cols` / `rows`.
+    /// Global columns exceeding `usize::MAX` become `(NaN, NaN)`.
     ///
     /// Output pixel `i` has global center `(col_start + i + 0.5, row + 0.5)` evaluated directly
     /// against the unshifted output affine (and, on the same-CRS composed-affine fast path,
@@ -283,7 +300,11 @@ impl Warp {
         rows: &mut [f64],
     ) -> usize {
         let n = cols.len().min(rows.len());
-        self.visit_row(row, col_start, n, |i, u, v| {
+        // Include usize::MAX itself, then invalidate the unrepresentable suffix.
+        let len = n.min((usize::MAX - col_start).saturating_add(1));
+        cols[len..n].fill(f64::NAN);
+        rows[len..n].fill(f64::NAN);
+        self.visit_row(row, col_start, len, |i, u, v| {
             cols[i] = u;
             rows[i] = v;
         })
