@@ -6,12 +6,12 @@
 
 use serde_json::Value;
 
-use crate::LinearUnit;
 use crate::claims::{
     AngularUnit, CrsClaims, ParameterKind, ScaleUnit, classify_parameter_name,
     linear_to_metres_saturating, saturate_finite,
 };
 use crate::wkt::{DeclaredCrs, DeclaredKind, DeclaredProjection};
+use crate::{CrsModel, LinearUnit};
 
 /// Parse a finite positive `conversion_factor` from a PROJJSON unit object.
 ///
@@ -278,10 +278,36 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
         }
     }
 
+    let conversion = obj.get("conversion").and_then(Value::as_object);
+    let method = conversion.and_then(|conv| conv.get("method"));
+    let axes = obj
+        .get("coordinate_system")
+        .and_then(|cs| cs.get("axis"))
+        .and_then(Value::as_array);
+    // Unit extraction can stop at the first usable unit. Check every declared
+    // direction independently, including on authority-backed CRSs.
+    if let Some(axes) = axes {
+        let model = claims.epsg.and_then(|code| CrsModel::from_epsg(code).ok());
+        let method_epsg = method.and_then(extract_epsg_from_projjson);
+        for (i, axis) in axes.iter().enumerate() {
+            let Some(direction) = axis.get("direction") else {
+                continue;
+            };
+            let direction = direction
+                .as_str()
+                .ok_or_else(|| format!("invalid PROJJSON AXIS direction at position {}", i + 1))?;
+            claims.validate_axis_direction(
+                model.as_ref().map(CrsModel::projection),
+                method_epsg,
+                i,
+                direction.trim(),
+                axis.get("meridian").is_some_and(Value::is_object),
+            )?;
+        }
+    }
+
     if is_geog {
-        if let Some(cs) = obj.get("coordinate_system").and_then(Value::as_object)
-            && let Some(axes) = cs.get("axis").and_then(Value::as_array)
-        {
+        if let Some(axes) = axes {
             let mut found: Option<AngularUnit> = None;
             for axis in axes {
                 let Some(axis_obj) = axis.as_object() else {
@@ -325,9 +351,7 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
     }
 
     let mut crs_unit = LinearUnit::METRE;
-    if let Some(cs) = obj.get("coordinate_system").and_then(Value::as_object)
-        && let Some(axes) = cs.get("axis").and_then(Value::as_array)
-    {
+    if let Some(axes) = axes {
         for axis in axes {
             if let Some(unit_val) = axis.get("unit")
                 && let Some(u) = projjson_linear_unit(unit_val)?
@@ -339,8 +363,8 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
         }
     }
 
-    if let Some(conv) = obj.get("conversion").and_then(Value::as_object) {
-        if let Some(method) = conv.get("method").and_then(Value::as_object) {
+    if let Some(conv) = conversion {
+        if let Some(method) = method {
             proj.method = method.get("name").and_then(Value::as_str).map(String::from);
         }
         if let Some(params) = conv.get("parameters").and_then(Value::as_array) {

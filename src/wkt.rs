@@ -52,7 +52,7 @@ pub struct DeclaredCrs {
     pub kind: DeclaredKind,
     /// Datum, ellipsoid, `TOWGS84`, and prime meridian.
     pub datum: DeclaredDatum,
-    /// Internal normalized validation metadata (geographic angular unit, unit overflow).
+    /// Internal normalized validation metadata (units, overflow, axis directions).
     pub(crate) claims: ClaimsMeta,
 }
 
@@ -344,6 +344,8 @@ pub enum MismatchKind {
         /// Declared prime meridian.
         degrees: f64,
     },
+    /// Declared axis directions require a different output convention.
+    AxisDirection,
     /// Different projection method.
     Method {
         /// Declared method name.
@@ -535,6 +537,7 @@ impl fmt::Display for CrsMismatch {
             MismatchKind::PrimeMeridian { degrees } => {
                 write!(f, "prime meridian ({degrees}°) contradicts {t}")
             }
+            MismatchKind::AxisDirection => write!(f, "axis directions contradict {t}"),
             MismatchKind::Method { declared, expected } => write!(
                 f,
                 "projection method '{declared}' contradicts {t} (expected {expected})"
@@ -664,7 +667,7 @@ impl DeclaredCrs {
     /// # Errors
     ///
     /// [`CrsError::Invalid`] when `value` is not a JSON object or contains malformed numeric
-    /// fields or unit conversion factors.
+    /// fields, malformed unit conversion factors or unsupported axis directions.
     #[cfg(feature = "projjson")]
     #[cfg_attr(docsrs, doc(cfg(feature = "projjson")))]
     pub fn from_projjson(value: &serde_json::Value) -> Result<Self, CrsError> {
@@ -712,6 +715,13 @@ impl DeclaredCrs {
         model: &CrsModel,
         opts: &ValidateOptions,
     ) -> Result<(), CrsMismatch> {
+        // The two Krovak orientations otherwise share the same method family
+        // and parameters, including when the declaration omits its CRS ID.
+        if let Some(south_west) = self.claims.south_west_axes
+            && south_west != matches!(model.projection(), Projection::Krovak(k) if !k.east_north)
+        {
+            return Err(CrsMismatch::new(opts.epsg, MismatchKind::AxisDirection));
+        }
         let inferred_epsg = opts.epsg.or_else(|| model.epsg());
         let mut code = inferred_epsg
             .and_then(|c| u16::try_from(c).ok())
@@ -1834,7 +1844,7 @@ impl<'a> WktNode<'a> {
 
     // The model normalizes east/north order but has no general axis sign transform.
     // Check before discarding AXIS nodes, including on authority-backed paths.
-    fn validate_axes(&self, epsg: Option<u32>, proj: &DeclaredProjection) -> PResult<()> {
+    fn validate_axes(&self, claims: &mut CrsClaims, proj: &DeclaredProjection) -> PResult<()> {
         let mut axes = self
             .children()
             .filter(|c| c.keyword.eq_ignore_ascii_case("AXIS"))
@@ -1842,7 +1852,7 @@ impl<'a> WktNode<'a> {
         if axes.peek().is_none() {
             return Ok(());
         }
-        let model = epsg.and_then(|code| CrsModel::from_epsg(code).ok());
+        let model = claims.epsg.and_then(|code| CrsModel::from_epsg(code).ok());
         let projection = model.as_ref().map(CrsModel::projection);
         // GDAL WKT1 omits the meridians distinguishing the two southward
         // axes at the north pole. South-polar NORTH axes already pass below.
@@ -1870,27 +1880,22 @@ impl<'a> WktNode<'a> {
                         .is_ok_and(|d| d.eq_ignore_ascii_case("south"))
                 })
                 .eq([true, true]);
+        let method_epsg = self
+            .find_child(&["CONVERSION"])
+            .and_then(|conv| conv.find_child(&["METHOD"]))
+            .and_then(Self::epsg_code)
+            .map(u32::from);
         for (i, axis) in axes.enumerate() {
-            let direction = axis.axis_direction()?;
-            let south = direction.eq_ignore_ascii_case("south");
-            let west = direction.eq_ignore_ascii_case("west");
-            let supported = match projection {
-                // Polar axes can both point south along different meridians.
-                _ if polar_pair && i < 2 => true,
-                _ if south && axis.find_child(&["MERIDIAN"]).is_some() => true,
-                // Native Krovak computes southing first, westing second.
-                Some(Projection::Krovak(k)) if !k.east_north => {
-                    (i == 0 && south) || (i == 1 && west)
-                }
-                _ => !west && !south,
-            };
-            if !supported {
-                return Err(format!(
-                    "unsupported AXIS direction '{direction}' at position {}",
-                    i + 1
-                )
-                .into());
+            if polar_pair && i < 2 {
+                continue;
             }
+            claims.validate_axis_direction(
+                projection,
+                method_epsg,
+                i,
+                axis.axis_direction()?,
+                axis.find_child(&["MERIDIAN"]).is_some(),
+            )?;
         }
         Ok(())
     }
@@ -2814,7 +2819,7 @@ impl DeclaredCrs {
         }
 
         if !is_proj {
-            root.validate_axes(claims.epsg, &proj)?;
+            root.validate_axes(&mut claims, &proj)?;
             claims.kind = DeclaredKind::Geographic;
             return Ok(claims.into_declared());
         }
@@ -2875,7 +2880,7 @@ impl DeclaredCrs {
             }
         }
 
-        root.validate_axes(claims.epsg, &proj)?;
+        root.validate_axes(&mut claims, &proj)?;
 
         // Geostationary sweep axis from the WKT2 method name, WKT1 EXTENSION["PROJ4", ...], or
         // the ESRI Option parameter.

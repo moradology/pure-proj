@@ -4,8 +4,8 @@
 //! representation so angular, linear, and scale unit conversions, overflow handling, and
 //! geographic angular-unit validation behave identically across input formats.
 
-use crate::LinearUnit;
 use crate::wkt::{DeclaredCrs, DeclaredDatum, DeclaredKind, DeclaredProjection};
+use crate::{LinearUnit, Projection};
 
 /// Saturation helper for a unit conversion that overflowed finite `f64` range.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -293,6 +293,8 @@ pub(crate) struct ClaimsMeta {
     /// `true` if any angular, linear, or scale unit conversion overflowed finite `f64` range
     /// while normalizing this declaration.
     pub(crate) unit_overflow: bool,
+    /// Whether explicit axes require native Krovak southing/westing output.
+    pub(crate) south_west_axes: Option<bool>,
 }
 
 /// Canonical unit-normalized CRS validation claims constructed by WKT and PROJJSON parsers.
@@ -305,6 +307,40 @@ pub(crate) struct CrsClaims {
 }
 
 impl CrsClaims {
+    /// Both formats normalize axis order, but the model has no general axis sign transform.
+    pub(crate) fn validate_axis_direction(
+        &mut self,
+        projection: Option<&Projection>,
+        method_epsg: Option<u32>,
+        index: usize,
+        direction: &str,
+        has_meridian: bool,
+    ) -> Result<(), String> {
+        // Without a CRS ID, EPSG method 9819 still identifies native Krovak
+        // unambiguously. The north-orientated variant uses method 1041.
+        let south_west = match projection {
+            Some(Projection::Krovak(k)) => !k.east_north,
+            None if self.epsg.is_none() => method_epsg == Some(9819),
+            _ => false,
+        };
+        let south = direction.eq_ignore_ascii_case("south");
+        let west = direction.eq_ignore_ascii_case("west");
+        let supported = if south_west {
+            (index == 0 && south) || (index == 1 && west)
+        } else {
+            // Polar axes can both point south along different meridians.
+            !west && (!south || has_meridian)
+        };
+        if !supported {
+            return Err(format!(
+                "unsupported AXIS direction '{direction}' at position {}",
+                index + 1
+            ));
+        }
+        self.meta.south_west_axes = Some(south_west);
+        Ok(())
+    }
+
     /// Apply a classified projection parameter with checked unit conversions, saturating any
     /// overflow for [`DeclaredProjection`] storage while recording `meta.unit_overflow`.
     pub(crate) fn apply_parameter(
