@@ -1,6 +1,6 @@
 [package]
 name = "pure-proj-sensor"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -25,7 +25,7 @@ default = []
 std = ["pure-proj-core/std"]
 
 [dependencies]
-pure-proj-core = { path = "../core", version = "0.1" }
+pure-proj-core = { path = "../core", version = "0.1.1" }
 libm = "0.2"
 
 [lints.rust]
