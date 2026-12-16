@@ -1,4 +1,4 @@
-use super::{Ellipsoid, inverse_isometric_lat, wrap_dlon};
+use super::{Ellipsoid, inverse_isometric_lat, isometric_t, wrap_dlon};
 
 /// Oblique Stereographic double projection (EPSG method 9809, PROJ `+proj=sterea`, GeoTIFF `CT_ObliqueStereographic = 16`).
 ///
@@ -383,29 +383,32 @@ impl HotineObliqueMercator {
         let big_b = (1.0 + (e2 / (1.0 - e2)) * cos0.powi(4)).sqrt();
         let big_a = ellip.a * big_b * k0 * (1.0 - e2).sqrt() / (1.0 - e2 * sin0 * sin0);
 
-        let (big_e, big_d, g, u_c) = if phi0.abs() < 1e-10 {
-            (1.0, 1.0, 0.0, 0.0)
+        let (big_e, big_d, g) = if phi0.abs() < 1e-10 {
+            (1.0, 1.0, 0.0)
         } else {
-            let t0 = (std::f64::consts::FRAC_PI_4 - 0.5 * phi0).tan()
-                / ((1.0 - e * sin0) / (1.0 + e * sin0)).powf(0.5 * e);
             let big_d =
                 (big_b * (1.0 - e2).sqrt() / (cos0 * (1.0 - e2 * sin0 * sin0).sqrt())).max(1.0);
-            let sqrt_d2_m1 = (big_d * big_d - 1.0).max(0.0).sqrt();
-            let big_f = big_d + sqrt_d2_m1.copysign(phi0);
-            let big_e = big_f * t0.powf(big_b);
-            let g = 0.5 * (big_f - 1.0 / big_f);
-            let u_c = if no_uoff {
-                0.0
+            // G = (F - 1/F)/2 = sign(phi0) * sqrt(D² - 1).
+            let g = (big_d * big_d - 1.0).sqrt().copysign(phi0);
+            // F = D + G = 1/(D - G). Avoid subtracting near-equals in the south.
+            let big_f = if g < 0.0 {
+                1.0 / (big_d - g)
             } else {
-                ((big_a / big_b) * sqrt_d2_m1.atan2(alpha_c.cos().abs())).copysign(phi0)
+                big_d + g
             };
-            (big_e, big_d, g, u_c)
+            let big_e = big_f * isometric_t(e, phi0).powf(big_b);
+            (big_e, big_d, g)
         };
-        let gamma0 = (alpha_c.sin() / big_d).clamp(-1.0, 1.0).asin();
-        let lon0 = if g.abs() < 1e-14 {
-            lam_c
+        let (sin_alpha, cos_alpha) = alpha_c.sin_cos();
+        // Both asin(sin(alpha)/D) and asin(G tan(gamma0)) can lose precision
+        // at east/west azimuths. D² - G² = 1 gives the cosine components
+        // directly, keeping the longitude offset and u_c consistent at ±90°.
+        let gamma0 = sin_alpha.atan2(g.hypot(cos_alpha));
+        let lon0 = lam_c - (g * sin_alpha).atan2(big_d * cos_alpha.abs()) / big_b;
+        let u_c = if no_uoff {
+            0.0
         } else {
-            lam_c - (g * gamma0.tan()).clamp(-1.0, 1.0).asin() / big_b
+            (big_a / big_b) * g.atan2(cos_alpha.abs())
         };
         let (sin_gamma0, cos_gamma0) = gamma0.sin_cos();
         let (sin_gamma_c, cos_gamma_c) = gamma_c.sin_cos();
@@ -436,34 +439,38 @@ impl HotineObliqueMercator {
     /// Forward Hotine Oblique Mercator projection: geodetic `(lon_rad, lat_rad)` in **radians** ->
     /// `(easting, northing)` in CRS linear units.
     ///
-    /// Returns `(f64::NAN, f64::NAN)` at the poles, singularities, or for non-finite inputs.
+    /// Returns `(f64::NAN, f64::NAN)` at singularities, for invalid latitudes or non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
         if !lon_rad.is_finite()
             || !lat_rad.is_finite()
-            || lat_rad.abs() >= std::f64::consts::FRAC_PI_2 - 1e-9
+            || lat_rad.abs() > std::f64::consts::FRAC_PI_2
         {
             return (f64::NAN, f64::NAN);
         }
-        let s_lat = self.e * lat_rad.sin();
-        let t = (std::f64::consts::FRAC_PI_4 - 0.5 * lat_rad).tan()
-            / ((1.0 - s_lat) / (1.0 + s_lat)).powf(0.5 * self.e);
-        if t <= 0.0 || !t.is_finite() {
-            return (f64::NAN, f64::NAN);
-        }
-        let q = self.big_e / t.powf(self.big_b);
-        let s = 0.5 * (q - 1.0 / q);
-        let big_t = 0.5 * (q + 1.0 / q);
-        let dl = self.big_b * wrap_dlon(lon_rad - self.lon0);
-        let v_sin = dl.sin();
-        let big_u = (-v_sin * self.cos_gamma0 + s * self.sin_gamma0) / big_t;
+        let (big_u, angle) = if lat_rad.abs() == std::f64::consts::FRAC_PI_2 {
+            // S/T tends to ±1 and 1/T to zero, independent of longitude.
+            (lat_rad.signum() * self.sin_gamma0, lat_rad)
+        } else {
+            let t = isometric_t(self.e, lat_rad);
+            if t <= 0.0 || !t.is_finite() {
+                return (f64::NAN, f64::NAN);
+            }
+            let q = self.big_e / t.powf(self.big_b);
+            let s = 0.5 * (q - 1.0 / q);
+            let big_t = 0.5 * (q + 1.0 / q);
+            let dl = self.big_b * wrap_dlon(lon_rad - self.lon0);
+            let (sin_dl, cos_dl) = dl.sin_cos();
+            (
+                (s * self.sin_gamma0 - sin_dl * self.cos_gamma0) / big_t,
+                (s * self.cos_gamma0 + sin_dl * self.sin_gamma0).atan2(cos_dl),
+            )
+        };
         if big_u.abs() >= 1.0 - 1e-12 {
             return (f64::NAN, f64::NAN);
         }
         let v = (self.big_a / (2.0 * self.big_b)) * ((1.0 - big_u) / (1.0 + big_u)).ln();
-        let u = (self.big_a / self.big_b)
-            * (s * self.cos_gamma0 + v_sin * self.sin_gamma0).atan2(dl.cos())
-            - self.u_c;
+        let u = (self.big_a / self.big_b) * angle - self.u_c;
         (
             self.false_easting + (v * self.cos_gamma_c + u * self.sin_gamma_c) / self.unit,
             self.false_northing + (u * self.cos_gamma_c - v * self.sin_gamma_c) / self.unit,
@@ -492,8 +499,13 @@ impl HotineObliqueMercator {
         let b_u_a = self.big_b * u / self.big_a;
         let vp = b_u_a.sin();
         let up = (vp * self.cos_gamma0 + sp * self.sin_gamma0) / tp;
-        if up.abs() >= 1.0 - 1e-12 {
-            return (f64::NAN, f64::NAN);
+        // U' is the sine of the unrotated latitude. At either geographic
+        // pole longitude is indeterminate. Match PROJ's tolerance and meridian.
+        if (up.abs() - 1.0).abs() < 1e-10 {
+            return (
+                wrap_dlon(self.lon0),
+                std::f64::consts::FRAC_PI_2.copysign(up),
+            );
         }
         let t = (self.big_e / ((1.0 + up) / (1.0 - up)).sqrt()).powf(1.0 / self.big_b);
         if t <= 0.0 || !t.is_finite() {

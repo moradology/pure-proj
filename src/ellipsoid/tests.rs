@@ -420,10 +420,15 @@ fn hotine_oblique_mercator_variant_a_b_equatorial_and_domain_boundaries() {
         );
     }
 
-    // Domain boundaries: poles and non-finite inputs return (NaN, NaN)
+    // Ordinary geographic poles are finite on an oblique grid.
+    for pole in [std::f64::consts::FRAC_PI_2, -std::f64::consts::FRAC_PI_2] {
+        let (x, y) = hom_b.forward(0.0, pole);
+        assert_eq!(hom_b.inverse(x, y), (hom_b.lon0, pole));
+    }
+    // Latitudes beyond the poles and non-finite inputs remain invalid.
     for &(lon, lat) in &[
-        (0.0, std::f64::consts::FRAC_PI_2),
-        (0.0, -std::f64::consts::FRAC_PI_2),
+        (0.0, std::f64::consts::FRAC_PI_2 + 1e-9),
+        (0.0, -std::f64::consts::FRAC_PI_2 - 1e-9),
         (f64::NAN, 0.5),
         (0.5, f64::INFINITY),
     ] {

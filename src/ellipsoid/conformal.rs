@@ -322,6 +322,11 @@ pub struct LambertConformalConic {
 }
 
 impl LambertConformalConic {
+    #[inline]
+    fn at_pole(lat: f64) -> bool {
+        (lat.abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-10
+    }
+
     /// Two standard parallels `lat1_deg`/`lat2_deg`, latitude of false origin `lat0_deg` and
     /// central meridian `lon0_deg` (all in degrees), with false easting/northing in CRS linear units
     /// (EPSG method 9802, GeoTIFF `CT_LambertConfConic_2SP`; `unit` defaults to metres).
@@ -343,7 +348,6 @@ impl LambertConformalConic {
         let m2 = conformal_m(ellip.e2, lat2);
         let t1 = isometric_t(ellip.e, lat1);
         let t2 = isometric_t(ellip.e, lat2);
-        let t0 = isometric_t(ellip.e, lat0);
 
         let n_raw = if (lat1 - lat2).abs() < 1e-10 {
             lat1.sin()
@@ -356,7 +360,13 @@ impl LambertConformalConic {
             1e-12
         };
         let f_const = m1 / (n * t1.powf(n));
-        let rho0 = ellip.a * f_const * t0.powf(n);
+        // Use the same apex limit as forward. At the south pole tan(π/2)
+        // is finite in f64, so t0^n can leave a substantial residual radius.
+        let rho0 = if Self::at_pole(lat0) {
+            0.0
+        } else {
+            ellip.a * f_const * isometric_t(ellip.e, lat0).powf(n)
+        };
 
         Self {
             a: ellip.a,
@@ -401,20 +411,16 @@ impl LambertConformalConic {
     /// Returns `(f64::NAN, f64::NAN)` at the opposite pole singularity or for non-finite inputs.
     #[inline(always)]
     pub fn forward(&self, lon_rad: f64, lat_rad: f64) -> (f64, f64) {
-        if !lon_rad.is_finite() || !lat_rad.is_finite() {
-            return (f64::NAN, f64::NAN);
-        }
-        // Reject the opposite pole where tan(pi/4 - lat/2) overflows to ~1e16 in f64 instead of inf.
-        if (self.n > 0.0 && lat_rad <= -std::f64::consts::FRAC_PI_2 + 1e-12)
-            || (self.n < 0.0 && lat_rad >= std::f64::consts::FRAC_PI_2 - 1e-12)
+        if !lon_rad.is_finite()
+            || !lat_rad.is_finite()
+            || lat_rad.abs() > std::f64::consts::FRAC_PI_2
         {
             return (f64::NAN, f64::NAN);
         }
-        // At the same-hemisphere pole, tan(pi/4 - lat/2) is 0 (north) or finite ~1.63e16 (south
-        // in f64 instead of +inf), so clamp rho directly to the cone apex 0.0.
-        let rho = if (self.n > 0.0 && lat_rad >= std::f64::consts::FRAC_PI_2 - 1e-12)
-            || (self.n < 0.0 && lat_rad <= -std::f64::consts::FRAC_PI_2 + 1e-12)
-        {
+        let rho = if Self::at_pole(lat_rad) {
+            if self.n * lat_rad <= 0.0 {
+                return (f64::NAN, f64::NAN); // Opposite pole singularity.
+            }
             0.0
         } else {
             let (sin_lat, cos_lat) = lat_rad.sin_cos();
