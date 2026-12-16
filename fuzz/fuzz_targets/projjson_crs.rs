@@ -172,16 +172,21 @@ fn check_consistency(spec: &TmSpec) {
     let (code, projjson, wkt) = build_tm(spec);
     let code = u32::from(code);
     check_value(&projjson);
-    let declared = DeclaredCrs::from_projjson(&projjson).expect("PROJJSON object");
-    assert_eq!(declared.epsg, Some(code));
-
     let Ok(model) = CrsModel::from_epsg(code) else {
+        let declared = DeclaredCrs::from_projjson(&projjson).expect("PROJJSON object");
+        assert_eq!(declared.epsg, Some(code));
         return;
     };
     let opts = ValidateOptions::new().with_epsg(code);
-    let via_json = declared
-        .validate_against_with(&model, &opts)
-        .map_err(|e| e.to_string());
+    // Known south-west Krovak EPSG codes (e.g. 2065, 5513) reject east/north axes during
+    // parsing, just as WKT validation fails for a Transverse Mercator declaration against them.
+    let via_json = DeclaredCrs::from_projjson(&projjson)
+        .map_err(|e| e.to_string())
+        .and_then(|d| {
+            assert_eq!(d.epsg, Some(code));
+            d.validate_against_with(&model, &opts)
+                .map_err(|e| e.to_string())
+        });
     let via_wkt = DeclaredCrs::from_wkt(&wkt)
         .map_err(|e| e.to_string())
         .and_then(|d| {
