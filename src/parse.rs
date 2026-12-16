@@ -77,9 +77,10 @@ impl CrsModel {
     }
     /// Parse a WKT1 or WKT2 CRS string into the model and its authority code (the top-level
     /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
-    /// Mollweide/Geostationary definition), validating syntax and checking that any explicit
+    /// Mollweide/Geostationary definition or a custom datum shift). An explicit WKT1 `TOWGS84`
+    /// that differs from the authority's Helmert shift replaces it. All other explicit
     /// parameters (CRS kind, datum/ellipsoid, prime meridian, projection method and parameters,
-    /// linear unit) agree with the code's definition. East/north axes use the usual x/y
+    /// linear unit) must agree with the code's definition. East/north axes use the usual x/y
     /// order even when listed north first. Unsupported west/south directions are rejected.
     ///
     /// # Errors
@@ -104,10 +105,12 @@ impl CrsModel {
         if let Some(code) = root.top_level_epsg_code() {
             let code = u32::from(code);
             let model = Self::from_epsg(code)?;
-            declared.validate_against_with(
+            if let Some(shift) = declared.validate_with_towgs84_override(
                 &model,
                 &crate::wkt::ValidateOptions::new().with_epsg(code),
-            )?;
+            )? {
+                return Ok((model.with_helmert(shift), None));
+            }
             return Ok((model, Some(code)));
         }
         if let Some(54009) = root.top_level_esri_code() {

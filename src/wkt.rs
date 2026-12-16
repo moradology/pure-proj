@@ -334,7 +334,7 @@ pub enum MismatchKind {
         /// Expected `(a, 1/f)`.
         expected: (f64, f64),
     },
-    /// A non-trivial `TOWGS84` on a WGS84-like target.
+    /// A `TOWGS84` shift that contradicts the target datum bridge.
     Towgs84 {
         /// Declared `[dx, dy, dz, rx, ry, rz, ds]`.
         towgs84: [f64; 7],
@@ -521,18 +521,7 @@ impl fmt::Display for CrsMismatch {
                 name.as_deref().unwrap_or("ellipsoid")
             ),
             MismatchKind::Towgs84 { towgs84 } => {
-                let [dx, dy, dz, rx, ry, rz, ds] = *towgs84;
-                if towgs84_translation_is_large(towgs84) {
-                    write!(
-                        f,
-                        "non-zero TOWGS84[{dx}, {dy}, {dz}] datum shift contradicts WGS84-like {t}"
-                    )
-                } else {
-                    write!(
-                        f,
-                        "non-zero TOWGS84 rotation/scale [{rx}, {ry}, {rz}, {ds}] contradicts WGS84-like {t}"
-                    )
-                }
+                write!(f, "TOWGS84{towgs84:?} datum shift contradicts {t}")
             }
             MismatchKind::PrimeMeridian { degrees } => {
                 write!(f, "prime meridian ({degrees}°) contradicts {t}")
@@ -715,6 +704,23 @@ impl DeclaredCrs {
         model: &CrsModel,
         opts: &ValidateOptions,
     ) -> Result<(), CrsMismatch> {
+        let replacement = self.validate_with_towgs84_override(model, opts)?;
+        if let (Some(towgs84), Some(_)) = (self.datum.towgs84, replacement) {
+            return Err(CrsMismatch::new(
+                opts.epsg,
+                MismatchKind::Towgs84 { towgs84 },
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validate the underlying CRS before applying any explicit WKT1 datum operation.
+    /// Only a model with an existing Helmert bridge can supply the local ellipsoid.
+    pub(crate) fn validate_with_towgs84_override(
+        &self,
+        model: &CrsModel,
+        opts: &ValidateOptions,
+    ) -> Result<Option<HelmertTransform>, CrsMismatch> {
         // The two Krovak orientations otherwise share the same method family
         // and parameters, including when the declaration omits its CRS ID.
         if let Some(south_west) = self.claims.south_west_axes
@@ -746,7 +752,32 @@ impl DeclaredCrs {
             expected.allow_earth_sphere = true;
         }
         self.validate_expected(&expected)
-            .map_err(|kind| CrsMismatch::new(opts.epsg, kind))
+            .map_err(|kind| CrsMismatch::new(opts.epsg, kind))?;
+
+        let (Some(towgs84), Some(h)) = (self.datum.towgs84, model.helmert()) else {
+            return Ok(None);
+        };
+        // WKT1 often rounds metres, signed arc-seconds and ppm to three decimals.
+        let built_in = [
+            h.dx,
+            h.dy,
+            h.dz,
+            h.rx.to_degrees() * 3600.0,
+            h.ry.to_degrees() * 3600.0,
+            h.rz.to_degrees() * 3600.0,
+            (h.scale - 1.0) * 1e6,
+        ];
+        if towgs84
+            .iter()
+            .zip(built_in)
+            .all(|(a, b)| (a - b).abs() <= 0.0005 + 1e-9)
+        {
+            return Ok(None);
+        }
+        let [dx, dy, dz, rx, ry, rz, ds] = towgs84;
+        HelmertTransform::try_position_vector(h.local_ellipsoid(), [dx, dy, dz], [rx, ry, rz], ds)
+            .map(Some)
+            .ok_or_else(|| CrsMismatch::new(opts.epsg, MismatchKind::Towgs84 { towgs84 }))
     }
 
     fn validate_expected(&self, expected: &ExpectedEpsgParams) -> Result<(), MismatchKind> {
@@ -1809,6 +1840,17 @@ impl<'a> WktNode<'a> {
         })
     }
 
+    fn towgs84_params(&self) -> Option<[f64; 7]> {
+        if !matches!(self.args.len(), 3 | 7) {
+            return None;
+        }
+        let mut params = [0.0; 7];
+        for (i, param) in params[..self.args.len()].iter_mut().enumerate() {
+            *param = self.arg_f64(i)?;
+        }
+        Some(params)
+    }
+
     /// Conversion factor of a unit node: accepts quoted or unquoted numerics, matching
     /// [`validate_unit_factors`], so a quoted factor is never silently treated as absent.
     fn unit_factor(&self) -> Option<f64> {
@@ -1929,11 +1971,7 @@ impl<'a> WktNode<'a> {
     }
 
     fn projection_method_name(&self) -> PResult<Option<String>> {
-        if let Some(code @ (1042 | 1043)) = self.epsg_code() {
-            return Err(WktParseError::Invalid(format!(
-                "unsupported Krovak Modified method (EPSG:{code})"
-            )));
-        }
+        CrsClaims::validate_method_epsg(self.epsg_code().map(u32::from))?;
         Ok(self.first_str().map(str::to_owned))
     }
 
@@ -2778,12 +2816,13 @@ impl DeclaredCrs {
                         claims.datum.ellipsoid = Some((a_m, rf));
                     }
                 }
-                if let Some(tw) = datum.find_child(&["TOWGS84"])
-                    && let (Some(dx), Some(dy), Some(dz)) =
-                        (tw.arg_f64(0), tw.arg_f64(1), tw.arg_f64(2))
-                {
-                    let r = |i| tw.arg_f64(i).unwrap_or(0.0);
-                    claims.datum.towgs84 = Some([dx, dy, dz, r(3), r(4), r(5), r(6)]);
+                if let Some(tw) = datum.find_child(&["TOWGS84"]) {
+                    claims.datum.towgs84 = tw.towgs84_params();
+                    if claims.epsg.is_some() && claims.datum.towgs84.is_none() {
+                        return Err(WktParseError::Invalid(
+                            "TOWGS84 requires 3 or 7 finite parameters".into(),
+                        ));
+                    }
                 }
             }
             if let Some(pm) = geog.find_child(&["PRIMEM"])

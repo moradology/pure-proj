@@ -72,20 +72,27 @@ fn projjson_angular_unit(unit: &Value) -> Result<Option<AngularUnit>, String> {
 }
 
 /// Parse a PROJJSON scale `unit` (name or `{conversion_factor}`) as a [`ScaleUnit`].
-fn projjson_scale_unit(unit: &Value) -> Result<Option<ScaleUnit>, String> {
-    match unit {
-        Value::String(s) => Ok(ScaleUnit::from_name(s)),
-        Value::Object(obj) => {
-            if let Some(factor) = parse_conversion_factor(obj, "scale")? {
-                Ok(ScaleUnit::from_factor(factor))
-            } else if let Some(name) = obj.get("name").and_then(Value::as_str) {
-                Ok(ScaleUnit::from_name(name))
-            } else {
-                Ok(None)
-            }
-        }
-        _ => Err(format!("invalid PROJJSON scale unit {unit}")),
+fn projjson_scale_unit(unit: &Value, allow_metre: bool) -> Result<Option<ScaleUnit>, String> {
+    let (name, factor, kind) = match unit {
+        Value::String(s) => (Some(s.as_str()), None, None),
+        Value::Object(obj) => (
+            obj.get("name").and_then(Value::as_str),
+            parse_conversion_factor(obj, "scale")?,
+            obj.get("type").and_then(Value::as_str),
+        ),
+        _ => return Err(format!("invalid PROJJSON scale unit {unit}")),
+    };
+    if name == Some("metre") || kind == Some("LinearUnit") {
+        return Ok((allow_metre
+            && name == Some("metre")
+            && factor.unwrap_or(1.0) == 1.0
+            && matches!(kind, None | Some("LinearUnit")))
+        .then_some(ScaleUnit::UNITY));
     }
+    Ok(match factor {
+        Some(f) => ScaleUnit::from_factor(f),
+        None => name.and_then(ScaleUnit::from_name),
+    })
 }
 
 /// Convert a PROJJSON linear measure (bare number in metres or `{"value", "unit"}` object)
@@ -280,6 +287,7 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
 
     let conversion = obj.get("conversion").and_then(Value::as_object);
     let method = conversion.and_then(|conv| conv.get("method"));
+    let method_epsg = method.and_then(extract_epsg_from_projjson);
     let axes = obj
         .get("coordinate_system")
         .and_then(|cs| cs.get("axis"))
@@ -288,7 +296,6 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
     // direction independently, including on authority-backed CRSs.
     if let Some(axes) = axes {
         let model = claims.epsg.and_then(|code| CrsModel::from_epsg(code).ok());
-        let method_epsg = method.and_then(extract_epsg_from_projjson);
         for (i, axis) in axes.iter().enumerate() {
             let Some(direction) = axis.get("direction") else {
                 continue;
@@ -365,6 +372,7 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
 
     if let Some(conv) = conversion {
         if let Some(method) = method {
+            CrsClaims::validate_method_epsg(method_epsg)?;
             proj.method = method.get("name").and_then(Value::as_str).map(String::from);
         }
         if let Some(params) = conv.get("parameters").and_then(Value::as_array) {
@@ -398,8 +406,12 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
                         (au, crs_unit, ScaleUnit::UNITY)
                     }
                     ParameterKind::ScaleFactor => {
+                        // In PROJ 9.8.1, EPSG conversions 19880 and 17725 record
+                        // parameter 8805 in metres (9001). The raw scale is unity-based.
+                        let allow_metre = matches!(claims.epsg, Some(3143 | 3778 | 3782))
+                            && norm == "scale factor at natural origin";
                         let su = match unit_val {
-                            Some(u) => projjson_scale_unit(u)?.ok_or_else(|| {
+                            Some(u) => projjson_scale_unit(u, allow_metre)?.ok_or_else(|| {
                                 format!(
                                     "unrecognized PROJJSON ScaleUnit {u} for parameter '{name}'"
                                 )
