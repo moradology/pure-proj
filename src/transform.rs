@@ -280,31 +280,38 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             }
         }
 
-        if src.is_geographic() {
-            // Mollweide is widest nearest the equator. CEA has constant width.
-            let cut_origin = match dst.projection() {
-                Projection::Mollweide(m) => Some((m.lon0, m.false_easting)),
-                Projection::CylindricalEqualArea(p) if self.same_datum => {
-                    Some((p.lon0, p.false_easting))
+        let cut_origin = match dst.projection() {
+            Projection::Mollweide(p) => Some((p.lon0, p.false_easting)),
+            Projection::Sinusoidal(p) => Some((p.lon0, p.false_easting)),
+            Projection::EqualEarth(p) => Some((p.lon0, p.false_easting)),
+            Projection::CylindricalEqualArea(p) => Some((p.lon0, p.false_easting)),
+            Projection::Equirectangular(p) => Some((p.lon0, p.false_easting)),
+            Projection::Mercator(p) => Some((p.lon0, p.false_easting)),
+            Projection::WorldMercator | Projection::WebMercator => Some((0.0, 0.0)),
+            _ => None,
+        };
+        // Cylindrical projections have constant width. Pseudocylindrical
+        // projections are widest on the parallel nearest the equator.
+        if src.is_geographic()
+            && self.same_datum
+            && let Some((lon0, fe)) = cut_origin
+        {
+            let lat = 0.0_f64.clamp(y0, y1);
+            acc.push_point(project(x0, lat));
+            acc.push_point(project(x1, lat));
+            // Use both exact one-sided limits at the first cut in the interval.
+            // Sampling at cut ± epsilon would still miss points closer to it.
+            let seam = lon0.to_degrees() + 180.0;
+            let cut = x0 + (seam - x0).rem_euclid(360.0);
+            if cut <= x1
+                && let Some((x, y)) = dst.projection().forward_deg_checked(seam, lat)
+            {
+                let radius = (x - fe).abs();
+                if cut < x1 {
+                    acc.push_point(Some((fe - radius, y)));
                 }
-                _ => None,
-            };
-            if let Some((lon0, fe)) = cut_origin {
-                let lat = 0.0_f64.clamp(y0, y1);
-                acc.push_point(project(x0, lat));
-                acc.push_point(project(x1, lat));
-                // First copy of the cut at or east of the west edge. At the cut the
-                // two limiting eastings are symmetric about false easting.
-                let cut = x0 + (lon0.to_degrees() + 180.0 - x0).rem_euclid(360.0);
-                if cut <= x1 {
-                    let (x, y) = dst.projection().forward_deg(lon0.to_degrees() + 180.0, lat);
-                    let radius = (x - fe).abs();
-                    if cut < x1 {
-                        acc.push_point(Some((fe - radius, y)));
-                    }
-                    if cut > x0 || cut + 360.0 <= x1 {
-                        acc.push_point(Some((fe + radius, y)));
-                    }
+                if cut > x0 || cut + 360.0 <= x1 {
+                    acc.push_point(Some((fe + radius, y)));
                 }
             }
         }
@@ -460,6 +467,28 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
                     }
                     let (gx, gy) = at(good);
                     acc.push_point(valid(gx, gy));
+                }
+                // With a datum shift the cut can move with latitude. Bracket
+                // each east-to-west jump in the transformed scan instead.
+                if !self.same_datum
+                    && src.is_geographic()
+                    && let Some((_, fe)) = cut_origin
+                    && let (Some((mut lo, Some((left, _)))), Some((right, _))) = (prev, cur)
+                    && left > fe
+                    && right < fe
+                {
+                    let mut hi = t;
+                    for _ in 0..BISECT {
+                        let mid = 0.5 * (lo + hi);
+                        let (mx, my) = at(mid);
+                        let Some(p) = valid(mx, my) else { break };
+                        acc.push_point(Some(p));
+                        if p.0 > fe {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
                 }
                 prev = Some((t, cur));
             }

@@ -307,6 +307,15 @@ pub(crate) struct CrsClaims {
 }
 
 impl CrsClaims {
+    /// Modified Krovak requires an additional correction even when the name
+    /// and parameters otherwise look like standard Krovak.
+    pub(crate) fn validate_method_epsg(method: Option<u32>) -> Result<(), String> {
+        if let Some(code @ (1042 | 1043)) = method {
+            return Err(format!("unsupported Krovak Modified method (EPSG:{code})"));
+        }
+        Ok(())
+    }
+
     /// Both formats normalize axis order, but the model has no general axis sign transform.
     pub(crate) fn validate_axis_direction(
         &mut self,

@@ -77,9 +77,10 @@ impl CrsModel {
     }
     /// Parse a WKT1 or WKT2 CRS string into the model and its authority code (the top-level
     /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
-    /// Mollweide/Geostationary definition), validating syntax and checking that any explicit
+    /// Mollweide/Geostationary definition or a custom datum shift). An explicit WKT1 `TOWGS84`
+    /// that differs from the authority's Helmert shift replaces it. All other explicit
     /// parameters (CRS kind, datum/ellipsoid, prime meridian, projection method and parameters,
-    /// linear unit) agree with the code's definition. East/north axes use the usual x/y
+    /// linear unit) must agree with the code's definition. East/north axes use the usual x/y
     /// order even when listed north first. Unsupported west/south directions are rejected.
     ///
     /// # Errors
@@ -90,8 +91,8 @@ impl CrsModel {
     /// unknown code.
     pub fn from_wkt(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
         let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| e.into_crs_error(wkt))?;
-        let declared =
-            crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
+        let declared = crate::wkt::DeclaredCrs::from_wkt_node_for_model(&root)
+            .map_err(|e| e.into_crs_error(wkt))?;
         if matches!(declared.kind, crate::wkt::DeclaredKind::Unknown) {
             return Err(CrsError::Invalid {
                 input: truncate_for_error(wkt),
@@ -104,10 +105,12 @@ impl CrsModel {
         if let Some(code) = root.top_level_epsg_code() {
             let code = u32::from(code);
             let model = Self::from_epsg(code)?;
-            declared.validate_against_with(
+            if let Some(shift) = declared.validate_with_towgs84_override(
                 &model,
                 &crate::wkt::ValidateOptions::new().with_epsg(code),
-            )?;
+            )? {
+                return Ok((model.with_helmert(shift), None));
+            }
             return Ok((model, Some(code)));
         }
         if let Some(54009) = root.top_level_esri_code() {
@@ -115,7 +118,7 @@ impl CrsModel {
             declared.validate_against(&model)?;
             return Ok((model, Some(54009)));
         }
-        match crate::wkt::model_from_wkt_node(&root) {
+        match crate::wkt::model_from_wkt_node(&root, &declared) {
             Ok(Some(resolved)) => Ok(resolved),
             Ok(None) => Err(CrsError::Invalid {
                 input: truncate_for_error(wkt),
