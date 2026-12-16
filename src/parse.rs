@@ -91,8 +91,8 @@ impl CrsModel {
     /// unknown code.
     pub fn from_wkt(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
         let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| e.into_crs_error(wkt))?;
-        let declared =
-            crate::wkt::DeclaredCrs::from_wkt_node(&root).map_err(|e| e.into_crs_error(wkt))?;
+        let declared = crate::wkt::DeclaredCrs::from_wkt_node_for_model(&root)
+            .map_err(|e| e.into_crs_error(wkt))?;
         if matches!(declared.kind, crate::wkt::DeclaredKind::Unknown) {
             return Err(CrsError::Invalid {
                 input: truncate_for_error(wkt),
@@ -118,7 +118,7 @@ impl CrsModel {
             declared.validate_against(&model)?;
             return Ok((model, Some(54009)));
         }
-        match crate::wkt::model_from_wkt_node(&root) {
+        match crate::wkt::model_from_wkt_node(&root, &declared) {
             Ok(Some(resolved)) => Ok(resolved),
             Ok(None) => Err(CrsError::Invalid {
                 input: truncate_for_error(wkt),

@@ -1840,15 +1840,25 @@ impl<'a> WktNode<'a> {
         })
     }
 
-    fn towgs84_params(&self) -> Option<[f64; 7]> {
+    fn towgs84_params(&self, require_finite: bool) -> PResult<Option<[f64; 7]>> {
+        let invalid = || WktParseError::Invalid("TOWGS84 requires 3 or 7 finite parameters".into());
         if !matches!(self.args.len(), 3 | 7) {
-            return None;
+            return Err(invalid());
         }
         let mut params = [0.0; 7];
-        for (i, param) in params[..self.args.len()].iter_mut().enumerate() {
-            *param = self.arg_f64(i)?;
+        for (arg, param) in self.args.iter().zip(&mut params) {
+            let WktArg::Atom(raw) = arg else {
+                return Err(invalid());
+            };
+            *param = raw.parse().map_err(|_| invalid())?;
         }
-        Some(params)
+        if params.into_iter().all(f64::is_finite) {
+            Ok(Some(params))
+        } else if require_finite {
+            Err(invalid())
+        } else {
+            Ok(None)
+        }
     }
 
     /// Conversion factor of a unit node: accepts quoted or unquoted numerics, matching
@@ -2244,8 +2254,10 @@ fn validate_wgs84_compatible_wkt_params(
 /// Returns `Ok(None)` if the WKT is not a supported authority-free projection method,
 /// `Err(reason)` if it is a recognized method (e.g. Mollweide or Geostationary) with invalid or
 /// unsupported datum/ellipsoid/prime-meridian/unit/sweep parameters.
-pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> PResult<Option<(CrsModel, Option<u32>)>> {
-    let declared = DeclaredCrs::from_wkt_node(root)?;
+pub(crate) fn model_from_wkt_node(
+    root: &WktNode<'_>,
+    declared: &DeclaredCrs,
+) -> PResult<Option<(CrsModel, Option<u32>)>> {
     let Some(params) = declared.projection() else {
         return Ok(None);
     };
@@ -2254,7 +2266,7 @@ pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> PResult<Option<(CrsMode
     };
     match classify_projection_method(method_name) {
         Some(ExpectedMethod::Mollweide) => {
-            let ellip = validate_wgs84_compatible_wkt_params(&declared, "Mollweide")?;
+            let ellip = validate_wgs84_compatible_wkt_params(declared, "Mollweide")?;
 
             let unit = params.linear_unit_m.unwrap_or(1.0);
             if !unit.is_finite() || unit <= 0.0 {
@@ -2275,7 +2287,7 @@ pub(crate) fn model_from_wkt_node(root: &WktNode<'_>) -> PResult<Option<(CrsMode
             )))
         }
         Some(ExpectedMethod::Geostationary) => {
-            let ellip = validate_wgs84_compatible_wkt_params(&declared, "Geostationary")?;
+            let ellip = validate_wgs84_compatible_wkt_params(declared, "Geostationary")?;
             let ext = parse_proj4_extension(root)?;
             if let Some(ref ext_proj) = ext.proj
                 && ext_proj != "geos"
@@ -2724,7 +2736,17 @@ fn extract_wkt_scale_unit(node: &WktNode<'_>) -> Option<ScaleUnit> {
 }
 
 impl DeclaredCrs {
-    pub(crate) fn from_wkt_node(root: &WktNode<'_>) -> PResult<Self> {
+    fn from_wkt_node(root: &WktNode<'_>) -> PResult<Self> {
+        // Parameter extraction tolerates non-finite numbers in authority-free WKT.
+        Self::extract_wkt(root, false)
+    }
+
+    pub(crate) fn from_wkt_node_for_model(root: &WktNode<'_>) -> PResult<Self> {
+        // Resolving a model must never turn an invalid shift into an absent one.
+        Self::extract_wkt(root, true)
+    }
+
+    fn extract_wkt(root: &WktNode<'_>, for_model: bool) -> PResult<Self> {
         let mut claims = CrsClaims {
             epsg: root.top_level_epsg_code().map(u32::from),
             ..CrsClaims::default()
@@ -2817,12 +2839,7 @@ impl DeclaredCrs {
                     }
                 }
                 if let Some(tw) = datum.find_child(&["TOWGS84"]) {
-                    claims.datum.towgs84 = tw.towgs84_params();
-                    if claims.epsg.is_some() && claims.datum.towgs84.is_none() {
-                        return Err(WktParseError::Invalid(
-                            "TOWGS84 requires 3 or 7 finite parameters".into(),
-                        ));
-                    }
+                    claims.datum.towgs84 = tw.towgs84_params(for_model || claims.epsg.is_some())?;
                 }
             }
             if let Some(pm) = geog.find_child(&["PRIMEM"])

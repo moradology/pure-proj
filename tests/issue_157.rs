@@ -86,6 +86,30 @@ fn invalid_shifts_cannot_fall_back_to_the_authority() {
 }
 
 #[test]
+fn authority_free_mollweide_rejects_malformed_towgs84() {
+    let wkt = |shift: &str| {
+        format!(
+            r#"PROJCS["Mollweide",GEOGCS["WGS 84",DATUM["WGS_1984",
+            SPHEROID["WGS 84",6378137,298.257223563],TOWGS84[{shift}]],
+            PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],
+            PROJECTION["Mollweide"],UNIT["metre",1]]"#
+        )
+    };
+    assert!(CrsModel::from_wkt(&wkt("0,0,0")).is_ok());
+    for shift in ["100,200,300,0", "0,0,0,0", "bad,0,0", "0,0,0,0,bad,0,0"] {
+        let input = wkt(shift);
+        assert!(CrsModel::from_wkt(&input).is_err(), "{shift}");
+        assert!(DeclaredCrs::from_wkt(&input).is_err(), "{shift}");
+    }
+    let non_finite = wkt("NaN,0,0,0,0,0,0");
+    assert!(CrsModel::from_wkt(&non_finite).is_err());
+    assert_eq!(
+        DeclaredCrs::from_wkt(&non_finite).unwrap().datum.towgs84,
+        None
+    );
+}
+
+#[test]
 fn bounds_cover_both_limits_of_projected_longitude_cuts() {
     for (code, cut) in [
         (8858, 90.),
