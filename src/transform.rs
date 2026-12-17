@@ -9,9 +9,47 @@ pub use warp::Warp;
 use std::borrow::Borrow;
 
 use crate::crs::Projection;
-use crate::edge_bounds::walk_edge_bounds;
+use crate::edge_bounds::{EdgeBoundsAcc, walk_edge_bounds};
 use crate::tiles::ORIGIN_SHIFT;
 use crate::{Bounds, CrsError, CrsModel, TransformError};
+
+// Search one finite edge bracket. Keep both coordinates of each actual
+// projection, never an interpolated value or a point across an invalid gap.
+fn refine_extremum(
+    mut lo: f64,
+    mut hi: f64,
+    score: impl Fn((f64, f64)) -> f64,
+    sample: impl Fn(f64) -> Option<(f64, f64)>,
+    acc: &mut EdgeBoundsAcc,
+) {
+    const R: f64 = 0.6180339887498949;
+    let mut evaluate = |t| {
+        let p = sample(t)?;
+        acc.push_point(Some(p));
+        Some(score(p))
+    };
+    let mut a = hi - R * (hi - lo);
+    let mut b = lo + R * (hi - lo);
+    let (Some(mut fa), Some(mut fb)) = (evaluate(a), evaluate(b)) else {
+        return;
+    };
+    // Golden section reuses one projection per step.
+    for _ in 0..32 {
+        if fa < fb {
+            lo = a;
+            (a, fa) = (b, fb);
+            b = lo + R * (hi - lo);
+            let Some(v) = evaluate(b) else { return };
+            fb = v;
+        } else {
+            hi = b;
+            (b, fb) = (a, fa);
+            a = hi - R * (hi - lo);
+            let Some(v) = evaluate(a) else { return };
+            fa = v;
+        }
+    }
+}
 
 /// A transform from one [`CrsModel`] into another, created by [`CrsModel::transformer_to`],
 /// [`Transformer::new`], or [`Transformer::from_epsg`].
@@ -444,7 +482,8 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
         };
         // Web Mercator's pole boundary is singular (y -> inf); it is handled above.
         let bisect_ok = !dst.is_web_mercator();
-        let mut scan_line = |at: &dyn Fn(f64) -> (f64, f64)| {
+        let mut scan_line = |at: &dyn Fn(f64) -> (f64, f64), edge: bool| {
+            let mut before: Option<(f64, f64)> = None;
             let mut prev: Option<(f64, Option<(f64, f64)>)> = None;
             for i in 0..=SCAN {
                 let t = i as f64 / SCAN as f64;
@@ -490,6 +529,46 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
                         }
                     }
                 }
+                // Consider every local turn, including ties between two knots.
+                // A longitude jump is not a smooth X bracket. Y can still turn there.
+                if edge && let (Some(a), Some((_, Some(b))), Some(c)) = (before, prev, cur) {
+                    for (axis, (l, m, r)) in
+                        [(a.0, b.0, c.0), (a.1, b.1, c.1)].into_iter().enumerate()
+                    {
+                        if axis == 0
+                            && ((l - m).abs() > jump_threshold || (r - m).abs() > jump_threshold)
+                        {
+                            continue;
+                        }
+                        // A turn within half a step of a corner can leave the
+                        // corner as the best knot. Check the one-sided slope
+                        // of the quadratic through the first/last three knots.
+                        let dl = m - l;
+                        let dr = r - m;
+                        let near_corner = (i == 2 && dr.abs() > 3.0 * dl.abs())
+                            || (i == SCAN && dl.abs() > 3.0 * dr.abs());
+                        let sign = if near_corner {
+                            (dl - dr).signum()
+                        } else if l < m && m >= r {
+                            1.0
+                        } else if l > m && m <= r {
+                            -1.0
+                        } else {
+                            continue;
+                        };
+                        refine_extremum(
+                            (i - 2) as f64 / SCAN as f64,
+                            t,
+                            |p| sign * if axis == 0 { p.0 } else { p.1 },
+                            |u| {
+                                let (x, y) = at(u);
+                                valid(x, y)
+                            },
+                            &mut acc,
+                        );
+                    }
+                }
+                before = prev.and_then(|(_, p)| p);
                 prev = Some((t, cur));
             }
         };
@@ -501,11 +580,11 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
             row_ys.push(y0 + h * f);
             col_xs.push(x0 + w * f);
         }
-        for &ly in &row_ys {
-            scan_line(&|t| (x0 + w * t, ly));
+        for (i, &ly) in row_ys.iter().enumerate() {
+            scan_line(&|t| (x0 + w * t, ly), i < 2);
         }
-        for &lx in &col_xs {
-            scan_line(&|t| (lx, y0 + h * t));
+        for (i, &lx) in col_xs.iter().enumerate() {
+            scan_line(&|t| (lx, y0 + h * t), i < 2);
         }
 
         if acc.is_valid() {
