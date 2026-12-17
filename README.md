@@ -90,6 +90,39 @@ all candidates. The sampled `bounds` method can miss interior extrema.
 See the method documentation for numerical assumptions. Run
 `cargo run --release --example warp_planning` for the microbenchmarks.
 
+## Why pure-proj
+
+`pure-proj` covers the projection and CRS-resolution work that tile servers and browsers need,
+without `libproj`, `proj.db` or a C toolchain. Measured against PROJ 9.9.1 on 1,000,000 random
+points per projection (same-datum pairs, core calls only, single thread, AMD Threadripper
+3960X), it is faster in every case and agrees with PROJ's default to a few nanometres:
+
+| Projection | pure-proj fwd / inv, ns per point | PROJ fwd / inv | Speedup | Max difference from PROJ |
+| --- | ---: | ---: | ---: | ---: |
+| Web Mercator (3857) | 31 / 22 | 87 / 75 | 2.8x / 3.5x | 5.3 nm |
+| UTM 10N, in zone (32610) | 110 / 100 | 154 / 171 | 1.4x / 1.7x | 4.2 nm |
+| UTM 10N, up to 30 degrees off meridian | 129 / 130 | 169 / 184 | 1.3x / 1.4x | 4.2 nm |
+| LAEA Europe (3035) | 91 / 109 | 103 / 150 | 1.1x / 1.4x | 5.7 nm |
+| Lambert-93 LCC (2154) | 44 / 52 | 109 / 226 | 2.5x / 4.4x | 4.7 nm |
+| CONUS Albers (5070) | 39 / 34 | 79 / 123 | 2.0x / 3.6x | 7.5 nm |
+| Antarctic polar stereographic (3031) | 56 / 41 | 101 / 307 | 1.8x / 7.4x | 2.6 nm |
+
+Creating a transformer takes about 0.1-0.3 microseconds, against roughly 100 microseconds for
+PROJ's `proj_create_crs_to_crs`, which matters for short-lived processes such as serverless
+functions.
+
+![Transverse Mercator: accuracy vs speed for pure-proj, PROJ and PROJ +approx](https://raw.githubusercontent.com/moradology/pure-proj/main/benchmarks/proj_pareto.png)
+
+For Transverse Mercator, PROJ's faster `+approx` option takes about 72 ns forward (against 110 ns
+for `pure-proj`) but differs from PROJ's default by 15 micrometres inside a UTM zone and by about
+115 m at 30 degrees off the central meridian. `pure-proj` and PROJ's default sit on the same
+accuracy line, with `pure-proj` the cheaper of the two.
+
+These results cover same-datum projection math only. Datum transformations and grid shifts are
+outside what was measured, and `pure-proj` supports only Helmert shifts (see
+[Limitations](#limitations)). Figures come from one machine with background load; see
+[`benchmarks/proj-compare`](benchmarks/proj-compare) to reproduce them.
+
 ## Features
 
 - **EPSG table:** 3,247 projected codes, 842 extended projected codes (datum-shifted), 70 shifted geographic codes, and 229 WGS84-like geographic codes. CI tests every projected entry in the core table against PROJ reference coordinates (`tests/data/*.csv`) to within 1 mm.

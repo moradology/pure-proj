@@ -1,0 +1,15 @@
+[package]
+name = "pure-proj-compare-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: keeps the PROJ comparison out of the library build.
+[workspace]
+
+[dependencies]
+pure-proj = { path = "../../.." }
+
+[profile.release]
+opt-level = 3
+lto = true
