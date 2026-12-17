@@ -1354,3 +1354,67 @@ fn mollweide_polar_sweep() {
         }
     }
 }
+
+#[test]
+fn bounds_laea_top_edge_peak_between_samples() {
+    let t = Transformer::from_epsg(3035, 3857).unwrap();
+    let b = t
+        .bounds(Bounds::from_array([
+            3_300_000., 3_000_000., 5_500_000., 4_500_000.,
+        ]))
+        .unwrap();
+    assert!(b.max_y >= 9_249_874.95, "{b:?}");
+    for y in [4_499_999., 4_500_000.] {
+        let p = t.point(4_321_000., y).unwrap();
+        assert!(b.contains(p.0, p.1), "{p:?} outside {b:?}");
+    }
+}
+
+#[test]
+fn bounds_curved_projected_edges_and_interiors() {
+    for (src, dst, rect) in [
+        (3857, 3035, [-900_000., 4_000_000., 3_400_000., 8_000_000.]),
+        (
+            3857,
+            3413,
+            [-9_000_000., 7_000_000., 8_000_000., 13_000_000.],
+        ),
+        // The central meridian lies inside the first half-step.
+        (32632, 3857, [497_000., 4_000_000., 820_000., 6_000_000.]),
+        (32632, 3857, [230_000., 4_000_000., 820_000., 6_000_000.]),
+        (3857, 32632, [650_000., 4_000_000., 1_300_000., 7_000_000.]),
+    ] {
+        let t = Transformer::from_epsg(src, dst).unwrap();
+        let b = t.bounds(Bounds::from_array(rect)).unwrap();
+        let [x0, y0, x1, y1] = rect;
+        for i in 0..=257 {
+            for j in 0..=257 {
+                let x = x0 + (x1 - x0) * f64::from(i) / 257.;
+                let y = y0 + (y1 - y0) * f64::from(j) / 257.;
+                let p = t.point(x, y).unwrap();
+                assert!(b.contains(p.0, p.1), "{src}->{dst}: {p:?} outside {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bounds_partial_domain_and_longitude_cut() {
+    let utm = Transformer::from_epsg(4326, 32632).unwrap();
+    let b = utm.bounds(Bounds::new(70., 0., 90., 1.)).unwrap();
+    assert!(b.is_finite());
+    assert!(utm.point(90., 0.).is_err());
+    for i in 0..=2000 {
+        if let Ok((x, y)) = utm.point(70. + f64::from(i) / 100., 0.) {
+            assert!(b.contains(x, y), "{x}, {y} outside {b:?}");
+        }
+    }
+
+    let web = Transformer::from_epsg(4326, 3857).unwrap();
+    let b = web.bounds(Bounds::new(172., -10., 191., 20.)).unwrap();
+    assert_eq!((b.min_x, b.max_x), (-ORIGIN_SHIFT, ORIGIN_SHIFT));
+    for lon in [179.999999, 180.000001] {
+        let (x, y) = web.point(lon, 5.).unwrap();
+        assert!(b.contains(x, y));
+    }
+}
