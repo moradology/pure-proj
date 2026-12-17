@@ -276,7 +276,7 @@ pub(crate) fn classify_parameter_name(normalized_name: &str) -> Option<Parameter
         | "azimuth of initial line"
         | "azimuth at projection centre"
         | "azimuth at projection center" => Some(ParameterKind::Azimuth),
-        "rectified grid angle" | "angle from rectified to skew grid" => {
+        "rectified grid angle" | "angle from rectified to skew grid" | "xy plane rotation" => {
             Some(ParameterKind::RectifiedGridAngle)
         }
         _ => None,
