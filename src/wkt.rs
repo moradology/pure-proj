@@ -751,7 +751,7 @@ impl DeclaredCrs {
         } else if opts.epsg.is_none() && model.is_wgs84_degrees() && model.shift_grid().is_none() {
             expected.allow_earth_sphere = true;
         }
-        self.validate_expected(&expected)
+        self.validate_expected(&expected, model.projection())
             .map_err(|kind| CrsMismatch::new(opts.epsg, kind))?;
 
         let (Some(towgs84), Some(h)) = (self.datum.towgs84, model.helmert()) else {
@@ -780,7 +780,11 @@ impl DeclaredCrs {
             .ok_or_else(|| CrsMismatch::new(opts.epsg, MismatchKind::Towgs84 { towgs84 }))
     }
 
-    fn validate_expected(&self, expected: &ExpectedEpsgParams) -> Result<(), MismatchKind> {
+    fn validate_expected(
+        &self,
+        expected: &ExpectedEpsgParams,
+        projection: &Projection,
+    ) -> Result<(), MismatchKind> {
         let claims = CrsClaimsRef::from_declared(self);
         let datum = claims.datum;
         let proj = claims.projection();
@@ -917,7 +921,7 @@ impl DeclaredCrs {
         // 7. Projection method
         if let Some(ref method_name) = proj.method
             && let Some(expected_method) = expected.method
-            && !expected_method.matches(classify_projection_method(method_name))
+            && !expected_method.matches(method_name, proj, projection)
         {
             return Err(MismatchKind::Method {
                 declared: method_name.clone(),
@@ -1167,8 +1171,33 @@ impl ExpectedMethod {
         }
     }
 
-    fn matches(self, declared: Option<Self>) -> bool {
-        let Some(declared) = declared else {
+    fn matches(self, name: &str, params: &DeclaredProjection, projection: &Projection) -> bool {
+        let norm = normalize_label(name);
+        // These ESRI names carry constraints beyond the projection family.
+        match norm.as_str() {
+            "stereographic north pole" => {
+                return matches!(projection, Projection::PolarStereographic(p) if !p.south);
+            }
+            "stereographic south pole" => {
+                return matches!(projection, Projection::PolarStereographic(p) if p.south);
+            }
+            // ESRI uses Double_Stereographic for EPSG Oblique Stereographic.
+            "stereographic" => {
+                return self == Self::PolarStereographic
+                    && params
+                        .lat0_deg
+                        .is_some_and(|lat| (lat.abs() - 90.0).abs() <= 1e-3);
+            }
+            "hotine oblique mercator azimuth center" => {
+                return matches!(projection, Projection::SwissObliqueMercator(_))
+                    || matches!(projection, Projection::HotineObliqueMercator(p) if !p.no_uoff);
+            }
+            "rectified skew orthomorphic natural origin" => {
+                return matches!(projection, Projection::HotineObliqueMercator(p) if p.no_uoff);
+            }
+            _ => {}
+        }
+        let Some(declared) = classify_normalized_method(&norm) else {
             return false;
         };
         self == declared
@@ -1661,10 +1690,13 @@ impl ExpectedEpsgParams {
 // ---------------------------------------------------------------------------
 
 fn classify_projection_method(name: &str) -> Option<ExpectedMethod> {
-    let norm = normalize_label(name);
+    classify_normalized_method(&normalize_label(name))
+}
+
+fn classify_normalized_method(norm: &str) -> Option<ExpectedMethod> {
     if norm.contains("pseudo mercator") || norm.contains("mercator auxiliary sphere") {
         Some(ExpectedMethod::PseudoMercator)
-    } else if norm.contains("transverse mercator") || norm == "tmerc" {
+    } else if norm.contains("transverse mercator") || matches!(norm, "tmerc" | "gauss kruger") {
         Some(ExpectedMethod::TransverseMercator)
     } else if norm.contains("swiss oblique")
         || norm.contains("hotine oblique mercator azimuth center")
@@ -1683,13 +1715,13 @@ fn classify_projection_method(name: &str) -> Option<ExpectedMethod> {
         Some(ExpectedMethod::Albers)
     } else if norm.contains("polar stereographic") {
         Some(ExpectedMethod::PolarStereographic)
-    } else if norm.contains("oblique stereographic") {
+    } else if norm.contains("oblique stereographic") || norm == "double stereographic" {
         Some(ExpectedMethod::ObliqueStereographic)
     } else if norm.contains("lambert azimuthal equal area") {
         Some(ExpectedMethod::Laea)
     } else if norm.contains("sinusoidal") {
         Some(ExpectedMethod::Sinusoidal)
-    } else if norm.contains("cylindrical equal area") {
+    } else if norm.contains("cylindrical equal area") || norm == "behrmann" {
         Some(ExpectedMethod::CylindricalEqualArea)
     } else if norm.contains("equal earth") {
         Some(ExpectedMethod::EqualEarth)
@@ -2934,6 +2966,15 @@ impl DeclaredCrs {
                     );
                 }
             }
+        }
+
+        // Behrmann fixes the standard parallel even when ESRI omits it.
+        if proj
+            .method
+            .as_deref()
+            .is_some_and(|name| normalize_label(name) == "behrmann")
+        {
+            proj.std_parallel_1_deg.get_or_insert(30.0);
         }
 
         root.validate_axes(&mut claims, &proj)?;
