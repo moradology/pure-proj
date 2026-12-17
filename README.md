@@ -143,7 +143,7 @@ CI builds `wasm32-unknown-unknown` with and without default features.
 
 ### Companion crates
 
-- [`pure-proj-core`](https://github.com/moradology/pure-proj/tree/main/core): raster geometry, XYZ tile math, and GeoTIFF GeoKeys, with no CRS engine.
+- [`pure-proj-core`](https://github.com/moradology/pure-proj/tree/main/core): WGS84 geodesics, raster geometry, XYZ tile math, and GeoTIFF GeoKeys, with no CRS engine.
 - [`pure-proj-sensor`](https://github.com/moradology/pure-proj/tree/main/sensor): GCP fitting and RPC coefficients.
 
 Both support `no_std` with `alloc`. `pure-proj` re-exports their types. If you depend on more than one of these crates, use the same source and version for all of them so Cargo resolves a single copy of the shared types. [benchmarks/README.md](https://github.com/moradology/pure-proj/blob/main/benchmarks/README.md) covers build cost and feature selection.
