@@ -143,21 +143,7 @@ pub fn epsg_codes() -> impl Iterator<Item = u32> {
     codes.into_iter().map(u32::from)
 }
 
-/// Wrap a finite angle into `[-180, 180]`, preserving both endpoints.
-#[inline]
-pub(crate) fn wrap_degrees(angle: f64) -> f64 {
-    if (-180.0..=180.0).contains(&angle) {
-        return angle;
-    }
-    let w = angle % 360.0;
-    if w > 180.0 {
-        w - 360.0
-    } else if w < -180.0 {
-        w + 360.0
-    } else {
-        w
-    }
-}
+pub(crate) use pure_proj_core::geodesic::wrap_degrees;
 
 const _: () = {
     const fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}

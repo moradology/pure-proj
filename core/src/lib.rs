@@ -1,9 +1,10 @@
-//! Raster geometry and GeoTIFF metadata, independent of CRS resolution.
+//! WGS84 geodesics, raster geometry and GeoTIFF metadata, independent of CRS resolution.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
 
 mod affine;
+pub mod geodesic;
 pub mod geotiff;
 pub mod tiles;
 mod vocab;

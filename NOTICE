@@ -58,7 +58,7 @@ published crate.
 2. Algorithms
 -------------------------------------------------------------------------------
 
-The geodesic solvers (`src/geodesic.rs`) and authalic-latitude series
+The geodesic solvers (`core/src/geodesic.rs`) and authalic-latitude series
 (`src/ellipsoid.rs`) are independent Rust implementations of the methods
 published in:
 

@@ -465,11 +465,11 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
 
 #[test]
 fn geodesic_equatorial_meridional_and_antipodal_symmetry() {
-    // Strictly equatorial east and west arcs match Ellipsoid::WGS84.a() * dlon exactly
+    // Strictly equatorial east and west arcs match WGS84_A * dlon exactly
     for dlon in [10.0_f64, 90.0, 170.0] {
         let east = inverse(0.0, 0.0, dlon, 0.0);
         let west = inverse(0.0, 0.0, -dlon, 0.0);
-        let expected = Ellipsoid::WGS84.a() * dlon.to_radians();
+        let expected = WGS84_A * dlon.to_radians();
         assert!((east.distance_m - expected).abs() < DIST_TOL_M);
         assert!((west.distance_m - expected).abs() < DIST_TOL_M);
         assert!(azi_diff_deg(east.azi1_deg, 90.0) < AZI_TOL_DEG);
