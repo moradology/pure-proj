@@ -56,21 +56,26 @@ impl ObliqueStereographic {
         let nu0 = ellip.a / one_minus_e2_sin2.sqrt();
         let r = (rho0 * nu0).sqrt();
         let n = (1.0 + e2 * cos0.powi(4) / (1.0 - e2)).sqrt();
-        let s1 = (1.0 + sin0) / (1.0 - sin0);
-        let s2 = (1.0 - e * sin0) / (1.0 + e * sin0);
-        let w1 = (s1 * s2.powf(e)).powf(n);
-        let sin_chi0_init = (w1 - 1.0) / (w1 + 1.0);
-        let c = (n + sin0) * (1.0 - sin_chi0_init) / ((n - sin0) * (1.0 + sin_chi0_init));
-        let w2 = c * w1;
-        let chi0 = 2.0 * w2.sqrt().atan() - std::f64::consts::FRAC_PI_2;
+        // EPSG 9809 simplifies to sin(chi0) = sin0 / n. Factor
+        // n² - sin0² before taking the square root to retain the polar distance.
+        let n_cos_chi0 = cos0 * (1.0 + e2 * cos0 * cos0 / (1.0 - e2)).sqrt();
+        let chi0 = sin0.atan2(n_cos_chi0);
+        // Match isometric latitudes at the origin. At either pole n tends
+        // to one and the two spherical terms cancel in the limit.
+        let ln_c = if lat0_deg.abs() == 90.0 {
+            2.0 * e * (e * sin0).atanh()
+        } else {
+            let psi0 = lat0.tan().asinh() - e * (e * sin0).atanh();
+            2.0 * ((sin0 / n_cos_chi0).asinh() - n * psi0)
+        };
         Self {
             e,
             lon0,
             k0,
             r,
             n,
-            c,
-            ln_c: c.ln(),
+            c: ln_c.exp(),
+            ln_c,
             chi0,
             sin_chi0: chi0.sin(),
             cos_chi0: chi0.cos(),
@@ -141,15 +146,15 @@ impl ObliqueStereographic {
         } else {
             let ce = 2.0 * (rho / (2.0 * self.r * self.k0)).atan();
             let (sin_ce, cos_ce) = ce.sin_cos();
-            let chi = (cos_ce * self.sin_chi0 + dy * sin_ce * self.cos_chi0 / rho)
-                .clamp(-1.0, 1.0)
-                .asin();
-            let lam =
-                (dx * sin_ce).atan2(rho * self.cos_chi0 * cos_ce - dy * self.sin_chi0 * sin_ce);
+            let x = self.cos_chi0 * cos_ce - (dy / rho) * self.sin_chi0 * sin_ce;
+            let y = (dx / rho) * sin_ce;
+            let z = cos_ce * self.sin_chi0 + (dy / rho) * sin_ce * self.cos_chi0;
+            let chi = z.atan2(x.hypot(y));
+            let lam = y.atan2(x);
             (chi, lam)
         };
         let lon = self.lon0 + lam / self.n;
-        let psi_chi = 0.5 * ((1.0 + chi.sin()) / (1.0 - chi.sin())).ln();
+        let psi_chi = chi.tan().asinh();
         let iso = (psi_chi - 0.5 * self.ln_c) / self.n;
         let lat = inverse_isometric_lat(iso, self.e);
         (lon, lat)
@@ -571,13 +576,11 @@ impl RotatedPole {
         let dl = lon_rad - self.lam_p - std::f64::consts::PI;
         let (sin_phi, cos_phi) = lat_rad.sin_cos();
         let (sin_dl, cos_dl) = dl.sin_cos();
-        let phi_r = (self.sin_phi_p * sin_phi - self.cos_phi_p * cos_phi * cos_dl)
-            .clamp(-1.0, 1.0)
-            .asin();
-        let lam_r = wrap_dlon(
-            (cos_phi * sin_dl).atan2(self.sin_phi_p * cos_phi * cos_dl + self.cos_phi_p * sin_phi)
-                + self.lam_r0,
-        );
+        let x = self.sin_phi_p * cos_phi * cos_dl + self.cos_phi_p * sin_phi;
+        let y = cos_phi * sin_dl;
+        let z = self.sin_phi_p * sin_phi - self.cos_phi_p * cos_phi * cos_dl;
+        let phi_r = z.atan2(x.hypot(y));
+        let lam_r = wrap_dlon(y.atan2(x) + self.lam_r0);
         (lam_r.to_degrees(), phi_r.to_degrees())
     }
 
@@ -597,15 +600,11 @@ impl RotatedPole {
         let dlr = rlon_deg.to_radians() - self.lam_r0;
         let (sin_pr, cos_pr) = phi_r.sin_cos();
         let (sin_dlr, cos_dlr) = dlr.sin_cos();
-        let phi = (self.sin_phi_p * sin_pr + self.cos_phi_p * cos_pr * cos_dlr)
-            .clamp(-1.0, 1.0)
-            .asin();
-        let lam = wrap_dlon(
-            self.lam_p
-                + std::f64::consts::PI
-                + (cos_pr * sin_dlr)
-                    .atan2(self.sin_phi_p * cos_pr * cos_dlr - self.cos_phi_p * sin_pr),
-        );
+        let x = self.sin_phi_p * cos_pr * cos_dlr - self.cos_phi_p * sin_pr;
+        let y = cos_pr * sin_dlr;
+        let z = self.sin_phi_p * sin_pr + self.cos_phi_p * cos_pr * cos_dlr;
+        let phi = z.atan2(x.hypot(y));
+        let lam = wrap_dlon(self.lam_p + std::f64::consts::PI + y.atan2(x));
         (lam, phi)
     }
 }

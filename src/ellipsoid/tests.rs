@@ -955,3 +955,63 @@ fn krovak_nonzero_offsets_follow_proj_axis_order() {
         }
     }
 }
+
+#[test]
+fn rotated_pole_precision_at_both_poles() {
+    let rp = RotatedPole::new(80.0, 0.0, 0.0);
+    for (sign, lon) in [(1.0_f64, 0.0_f64), (-1.0, 180.0)] {
+        let (_, rlat) = rp.forward(lon.to_radians(), (sign * 80.0).to_radians());
+        assert!((rlat - sign * 90.0).abs() < 1e-12, "{rlat}");
+        let (_, lat) = rp.inverse(lon, sign * 80.0);
+        assert!((lat.to_degrees() - sign * 90.0).abs() < 1e-12, "{lat}");
+
+        let near = sign * 89.999_999_9;
+        let (x, y) = rp.inverse(37.0, near);
+        let (rlon, rlat) = rp.forward(x, y);
+        assert!((rlat - near).abs() < 1e-12);
+        assert!((rlon - 37.0).abs() * near.to_radians().cos() < 1e-12);
+        let (x, y) = rp.forward(0.7, near.to_radians());
+        let (lon, lat) = rp.inverse(x, y);
+        assert!((lat.to_degrees() - near).abs() < 1e-12);
+        assert!((lon - 0.7).abs() * lat.cos() < 1e-14);
+    }
+}
+
+#[test]
+fn sterea_precision_high_origin() {
+    for sign in [-1.0, 1.0] {
+        let p = ObliqueStereographic::new(Ellipsoid::WGS84, sign * 89.9956, 0.0, 1.0, 0.0, 0.0);
+        let (x, y) = p.forward(0.0, 0.0);
+        assert_eq!(x, 0.0);
+        // 55-digit WGS84 reference from issue #167, reflected across the equator.
+        assert!((y + sign * 12_712_623.779_713_36).abs() < 1e-3, "{y}");
+    }
+}
+
+#[test]
+fn sterea_precision_round_trips() {
+    for origin in [
+        -90.0_f64,
+        -89.999_999_9,
+        -89.9956,
+        -45.0,
+        0.0,
+        45.0,
+        89.9956,
+        89.999_999_9,
+        90.0,
+    ] {
+        let p = ObliqueStereographic::new(Ellipsoid::WGS84, origin, 0.0, 1.0, 0.0, 0.0);
+        let (x, y) = p.forward(0.0, origin.to_radians());
+        assert!(x.hypot(y) < 1e-6, "{origin}: {x}, {y}");
+        assert!((p.inverse(0.0, 0.0).1 - origin.to_radians()).abs() < 1e-11);
+        for (lon, lat) in [(0.0, 0.0), (0.3, -0.5), (-0.2, 0.7)] {
+            let (x, y) = p.forward(lon, lat);
+            let (l, b) = p.inverse(x, y);
+            assert!(
+                (l - lon).abs() < 1e-11 && (b - lat).abs() < 1e-11,
+                "{origin}: {l}, {b}"
+            );
+        }
+    }
+}
