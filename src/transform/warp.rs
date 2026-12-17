@@ -361,7 +361,7 @@ impl Warp {
                 for i in 0..N {
                     (xs[i], ys[i]) = center(col - skip + i);
                 }
-                self.tr.points_soa(&mut xs, &mut ys);
+                let _ = self.tr.points_soa(&mut xs, &mut ys);
                 for i in 0..len {
                     record(start + i, self.source_pixel(xs[skip + i], ys[skip + i]));
                 }

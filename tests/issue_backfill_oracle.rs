@@ -21,7 +21,7 @@ fn issue_62_overflowing_angleunit_must_not_silently_pass_validation() {
         PRIMEM["Greenwich",0],
         UNIT["huge",1e308],
         AUTHORITY["EPSG","4326"]]"#;
-    let res = CrsModel::from_wkt(wkt);
+    let res = CrsModel::from_wkt_with_authority(wkt);
     assert!(
         res.is_err(),
         "overflowing UNIT[\"huge\",1e308] must not silently pass EPSG:4326 validation, got {res:?}"
@@ -35,7 +35,7 @@ fn issue_63_geogcs_radian_unit_must_not_be_accepted_as_degrees() {
         PRIMEM["Greenwich",0],
         UNIT["radian",1],
         AUTHORITY["EPSG","4326"]]"#;
-    let res = CrsModel::from_wkt(wkt);
+    let res = CrsModel::from_wkt_with_authority(wkt);
     assert!(
         res.is_err(),
         "GEOGCS with radian UNIT claiming degree-based EPSG:4326 must be rejected, got {res:?}"
@@ -54,7 +54,7 @@ fn issue_64_epsg_2065_must_reject_tampered_prime_meridian() {
         PROJECTION["Krovak"],
         UNIT["metre",1],
         AUTHORITY["EPSG","2065"]]"#;
-    let res = CrsModel::from_wkt(tampered);
+    let res = CrsModel::from_wkt_with_authority(tampered);
     assert!(
         res.is_err(),
         "EPSG:2065 with tampered PRIMEM[\"Ferro\",90] must be rejected, got {res:?}"
@@ -315,7 +315,7 @@ fn issue_84_from_user_str_must_reject_malformed_crs84_and_esri_suffixes() {
         "+proj=utm +zone=10 +datum=OGC:CRS84",
         "garbage:esri::54009",
     ] {
-        let res = CrsModel::from_user_str(bad);
+        let res = CrsModel::from_user_str_with_authority(bad);
         assert!(
             res.is_err(),
             "malformed CRS string {bad:?} must be rejected, got {res:?}"

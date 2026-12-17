@@ -104,8 +104,8 @@ fn krovak_authentic_proj_9_8_1_wkt1_and_wkt2_accepted() {
         assert_eq!(proj.false_easting_m, Some(0.0), "{name} false_easting_m");
         assert_eq!(proj.false_northing_m, Some(0.0), "{name} false_northing_m");
 
-        let (model, epsg) =
-            CrsModel::from_wkt(wkt).unwrap_or_else(|e| panic!("{name} from_wkt failed: {e}"));
+        let (model, epsg) = CrsModel::from_wkt_with_authority(wkt)
+            .unwrap_or_else(|e| panic!("{name} from_wkt failed: {e}"));
         assert_eq!(epsg, Some(code), "{name} resolved EPSG");
         declared
             .validate_against_with(&model, &ValidateOptions::new().with_epsg(code))
@@ -219,12 +219,12 @@ fn krovak_tampered_wkt1_and_wkt2_rejected() {
     for (name, code, wkt) in cases {
         let model = CrsModel::from_epsg(*code).unwrap();
         let declared = DeclaredCrs::from_wkt(wkt).unwrap();
-        let err_from_wkt = CrsModel::from_wkt(wkt);
+        let err_from_wkt = CrsModel::from_wkt_with_authority(wkt);
         let err_validate =
             declared.validate_against_with(&model, &ValidateOptions::new().with_epsg(*code));
         if !matches!(err_from_wkt, Err(CrsError::Mismatch { .. })) {
             failures.push(format!(
-                "{name}: CrsModel::from_wkt expected WktMismatch, got {err_from_wkt:?}"
+                "{name}: CrsModel::from_wkt_with_authority expected WktMismatch, got {err_from_wkt:?}"
             ));
         }
         if err_validate.is_ok() {
@@ -321,7 +321,7 @@ fn krovak_seeded_tamper_sweep() {
         }
 
         let wkt = build_krovak_wkt2(code, ferro, lat0, lon0, k0, fe, fn_);
-        let res = CrsModel::from_wkt(&wkt);
+        let res = CrsModel::from_wkt_with_authority(&wkt);
         if should_reject && !matches!(res, Err(CrsError::Mismatch { .. })) {
             failures.push(format!(
                 "case {idx} (EPSG:{code}): expected WktMismatch, got {res:?}"

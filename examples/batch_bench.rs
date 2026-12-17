@@ -108,29 +108,29 @@ fn main() {
 
     let global_ll = make_lonlat(N, -179.0, 179.0, -84.0, 84.0);
     let mut global_3857 = global_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut global_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut global_3857);
 
     let utm_ll = make_lonlat(N, 6.0, 12.0, 42.0, 52.0);
     let mut utm_xy = utm_ll.clone();
-    wgs84.transformer_to(&utm32).points(&mut utm_xy);
+    let _ = wgs84.transformer_to(&utm32).points(&mut utm_xy);
     let mut utm_3857 = utm_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut utm_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut utm_3857);
 
     let albers_ll = make_lonlat(N, -120.0, -75.0, 26.0, 48.0);
     let mut albers_xy = albers_ll.clone();
-    wgs84.transformer_to(&albers).points(&mut albers_xy);
+    let _ = wgs84.transformer_to(&albers).points(&mut albers_xy);
 
     let lcc_ll = make_lonlat(N, -4.0, 8.0, 42.0, 51.0);
     let mut lcc_xy = lcc_ll.clone();
-    wgs84.transformer_to(&lcc).points(&mut lcc_xy);
+    let _ = wgs84.transformer_to(&lcc).points(&mut lcc_xy);
 
     let polar_ll = make_lonlat(N, -170.0, 170.0, 65.0, 88.0);
     let mut polar_xy = polar_ll.clone();
-    wgs84.transformer_to(&polar).points(&mut polar_xy);
+    let _ = wgs84.transformer_to(&polar).points(&mut polar_xy);
 
     let uk_ll = make_lonlat(N, -5.0, 1.5, 50.0, 57.0);
     let mut uk_xy = uk_ll.clone();
-    wgs84.transformer_to(&osgb).points(&mut uk_xy);
+    let _ = wgs84.transformer_to(&osgb).points(&mut uk_xy);
 
     println!("Benchmarking N={N} points (median of {ITERS} runs, release, Mpts/s):");
     bench_case("4326 -> 3857", &wgs84, &merc, &global_ll);

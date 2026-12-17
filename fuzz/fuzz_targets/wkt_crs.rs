@@ -1,4 +1,4 @@
-//! Fuzz `CrsModel::from_wkt` / `wkt::extract_epsg` / `DeclaredCrs::validate_against_with`.
+//! Fuzz `CrsModel::from_wkt_with_authority` / `wkt::extract_epsg` / `DeclaredCrs::validate_against_with`.
 //!
 //! Input layout: the first byte selects the mode.
 //! - even: the remaining bytes are WKT text (UTF-8, lossily decoded). Seeds use this mode.
@@ -214,7 +214,7 @@ fn build(spec: &Spec) -> (String, bool) {
 }
 
 fn check(wkt: &str, unit_invalid: bool) {
-    let res = CrsModel::from_wkt(wkt);
+    let res = CrsModel::from_wkt_with_authority(wkt);
     let extracted = extract_epsg(wkt);
 
     if wkt.len() > MAX_WKT_BYTES {

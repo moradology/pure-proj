@@ -86,9 +86,15 @@ fn ct_mercator_validates_nat_origin_lat_before_filtering() {
     let m2sp_from_sp1 = CrsModel::from_geokeys(&make_merc(Some(60.0), Some(0.0))).unwrap();
 
     let wgs84 = CrsModel::from_epsg(4326).unwrap();
-    let (x_1sp, y_1sp) = wgs84.transform_point(&m1sp, 1.0, 0.0).unwrap();
-    let (x_2sp, y_2sp) = wgs84.transform_point(&m2sp_from_nat, 1.0, 0.0).unwrap();
-    let (x_sp1, y_sp1) = wgs84.transform_point(&m2sp_from_sp1, 1.0, 0.0).unwrap();
+    let (x_1sp, y_1sp) = wgs84.transformer_to(&m1sp).point(1.0, 0.0).unwrap();
+    let (x_2sp, y_2sp) = wgs84
+        .transformer_to(&m2sp_from_nat)
+        .point(1.0, 0.0)
+        .unwrap();
+    let (x_sp1, y_sp1) = wgs84
+        .transformer_to(&m2sp_from_sp1)
+        .point(1.0, 0.0)
+        .unwrap();
     assert!(y_1sp.abs() < 1e-9 && y_2sp.abs() < 1e-9 && y_sp1.abs() < 1e-9);
     assert!((x_2sp - x_sp1).abs() < 1e-9);
     // At lat_ts = 60°, k0 ≈ cos(60°) ≈ 0.501 (ellipsoidal), so x_2sp is roughly half of x_1sp.

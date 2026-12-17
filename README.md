@@ -4,18 +4,6 @@
 
 A pure-Rust coordinate reference system (CRS) and map-projection engine. It ships 4,000+ built-in EPSG codes, parses WKT and PROJJSON, runs closed-form projections and WGS84 geodesics, and evaluates RPC00B and GCP sensor models. It does not need `libproj`, `proj.db`, a C toolchain, or network access.
 
-## Installation
-
-```sh
-cargo add pure-proj
-```
-
-Or add this line under `[dependencies]` in `Cargo.toml`.
-
-```toml
-pure-proj = "0.1"
-```
-
 ## Example
 
 From the repository root, run `cargo run --example quickstart`. The [`examples/quickstart.rs`](https://github.com/moradology/pure-proj/blob/main/examples/quickstart.rs) example converts a point from WGS84 to UTM and back, then computes the geodesic distance from San Francisco to New York.
@@ -23,8 +11,8 @@ From the repository root, run `cargo run --example quickstart`. The [`examples/q
 The example below also covers batch transforms, bounding boxes, and raster reprojection.
 
 ```rust
-use pure_proj::geodesic::geodesic_distance_m;
-use pure_proj::{Affine2D, Bounds, CrsModel, Transformer, Warp};
+use pure_proj::geodesic;
+use pure_proj::{Affine2D, CrsModel, Transformer, Warp};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // a) Point transform and its inverse. Degrees in, metres out; (x, y) = (lon, lat).
@@ -40,12 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut pts = [[-122.4194, 37.7749], [-74.0060, 40.7128]];
     let ok = to_merc.points(&mut pts); // failed points become NaN
     assert_eq!(ok, 2);
-    let bbox = to_merc.bounds(Bounds {
-        min_x: -123.0,
-        min_y: 37.0,
-        max_x: -122.0,
-        max_y: 38.0,
-    })?;
+    let bbox = to_merc.bounds([-123.0, 37.0, -122.0, 38.0])?;
     println!("{bbox:?}");
 
     // c) Scanline raster reprojection: output pixel centres -> source pixel coordinates.
@@ -59,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{valid} valid pixels in row 0");
 
     // d) Geodesic distance on WGS84 (Karney).
-    let m = geodesic_distance_m(-122.4194, 37.7749, -74.0060, 40.7128);
+    let m = geodesic::distance_m(-122.4194, 37.7749, -74.0060, 40.7128);
     println!("{:.1} km", m / 1000.0);
     Ok(())
 }
@@ -73,6 +56,20 @@ Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 - Dependencies: `thiserror` plus the companion crates [`pure-proj-core`](https://github.com/moradology/pure-proj/tree/main/core) and [`pure-proj-sensor`](https://github.com/moradology/pure-proj/tree/main/sensor). `serde_json` and `geo-types` are optional.
 
 A `CrsModel` is a `Projection` plus a `DatumBridge` to WGS84. The bridge is either none, a Helmert shift, or a shift grid with an explicit `GridFallback`. You transform through a `Transformer`. Its `point` and `bounds` methods return a typed `TransformError` on failure, and its bulk `points` method writes NaN for points that fail. Resolution and parsing errors are `CrsError`.
+
+`CrsModel::epsg()` returns the canonical code for the resolved model. For example, EPSG:4979 resolves to the horizontal WGS84 model with canonical code 4326. Use `CrsModel::from_user_str_with_authority` or `CrsModel::from_wkt_with_authority` to retain the input code alongside the model.
+
+## Installation
+
+```sh
+cargo add pure-proj
+```
+
+Or add this line under `[dependencies]` in `Cargo.toml`.
+
+```toml
+pure-proj = "0.2"
+```
 
 ## Planning raster reads
 
@@ -98,7 +95,7 @@ See the method documentation for numerical assumptions. Run
 - **EPSG table:** 3,247 projected codes, 842 extended projected codes (datum-shifted), 70 shifted geographic codes, and 229 WGS84-like geographic codes. CI tests every projected entry in the core table against PROJ reference coordinates (`tests/data/*.csv`) to within 1 mm.
 - **Parsing:** EPSG codes, URIs/URNs, PROJ strings, WKT1/WKT2, GeoTIFF GeoKeys, and PROJJSON (behind the `projjson` feature). `wkt::DeclaredCrs` cross-checks declared WKT/PROJJSON parameters against the resolved CRS and returns structured `CrsMismatch` errors.
 - **Projections:** Transverse Mercator, Lambert Conformal Conic, Albers Equal Area, polar and oblique Stereographic, Hotine Oblique Mercator, Krovak, Lambert Azimuthal Equal Area, Mollweide, Equal Earth, Geostationary, and rotated pole.
-- **Geodesics:** `geodesic::geodesic_inverse` and `geodesic::geodesic_direct`, based on Karney's algorithms.
+- **Geodesics:** `geodesic::inverse` and `geodesic::direct`, based on Karney's algorithms.
 - **Sensor models:** RPC00B forward/inverse, and GCP polynomial fitting (`fit_gcps`, `GcpPoly`).
 
 ### Cargo features
@@ -147,7 +144,7 @@ If the counts change, update the numbers above. The `table_tests::epsg_counts` u
 - **Unit and reference tests:** `RUST_MIN_STACK=8388608 cargo test` (CI sets the same stack size).
 - **Differential oracle:** the [oracle workflow](https://github.com/moradology/pure-proj/blob/main/.github/workflows/oracle.yml) regenerates transforms from a pinned `libproj` (pyproj 3.8.0) and compares pure-proj against them on pushes to `main`, release tags, pull requests, and weekly.
 - **Fuzzing:** `fuzz/` is a standalone [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) crate. It is not part of the published package. CI runs each target for 60 seconds.
-  - `wkt_crs` feeds `CrsModel::from_wkt` and `wkt::extract_epsg` raw text and structured mutations. It checks that nothing panics, that oversized inputs return `CrsError::WktLimitExceeded`, that unit factors are finite and positive, and that EPSG codes round-trip.
+  - `wkt_crs` feeds `CrsModel::from_wkt_with_authority` and `wkt::extract_epsg` raw text and structured mutations. It checks that nothing panics, that oversized inputs return `CrsError::WktLimitExceeded`, that unit factors are finite and positive, and that EPSG codes round-trip.
   - `projjson_crs` feeds `wkt::DeclaredCrs::from_projjson`. It checks that nothing panics, that parameters are finite, that EPSG ids round-trip, and that PROJJSON and WKT validation agree.
 
 ```sh

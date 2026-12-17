@@ -200,17 +200,17 @@ fn crs_model_rejects_non_finite_inputs() {
         let crs = CrsModel::from_epsg(epsg).expect("supported EPSG");
         for &(a, b) in &bad {
             total += 1;
-            let (x, y) = crs.from_lonlat_deg(a, b);
+            let (x, y) = crs.from_lonlat_deg_raw(a, b);
             if !x.is_nan() || !y.is_nan() {
                 failures.push(format!(
-                    "EPSG:{epsg} from_lonlat_deg({a}, {b}) -> ({x}, {y}), expected (NaN, NaN)"
+                    "EPSG:{epsg} from_lonlat_deg_raw({a}, {b}) -> ({x}, {y}), expected (NaN, NaN)"
                 ));
             }
             total += 1;
-            let (lon, lat) = crs.to_lonlat_deg(a, b);
+            let (lon, lat) = crs.to_lonlat_deg_raw(a, b);
             if !lon.is_nan() || !lat.is_nan() {
                 failures.push(format!(
-                    "EPSG:{epsg} to_lonlat_deg({a}, {b}) -> ({lon}, {lat}), expected (NaN, NaN)"
+                    "EPSG:{epsg} to_lonlat_deg_raw({a}, {b}) -> ({lon}, {lat}), expected (NaN, NaN)"
                 ));
             }
         }
@@ -226,7 +226,7 @@ fn crs_model_rejects_non_finite_inputs() {
 
 #[test]
 fn geodesic_direct_domain_and_longitude_wrapping_oracle() {
-    use pure_proj::geodesic::{geodesic_direct, geodesic_inverse};
+    use pure_proj::geodesic::{direct, inverse};
 
     // 1. Any non-finite argument or |lat1| > 90 must yield all-NaN (lon_deg, lat_deg, azi2_deg).
     let bad_inputs = [
@@ -241,17 +241,17 @@ fn geodesic_direct_domain_and_longitude_wrapping_oracle() {
         (0.0, 0.0, 45.0, f64::INFINITY),
     ];
     for (lon1, lat1, azi1, s12) in bad_inputs {
-        let out = geodesic_direct(lon1, lat1, azi1, s12);
+        let out = direct(lon1, lat1, azi1, s12);
         assert!(
             out.lon_deg.is_nan() && out.lat_deg.is_nan() && out.azi2_deg.is_nan(),
-            "geodesic_direct({lon1}, {lat1}, {azi1}, {s12}) -> {out:?}, expected all-NaN"
+            "direct({lon1}, {lat1}, {azi1}, {s12}) -> {out:?}, expected all-NaN"
         );
     }
 
-    // 2. Multi-turn longitude wrapping in `geodesic_inverse` must match normalized longitudes.
-    let reference = geodesic_inverse(10.0, 35.0, -25.0, 42.0);
+    // 2. Multi-turn longitude wrapping in `inverse` must match normalized longitudes.
+    let reference = inverse(10.0, 35.0, -25.0, 42.0);
     for turns in [-360_000.0_f64, -720.0, -360.0, 360.0, 720.0, 360_000.0] {
-        let got = geodesic_inverse(10.0 + turns, 35.0, -25.0 - turns, 42.0);
+        let got = inverse(10.0 + turns, 35.0, -25.0 - turns, 42.0);
         assert!(
             (got.distance_m - reference.distance_m).abs() < 1e-6
                 && (got.azi1_deg - reference.azi1_deg).abs() < 1e-9
@@ -290,7 +290,7 @@ fn web_mercator_scalar_and_batch_inverse_parity_oracle() {
     assert_eq!(tf.points_soa(&mut bx, &mut by), xs.len());
 
     for i in 0..xs.len() {
-        let (slon, slat) = crs_3857.to_lonlat_deg(xs[i], ys[i]);
+        let (slon, slat) = crs_3857.to_lonlat_deg_raw(xs[i], ys[i]);
         assert!(
             slon.is_finite() && slat.is_finite(),
             "expected finite inverse at ({}, {}), got ({slon}, {slat})",

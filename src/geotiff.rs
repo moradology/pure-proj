@@ -1,5 +1,5 @@
 //! GeoTIFF georeferencing: raw [`GeoKeys`], their resolution to a [`CrsModel`]
-//! ([`GeoKeysExt::to_crs_model`]), and [`GeoKeyError`].
+//! ([`CrsModel::from_geokeys`]), and [`GeoKeyError`].
 
 use crate::CrsModel;
 use crate::crs::{
@@ -47,36 +47,21 @@ impl CrsModel {
     /// # Errors
     ///
     /// [`crate::CrsError::GeoKey`] when the keys describe an unsupported or invalid CRS.
-    #[inline]
-    pub fn from_geokeys(keys: &GeoKeys) -> Result<Self, crate::CrsError> {
-        keys.to_crs_model().map_err(crate::CrsError::from)
-    }
-}
-
-/// Optional method syntax for callers migrating to [`CrsModel::from_geokeys`].
-pub trait GeoKeysExt {
-    /// Resolve the keys and retain detailed GeoTIFF errors.
-    fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError>;
-}
-
-impl GeoKeysExt for GeoKeys {
-    /// Resolve the directory with the same datum and unit checks as
-    /// [`CrsModel::from_geokeys`].
-    ///
-    /// # Examples
     ///
     /// ```
-    /// use pure_proj::geotiff::{GeoKeys, GeoKeysExt};
-    ///
+    /// use pure_proj::{CrsModel, geotiff::GeoKeys};
     /// let mut keys = GeoKeys::default();
     /// keys.model_type = Some(1);
     /// keys.projected_cs_type = Some(32610);
-    /// let crs = keys.to_crs_model()?;
-    /// assert_eq!(crs.epsg(), Some(32610));
-    /// # Ok::<(), pure_proj::geotiff::GeoKeyError>(())
+    /// assert_eq!(CrsModel::from_geokeys(&keys)?.epsg(), Some(32610));
+    /// # Ok::<(), pure_proj::CrsError>(())
     /// ```
-    fn to_crs_model(&self) -> Result<CrsModel, GeoKeyError> {
-        let gk = self;
+    #[inline]
+    pub fn from_geokeys(keys: &GeoKeys) -> Result<Self, crate::CrsError> {
+        Self::resolve_geokeys(keys).map_err(crate::CrsError::from)
+    }
+
+    fn resolve_geokeys(gk: &GeoKeys) -> Result<Self, GeoKeyError> {
         let unsupported = |reason: &str| GeoKeyError {
             reason: reason.to_string(),
             projected: gk.projected_cs_type,
@@ -469,8 +454,7 @@ impl GeoKeysExt for GeoKeys {
         // World Mollweide) with GTModelTypeGeoKey=32767, no ProjectedCSTypeGeoKey /
         // ProjCoordTransGeoKey, and `ESRI PE String = PROJCS[...]` in GeoAsciiParamsTag (34737).
         if let Some(pe_wkt) = esri_pe_wkt {
-            let (model, _code) =
-                CrsModel::from_wkt(pe_wkt).map_err(|e| unsupported(&e.to_string()))?;
+            let model = CrsModel::from_wkt(pe_wkt).map_err(|e| unsupported(&e.to_string()))?;
             if let Some(u_code) = gk.proj_linear_units
                 && u_code != 32767
             {

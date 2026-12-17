@@ -4,7 +4,6 @@ use super::*;
 use crate::Bounds;
 use crate::ellipsoid::SweepAxis;
 use crate::geotiff::GeoKeys;
-use crate::geotiff::GeoKeysExt;
 use crate::tiles::ORIGIN_SHIFT;
 
 #[test]
@@ -133,7 +132,10 @@ fn refuses_what_it_cannot_place() {
         ("no CRS keys at all", GeoKeys::default()),
     ];
     for (what, gk) in refused {
-        assert!(gk.to_crs_model().is_err(), "{what} should be refused");
+        assert!(
+            CrsModel::from_geokeys(&gk).is_err(),
+            "{what} should be refused"
+        );
     }
 }
 
@@ -144,9 +146,7 @@ fn accepts_geographic_crs_on_wgs84_like_datums() {
             k.model_type = Some(2);
             k.geographic_type = Some(gcs);
         });
-        let model = gk
-            .to_crs_model()
-            .unwrap_or_else(|e| panic!("EPSG:{gcs}: {e}"));
+        let model = CrsModel::from_geokeys(&gk).unwrap_or_else(|e| panic!("EPSG:{gcs}: {e}"));
         assert!(model.is_wgs84_degrees(), "EPSG:{gcs}");
         assert_eq!(model.epsg(), Some(u32::from(gcs)), "EPSG:{gcs}");
     }
@@ -234,7 +234,10 @@ fn refuses_degenerate_and_non_finite_user_defined_geokeys() {
         ),
     ];
     for (what, gk) in cases {
-        assert!(gk.to_crs_model().is_err(), "{what} should be refused");
+        assert!(
+            CrsModel::from_geokeys(&gk).is_err(),
+            "{what} should be refused"
+        );
     }
 }
 
@@ -246,10 +249,8 @@ fn ferro_and_paris_prime_meridians_are_scoped_to_corresponding_epsg() {
         k.prime_meridian = Some(8909);
         k.prime_meridian_long = Some(-17.666_666_666_666_668);
     });
-    let crs_5221 = gk_ferro
-        .to_crs_model()
-        .expect("5221 with Ferro PM must be accepted");
-    let (e, n) = crs_5221.from_lonlat_deg(14.42, 50.08);
+    let crs_5221 = CrsModel::from_geokeys(&gk_ferro).expect("5221 with Ferro PM must be accepted");
+    let (e, n) = crs_5221.from_lonlat_deg_raw(14.42, 50.08);
     assert!((e + 743_017.93).abs() < 0.05 && (n + 1_043_830.86).abs() < 0.05);
 
     // EPSG:4326 with Ferro PM (8909) must still be refused
@@ -258,14 +259,14 @@ fn ferro_and_paris_prime_meridians_are_scoped_to_corresponding_epsg() {
         k.geographic_type = Some(4326);
         k.prime_meridian = Some(8909);
     });
-    assert!(gk_4326_ferro.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&gk_4326_ferro).is_err());
 
     // EPSG:29702 (Tananarive Paris) accepts Paris PM (8903)
     let gk_paris = keys(|k| {
         k.projected_cs_type = Some(29702);
         k.prime_meridian = Some(8903);
     });
-    assert!(gk_paris.to_crs_model().is_ok());
+    assert!(CrsModel::from_geokeys(&gk_paris).is_ok());
 }
 
 #[test]
@@ -589,16 +590,16 @@ fn polar_bbox_preserves_projected_edge_northings() {
 fn line_pole_polar_strip_does_not_expand_to_global_3857_width() {
     // Narrow 20°-wide polar strip straddling lon=0° in EPSG:6933 (CylindricalEqualArea).
     let cea = CrsModel::from_epsg(6933).unwrap();
-    let (x0, y0) = cea.from_lonlat_deg(-10.0, 80.0);
-    let (x1, y1) = cea.from_lonlat_deg(10.0, 90.0);
+    let (x0, y0) = cea.from_lonlat_deg_raw(-10.0, 80.0);
+    let (x1, y1) = cea.from_lonlat_deg_raw(10.0, 90.0);
     let bbox_3857 = cea
         .transformer_to(&CrsModel::WEB_MERCATOR)
         .bounds(Bounds::from_array([x0, y0, x1, y1]))
         .ok()
         .map(Bounds::to_array)
         .unwrap();
-    let (m_west, _) = CrsModel::WEB_MERCATOR.from_lonlat_deg(-10.0, 80.0);
-    let (m_east, _) = CrsModel::WEB_MERCATOR.from_lonlat_deg(10.0, 80.0);
+    let (m_west, _) = CrsModel::WEB_MERCATOR.from_lonlat_deg_raw(-10.0, 80.0);
+    let (m_east, _) = CrsModel::WEB_MERCATOR.from_lonlat_deg_raw(10.0, 80.0);
     assert!(
         (bbox_3857[0] - m_west).abs() < 1.0 && (bbox_3857[2] - m_east).abs() < 1.0,
         "narrow CEA polar strip unexpectedly expanded to global 3857 width: {bbox_3857:?}"
@@ -895,7 +896,7 @@ fn crs_model_epsg_recovers_canonical_codes() {
         ("EPSG:3413", 3413),
         ("EPSG:3031", 3031),
     ] {
-        let (crs, parsed_code) = CrsModel::from_user_str(input).unwrap();
+        let (crs, parsed_code) = CrsModel::from_user_str_with_authority(input).unwrap();
         assert_eq!(parsed_code, Some(u32::from(expected)));
         assert_eq!(
             crs.epsg(),
@@ -933,11 +934,11 @@ fn crs_model_from_epsg_and_epsg_roundtrip() {
     assert_eq!(CrsModel::from_epsg(900913).unwrap(), CrsModel::WEB_MERCATOR);
     assert_eq!(CrsModel::from_epsg(4979).unwrap(), CrsModel::WGS84);
     assert_eq!(
-        CrsModel::from_user_str("+init=epsg:4979").unwrap(),
+        CrsModel::from_user_str_with_authority("+init=epsg:4979").unwrap(),
         (CrsModel::WGS84, Some(4979))
     );
     assert_eq!(
-        CrsModel::from_wkt(
+        CrsModel::from_wkt_with_authority(
             r#"GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,3],ID["EPSG",4979]]"#
         )
         .unwrap(),
@@ -954,20 +955,19 @@ fn crs_model_from_epsg_and_epsg_roundtrip() {
     // WKT1 & WKT2
     let wkt1 = r#"PROJCS["WGS 84 / Pseudo-Mercator",AUTHORITY["EPSG","3857"]]"#;
     assert_eq!(
-        CrsModel::from_wkt(wkt1).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt1).unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     let wkt2 = r#"PROJCRS["WGS 84 / UTM zone 10N",BASEGEOGCRS["WGS 84",ID["EPSG",4326]],ID["EPSG",32610]]"#;
-    assert_eq!(CrsModel::from_wkt(wkt2).unwrap().0.epsg(), Some(32610));
+    assert_eq!(CrsModel::from_wkt(wkt2).unwrap().epsg(), Some(32610));
     assert!(CrsModel::from_wkt(r#"PROJCS["Custom",UNIT["metre",1]]"#).is_err());
 
     // PROJ4
-    let (south, code) = CrsModel::from_user_str("+proj=utm +zone=10 +south").unwrap();
+    let (south, code) =
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +south").unwrap();
     assert_eq!((south.epsg(), code), (Some(32710), Some(32710)));
     assert_eq!(
-        CrsModel::from_user_str("+proj=longlat +datum=WGS84")
-            .unwrap()
-            .0,
+        CrsModel::from_user_str("+proj=longlat +datum=WGS84").unwrap(),
         CrsModel::WGS84
     );
     assert!(CrsModel::from_user_str("+proj=bogus").is_err());
@@ -1084,9 +1084,7 @@ fn mollweide_from_geo_keys_esri_pe_string_and_bounds() {
         keys
     };
 
-    let crs = gk
-        .to_crs_model()
-        .expect("GDAL ESRI:54009 GeoKeys should parse");
+    let crs = CrsModel::from_geokeys(&gk).expect("GDAL ESRI:54009 GeoKeys should parse");
     assert_eq!(crs, CrsModel::world_mollweide());
     assert_eq!(crs.epsg(), None);
     assert_eq!(crs.linear_unit().metres(), 1.0);
@@ -1114,37 +1112,37 @@ fn mollweide_from_geo_keys_esri_pe_string_and_bounds() {
     // Conflicting linear units override (feet vs Meter in PE string) must be rejected
     let mut bad_unit = gk.clone();
     bad_unit.proj_linear_units = Some(9002);
-    assert!(bad_unit.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_unit).is_err());
 
     // Non-WGS84 datum in ESRI PE String must be rejected
     let mut bad_datum = gk.clone();
     bad_datum.pcs_citation = Some(
         r#"ESRI PE String = PROJCS["NAD27_Mollweide",GEOGCS["GCS_North_American_1927",DATUM["D_North_American_1927",SPHEROID["Clarke_1866",6378206.4,294.9786982]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],UNIT["Meter",1.0]]"#.to_string(),
     );
-    assert!(bad_datum.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_datum).is_err());
 
     // ProjectionGeoKey (3074) with a real code must take precedence over stale ESRI PE String
     let mut with_3074 = gk.clone();
     with_3074.projection_code = Some(16031);
-    assert!(with_3074.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&with_3074).is_err());
 
     // Unrecognized ProjLinearUnitsGeoKey (e.g. 9036 km) must be rejected
     let mut km_unit = gk.clone();
     km_unit.proj_linear_units = Some(9036);
-    assert!(km_unit.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&km_unit).is_err());
 
     // Contradictory ESRI:54009 authority in ESRI PE String (central_meridian=30) must be rejected
     let mut bad_auth = gk.clone();
     bad_auth.pcs_citation = Some(
         r#"ESRI PE String = PROJCS["World_Mollweide",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["central_meridian",30],UNIT["metre",1],AUTHORITY["ESRI","54009"]]"#.to_string(),
     );
-    assert!(bad_auth.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_auth).is_err());
 
     // Conflicting explicit GeoKeys sphere radius vs PE string WGS84 must be rejected
     let mut bad_ellip = gk;
     bad_ellip.semi_major_axis = Some(6_371_000.0);
     bad_ellip.inv_flattening = Some(0.0);
-    assert!(bad_ellip.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_ellip).is_err());
 
     // Bbox wider than the Mollweide ellipse at the equator ([-19e6, -1e6, 19e6, 1e6])
     // must resolve the full [-180°, +180°] longitude span via ellipse-boundary intersections.
@@ -1196,9 +1194,7 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
         keys
     };
 
-    let goes = gk_goes
-        .to_crs_model()
-        .expect("GDAL GOES-16 GeoKeys should parse");
+    let goes = CrsModel::from_geokeys(&gk_goes).expect("GDAL GOES-16 GeoKeys should parse");
     assert_eq!(goes.epsg(), None);
     assert!(matches!(goes.projection(),
         Projection::Geostationary(g)
@@ -1206,9 +1202,9 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
                 && (g.h - 35_786_023.0).abs() < 1e-6
                 && (g.lon0.to_degrees() + 75.0).abs() < 1e-9
     ));
-    let (gx, gy) = goes.from_lonlat_deg(-100.0, 40.0);
+    let (gx, gy) = goes.from_lonlat_deg_raw(-100.0, 40.0);
     assert!((gx - (-1_947_935.149)).abs() < 1.0 && (gy - 3_852_931.246).abs() < 1.0);
-    let (rlon, rlat) = goes.to_lonlat_deg(gx, gy);
+    let (rlon, rlat) = goes.to_lonlat_deg_raw(gx, gy);
     assert!((rlon + 100.0).abs() < 1e-6 && (rlat - 40.0).abs() < 1e-6);
 
     // Meteosat (sweep=y) via GTCitationGeoKey (1026)
@@ -1221,35 +1217,33 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
         keys.proj_linear_units = Some(9001);
         keys
     };
-    let met = gk_met
-        .to_crs_model()
-        .expect("GDAL Meteosat GeoKeys should parse");
+    let met = CrsModel::from_geokeys(&gk_met).expect("GDAL Meteosat GeoKeys should parse");
     assert!(matches!(met.projection(),
         Projection::Geostationary(g)
             if g.sweep == SweepAxis::Y && (g.h - 35_785_831.0).abs() < 1e-6
     ));
-    let (mx, my) = met.from_lonlat_deg(15.0, 30.0);
-    let (mlon, mlat) = met.to_lonlat_deg(mx, my);
+    let (mx, my) = met.from_lonlat_deg_raw(15.0, 30.0);
+    let (mlon, mlat) = met.to_lonlat_deg_raw(mx, my);
     assert!((mlon - 15.0).abs() < 1e-6 && (mlat - 30.0).abs() < 1e-6);
 
     // ProjectionGeoKey (3074) precedence, linear unit & ellipsoid reconciliation
     let mut with_3074 = gk_goes.clone();
     with_3074.projection_code = Some(16031);
-    assert!(with_3074.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&with_3074).is_err());
 
     let mut bad_unit = gk_goes.clone();
     bad_unit.proj_linear_units = Some(9002);
-    assert!(bad_unit.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_unit).is_err());
 
     let mut km_unit = gk_goes.clone();
     km_unit.proj_linear_units = Some(9036);
-    assert!(km_unit.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&km_unit).is_err());
 
     let mut bad_ellip = gk_goes;
     bad_ellip.geographic_type = Some(32767);
     bad_ellip.semi_major_axis = Some(6_371_000.0);
     bad_ellip.inv_flattening = Some(0.0);
-    assert!(bad_ellip.to_crs_model().is_err());
+    assert!(CrsModel::from_geokeys(&bad_ellip).is_err());
 
     // Real GDAL 3.12 / rasterio 1.5 GeoTIFF outputs:
     // 1. Meteosat ESRI PE String with PARAMETER["Height", ...] & Option=0 (no EXTENSION["PROJ4"])
@@ -1264,8 +1258,7 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
         keys.proj_linear_units = Some(9001);
         keys
     };
-    let gdal_met = gk_gdal_met
-        .to_crs_model()
+    let gdal_met = CrsModel::from_geokeys(&gk_gdal_met)
         .expect("GDAL 3.12 Meteosat ESRI PE String should parse");
     assert!(matches!(gdal_met.projection(),
         Projection::Geostationary(g)
@@ -1286,9 +1279,8 @@ fn geostationary_from_geo_keys_gdal_esri_pe_string_goes_and_meteosat() {
         keys.proj_linear_units = Some(9036);
         keys
     };
-    let gdal_km = gk_gdal_km
-        .to_crs_model()
-        .expect("GDAL 3.12 km GOES-16 GeoKeys should parse");
+    let gdal_km =
+        CrsModel::from_geokeys(&gk_gdal_km).expect("GDAL 3.12 km GOES-16 GeoKeys should parse");
     assert!(matches!(gdal_km.projection(),
         Projection::Geostationary(g)
             if g.sweep == SweepAxis::X
@@ -1368,8 +1360,8 @@ fn with_linear_unit_rejects_invalid_units() {
         .clone()
         .with_linear_unit(LinearUnit::new(1000.0).unwrap());
     assert_eq!(km.linear_unit().metres(), 1000.0);
-    let (x_m, _) = utm.from_lonlat_deg(-122.0, 37.0);
-    let (x_km, _) = km.from_lonlat_deg(-122.0, 37.0);
+    let (x_m, _) = utm.from_lonlat_deg_raw(-122.0, 37.0);
+    let (x_km, _) = km.from_lonlat_deg_raw(-122.0, 37.0);
     assert!((x_m / 1000.0 - x_km).abs() < 1e-9);
     // Geographic CRSs ignore linear units.
     assert_eq!(
@@ -1419,7 +1411,7 @@ fn iterative_inverses_converge_or_return_nan() {
         let crs = CrsModel::from_epsg(u32::from(code)).unwrap();
         for (lon, lat) in [(0.0, 0.0), (-122.4, 37.8), (151.2, -33.9), (10.0, 85.0)] {
             if let Ok((x, y)) = CrsModel::WGS84.transformer_to(&crs).point(lon, lat) {
-                let (blon, blat) = crs.to_lonlat_deg(x, y);
+                let (blon, blat) = crs.to_lonlat_deg_raw(x, y);
                 assert!(
                     (blon - lon).abs() < 1e-6 && (blat - lat).abs() < 1e-6,
                     "{code}"
@@ -1430,7 +1422,7 @@ fn iterative_inverses_converge_or_return_nan() {
     // Non-finite input never yields a finite "converged" answer.
     for code in [3395u16, 6933, 4267] {
         let crs = CrsModel::from_epsg(u32::from(code)).unwrap();
-        let (lon, lat) = crs.to_lonlat_deg(f64::NAN, f64::NAN);
+        let (lon, lat) = crs.to_lonlat_deg_raw(f64::NAN, f64::NAN);
         assert!(lon.is_nan() && lat.is_nan(), "{code}");
     }
 }
@@ -1501,7 +1493,7 @@ fn nad27_utm_stops_at_zone_22n_rejecting_nonexistent_epsg_26723() {
     assert!(!crate::epsg_codes().any(|c| c == 26723));
     assert!(CrsModel::from_epsg(26923).is_ok());
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=23 +datum=NAD83")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=23 +datum=NAD83")
             .unwrap()
             .1,
         Some(26923)
@@ -1547,14 +1539,14 @@ fn wgs84_bounds_affine_includes_polar_edge_latitude_extremum() {
     // The nearest point to the pole is at column 900 on the top edge.
     let bounds = polar.wgs84_bounds_affine(&affine, 2000, 100);
     assert!(bounds.north >= 89.076, "got {bounds:?}");
-    assert!((bounds.north - polar.to_lonlat_deg(0.0, -100_000.0).1).abs() < 1e-10);
+    assert!((bounds.north - polar.to_lonlat_deg_raw(0.0, -100_000.0).1).abs() < 1e-10);
 }
 
 #[test]
 fn wgs84_bounds_affine_preserves_narrow_utm_antimeridian_crossing() {
     let utm60 = CrsModel::from_epsg(32660).unwrap();
-    let (x0, y0) = utm60.from_lonlat_deg(178.0, 10.0);
-    let (x1, y1) = utm60.from_lonlat_deg(-178.0, 0.0);
+    let (x0, y0) = utm60.from_lonlat_deg_raw(178.0, 10.0);
+    let (x1, y1) = utm60.from_lonlat_deg_raw(-178.0, 0.0);
     let p2c = Affine2D::from_gdal([x0, (x1 - x0) / 100.0, 0.0, y0, 0.0, (y1 - y0) / 100.0]);
     let gb = utm60.wgs84_bounds(&p2c, None, 100, 100);
     assert!(gb.crosses_antimeridian(), "got {gb:?}");

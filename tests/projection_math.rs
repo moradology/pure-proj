@@ -1,4 +1,4 @@
-use pure_proj::geodesic::{geodesic_direct, geodesic_inverse};
+use pure_proj::geodesic::{direct, inverse};
 use pure_proj::sensor::{RpcCoeffs, RpcModel};
 
 fn unit_rpc() -> RpcCoeffs {
@@ -31,17 +31,17 @@ fn unit_rpc() -> RpcCoeffs {
 
 #[test]
 fn near_equatorial_inverse_converges_after_a_tiny_azimuth_step() {
-    let d = geodesic_inverse(0.0, 1e-12, 176.0, 0.0).distance_m;
+    let d = inverse(0.0, 1e-12, 176.0, 0.0).distance_m;
     assert!((d - 19_592_230.379_616).abs() < 1e-4, "{d}");
 }
 
 #[test]
 fn direct_normalizes_longitude_before_travel_and_stationary_azimuth() {
     for lon in [720.0, 360.0 * 2.0_f64.powi(48)] {
-        let d = geodesic_direct(lon, 0.0, 90.0, 111_319.490_793_273_57);
+        let d = direct(lon, 0.0, 90.0, 111_319.490_793_273_57);
         assert!((d.lon_deg - 1.0).abs() < 1e-12);
     }
-    assert_eq!(geodesic_direct(0.0, 0.0, 450.0, 0.0).azi2_deg, 90.0);
+    assert_eq!(direct(0.0, 0.0, 450.0, 0.0).azi2_deg, 90.0);
 }
 
 #[test]

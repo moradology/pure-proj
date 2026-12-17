@@ -17,6 +17,12 @@ pub(crate) fn truncate_for_error(input: &str) -> String {
 }
 
 impl CrsModel {
+    /// Resolve a CRS identifier, URI, or PROJ string.
+    /// See [Self::from_user_str_with_authority] for validation rules and the input authority code.
+    pub fn from_user_str(raw: &str) -> Result<Self, CrsError> {
+        Self::from_user_str_with_authority(raw).map(|(model, _)| model)
+    }
+
     /// Parse a user CRS string (`EPSG:32610`, `EPSG:900913`, `CRS84`, `http://.../EPSG/0/32610`,
     /// `urn:ogc:def:crs:EPSG::32610`, `ESRI:54009`, common PROJ4 fragments, etc.) into the model
     /// and its authority code (the EPSG code, or `54009` for ESRI World Mollweide).
@@ -24,7 +30,7 @@ impl CrsModel {
     /// # Errors
     ///
     /// [`CrsError::Invalid`] for malformed or unsupported strings.
-    pub fn from_user_str(raw: &str) -> Result<(Self, Option<u32>), CrsError> {
+    pub fn from_user_str_with_authority(raw: &str) -> Result<(Self, Option<u32>), CrsError> {
         let invalid = |reason: String| CrsError::Invalid {
             input: truncate_for_error(raw),
             reason,
@@ -75,6 +81,12 @@ impl CrsModel {
             "expected EPSG:<code>, CRS84, or PROJ string".into(),
         ))
     }
+    /// Resolve a WKT1 or WKT2 definition.
+    /// See [Self::from_wkt_with_authority] for validation rules and the input authority code.
+    pub fn from_wkt(wkt: &str) -> Result<Self, CrsError> {
+        Self::from_wkt_with_authority(wkt).map(|(model, _)| model)
+    }
+
     /// Parse a WKT1 or WKT2 CRS string into the model and its authority code (the top-level
     /// EPSG code, `54009` for ESRI World Mollweide, or `None` for an authority-free
     /// Mollweide/Geostationary definition or a custom datum shift). An explicit WKT1 `TOWGS84`
@@ -89,7 +101,7 @@ impl CrsModel {
     /// WKT or WKT without a usable authority code, [`CrsError::Mismatch`] when declared
     /// parameters contradict the EPSG definition, and [`CrsError::UnsupportedEpsg`] for an
     /// unknown code.
-    pub fn from_wkt(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
+    pub fn from_wkt_with_authority(wkt: &str) -> Result<(Self, Option<u32>), CrsError> {
         let root = crate::wkt::parse_wkt_typed(wkt).map_err(|e| e.into_crs_error(wkt))?;
         let declared = crate::wkt::DeclaredCrs::from_wkt_node_for_model(&root)
             .map_err(|e| e.into_crs_error(wkt))?;
@@ -232,19 +244,35 @@ fn looks_like_wkt(s: &str) -> bool {
         && head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+impl TryFrom<u32> for CrsModel {
+    type Error = CrsError;
+
+    fn try_from(code: u32) -> Result<Self, Self::Error> {
+        Self::from_epsg(code)
+    }
+}
+
+impl TryFrom<&str> for CrsModel {
+    type Error = CrsError;
+
+    fn try_from(input: &str) -> Result<Self, Self::Error> {
+        input.parse()
+    }
+}
+
 impl std::str::FromStr for CrsModel {
     type Err = CrsError;
 
     /// Parse any supported CRS string — WKT1/WKT2, `EPSG:<code>`, `CRS84`, `ESRI:54009`,
     /// OGC URI/URN, or common PROJ4 fragments — into a [`CrsModel`].
     ///
-    /// Use [`CrsModel::from_user_str`] or [`CrsModel::from_wkt`] when you also need the
+    /// Use [`CrsModel::from_user_str_with_authority`] or [`CrsModel::from_wkt_with_authority`] when you also need the
     /// declared authority code.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         if looks_like_wkt(s) {
-            Self::from_wkt(s).map(|(m, _)| m)
+            Self::from_wkt(s)
         } else {
-            Self::from_user_str(s).map(|(m, _)| m)
+            Self::from_user_str(s)
         }
     }
 }

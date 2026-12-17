@@ -6,7 +6,7 @@ pub use pure_proj_core::tiles::*;
 
 /// Map Web Mercator metres `(mx, my)` into `crs` (raw hot path: NaN on failure).
 ///
-/// Equivalent to `crs.from_lonlat_deg` of the inverse Web Mercator point, with fast paths for
+/// Equivalent to `crs.from_lonlat_deg_raw` of the inverse Web Mercator point, with fast paths for
 /// Web Mercator, World Mercator, and WGS84 targets. Kept out of line on `wasm32` so per-pixel
 /// plan builders do not bloat their callers.
 #[cfg_attr(target_arch = "wasm32", inline(never))]

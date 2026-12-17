@@ -102,21 +102,21 @@ fn batch_transforms_perform_zero_heap_allocations() {
     utm_ll.push([f64::NAN, 45.0]);
 
     let mut utm_3857 = utm_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut utm_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut utm_3857);
     let mut utm_xy = utm_ll.clone();
-    wgs84.transformer_to(&utm32).points(&mut utm_xy);
+    let _ = wgs84.transformer_to(&utm32).points(&mut utm_xy);
 
     let albers_ll: Vec<[f64; 2]> = (0..257)
         .map(|i| [-118.0 + (i % 16) as f64 * 2.5, 28.0 + (i / 16) as f64 * 1.1])
         .collect();
     let mut albers_xy = albers_ll.clone();
-    wgs84.transformer_to(&albers).points(&mut albers_xy);
+    let _ = wgs84.transformer_to(&albers).points(&mut albers_xy);
 
     let lcc_ll: Vec<[f64; 2]> = (0..257)
         .map(|i| [-3.0 + (i % 16) as f64 * 0.65, 42.5 + (i / 16) as f64 * 0.5])
         .collect();
     let mut lcc_xy = lcc_ll.clone();
-    wgs84.transformer_to(&lcc).points(&mut lcc_xy);
+    let _ = wgs84.transformer_to(&lcc).points(&mut lcc_xy);
 
     let polar_ll: Vec<[f64; 2]> = (0..257)
         .map(|i| {
@@ -127,13 +127,13 @@ fn batch_transforms_perform_zero_heap_allocations() {
         })
         .collect();
     let mut polar_xy = polar_ll.clone();
-    wgs84.transformer_to(&polar).points(&mut polar_xy);
+    let _ = wgs84.transformer_to(&polar).points(&mut polar_xy);
 
     let uk_ll: Vec<[f64; 2]> = (0..257)
         .map(|i| [-4.0 + (i % 16) as f64 * 0.3, 50.5 + (i / 16) as f64 * 0.3])
         .collect();
     let mut uk_xy = uk_ll.clone();
-    wgs84.transformer_to(&osgb).points(&mut uk_xy);
+    let _ = wgs84.transformer_to(&osgb).points(&mut uk_xy);
 
     assert_zero_alloc("4326 -> 3857", &wgs84, &merc, &utm_ll);
     assert_zero_alloc("3857 -> 4326", &merc, &wgs84, &utm_3857);

@@ -17,11 +17,11 @@ fn azi_diff_deg(actual: f64, expected: f64) -> f64 {
 
 #[test]
 fn identical_and_cardinal_distances_match_wgs84() {
-    let z = geodesic_inverse(-122.0, 47.0, -122.0, 47.0);
+    let z = inverse(-122.0, 47.0, -122.0, 47.0);
     assert_eq!(z.distance_m, 0.0);
 
     // 1 degree along equator on WGS84 = pi/180 * a = 111_319.490793 m
-    let eq = geodesic_inverse(0.0, 0.0, 1.0, 0.0);
+    let eq = inverse(0.0, 0.0, 1.0, 0.0);
     assert!(
         (eq.distance_m - 111_319.490_793).abs() < DIST_TOL_M,
         "eq={}",
@@ -31,7 +31,7 @@ fn identical_and_cardinal_distances_match_wgs84() {
     assert!(azi_diff_deg(eq.azi2_deg, 90.0) < AZI_TOL_DEG);
 
     // 1 degree along meridian 44.5 -> 45.5 N = 111_131.777653 m
-    let mer = geodesic_inverse(0.0, 44.5, 0.0, 45.5);
+    let mer = inverse(0.0, 44.5, 0.0, 45.5);
     assert!(
         (mer.distance_m - 111_131.777_653).abs() < DIST_TOL_M,
         "mer={}",
@@ -46,14 +46,14 @@ fn inverse_direct_roundtrip_and_great_circle_bow_over_2700km() {
     // Seattle -> Chicago (~2,796 km): geodesic midpoint bows meaningfully north of linear lat!
     let (lon1, lat1) = (-122.3321, 47.6062);
     let (lon2, lat2) = (-87.6298, 41.8781);
-    let inv = geodesic_inverse(lon1, lat1, lon2, lat2);
+    let inv = inverse(lon1, lat1, lon2, lat2);
     assert!(inv.distance_m > 2_700_000.0 && inv.distance_m < 2_900_000.0);
 
-    let end = geodesic_direct(lon1, lat1, inv.azi1_deg, inv.distance_m);
+    let end = direct(lon1, lat1, inv.azi1_deg, inv.distance_m);
     assert!((end.lon_deg - lon2).abs() < 1e-7);
     assert!((end.lat_deg - lat2).abs() < 1e-7);
 
-    let mid = geodesic_direct(lon1, lat1, inv.azi1_deg, inv.distance_m * 0.5);
+    let mid = direct(lon1, lat1, inv.azi1_deg, inv.distance_m * 0.5);
     let linear_mid_lat = 0.5 * (lat1 + lat2);
     assert!(
         mid.lat_deg > linear_mid_lat + 1.2,
@@ -64,14 +64,14 @@ fn inverse_direct_roundtrip_and_great_circle_bow_over_2700km() {
 
 #[test]
 fn antimeridian_crossing_takes_short_2deg_arc_and_antipodes_converge() {
-    let cross = geodesic_inverse(179.0, 20.0, -179.0, 20.0);
+    let cross = inverse(179.0, 20.0, -179.0, 20.0);
     // 2 degrees at 20N is ~209 km, NOT 358 degrees (~37,000 km)
     assert!(
         cross.distance_m > 200_000.0 && cross.distance_m < 220_000.0,
         "dist={}",
         cross.distance_m
     );
-    let mid = geodesic_direct(179.0, 20.0, cross.azi1_deg, cross.distance_m * 0.5);
+    let mid = direct(179.0, 20.0, cross.azi1_deg, cross.distance_m * 0.5);
     assert!(
         mid.lon_deg.abs() > 179.5,
         "mid lon should cross 180, got {}",
@@ -79,7 +79,7 @@ fn antimeridian_crossing_takes_short_2deg_arc_and_antipodes_converge() {
     );
 
     // Issue #1237 nearly antipodal pair: (-120, 35) -> (59.999, -35)
-    let anti = geodesic_inverse(-120.0, 35.0, 59.999, -35.0);
+    let anti = inverse(-120.0, 35.0, 59.999, -35.0);
     assert!(
         (anti.distance_m - 20_003_931.366_321).abs() < DIST_TOL_M,
         "dist={}",
@@ -98,8 +98,8 @@ fn antimeridian_crossing_takes_short_2deg_arc_and_antipodes_converge() {
 
     // Direct solve from reported distance and forward azimuth must arrive at (59.999, -35.0)
     // within sub-millimetre surface tolerance.
-    let arrived = geodesic_direct(-120.0, 35.0, anti.azi1_deg, anti.distance_m);
-    let err_m = geodesic_inverse(arrived.lon_deg, arrived.lat_deg, 59.999, -35.0).distance_m;
+    let arrived = direct(-120.0, 35.0, anti.azi1_deg, anti.distance_m);
+    let err_m = inverse(arrived.lon_deg, arrived.lat_deg, 59.999, -35.0).distance_m;
     assert!(
         err_m < ROUNDTRIP_TOL_M,
         "roundtrip surface error {err_m} m at ({}, {})",
@@ -118,7 +118,7 @@ fn antimeridian_crossing_takes_short_2deg_arc_and_antipodes_converge() {
 /// <https://geographiclib.sourceforge.io/html/python/code.html>).
 ///
 /// To regenerate these reference values (note GeographicLib takes `(lat, lon)` whereas
-/// `geodesic_inverse` takes `(lon, lat)`):
+/// `inverse` takes `(lon, lat)`):
 /// ```bash
 /// uv run --with geographiclib python3 -c '
 /// from geographiclib.geodesic import Geodesic
@@ -343,9 +343,9 @@ fn geographiclib_wgs84_oracle_fixtures() {
     ];
 
     for c in cases {
-        let inv = geodesic_inverse(c.lon1, c.lat1, c.lon2, c.lat2);
+        let inv = inverse(c.lon1, c.lat1, c.lon2, c.lat2);
         assert_eq!(
-            geodesic_distance_m(c.lon1, c.lat1, c.lon2, c.lat2),
+            distance_m(c.lon1, c.lat1, c.lon2, c.lat2),
             inv.distance_m,
             "{}",
             c.name
@@ -382,8 +382,8 @@ fn geographiclib_wgs84_oracle_fixtures() {
         }
 
         // Direct round-trip must land at the target endpoint within sub-millimetre tolerance.
-        let dir = geodesic_direct(c.lon1, c.lat1, inv.azi1_deg, inv.distance_m);
-        let rt_err = geodesic_inverse(dir.lon_deg, dir.lat_deg, c.lon2, c.lat2).distance_m;
+        let dir = direct(c.lon1, c.lat1, inv.azi1_deg, inv.distance_m);
+        let rt_err = inverse(dir.lon_deg, dir.lat_deg, c.lon2, c.lat2).distance_m;
         assert!(
             rt_err < ROUNDTRIP_TOL_M,
             "{}: direct roundtrip landed at ({}, {}), {} m from ({}, {})",
@@ -407,7 +407,7 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
         (-45.0, 90.0, 135.0, 90.0),
         (10.0, -90.0, -170.0, -90.0),
     ] {
-        let inv = geodesic_inverse(lon1, lat1, lon2, lat2);
+        let inv = inverse(lon1, lat1, lon2, lat2);
         assert_eq!(
             inv.distance_m, 0.0,
             "expected 0 m for ({lon1},{lat1})->({lon2},{lat2})"
@@ -416,14 +416,14 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
 
     // Direct solver with zero or sub-epsilon distance returns the wrapped start point.
     for dist in [0.0, 1e-13, -1e-13] {
-        let dir = geodesic_direct(370.0, 90.0, 42.0, dist);
+        let dir = direct(370.0, 90.0, 42.0, dist);
         assert!((dir.lon_deg - 10.0).abs() < 1e-12);
         assert_eq!(dir.lat_deg, 90.0);
         assert_eq!(dir.azi2_deg, 42.0);
     }
 
     // Direct solver rejects non-finite inputs and out-of-range latitudes with all-NaN output,
-    // matching geodesic_inverse.
+    // matching inverse.
     for (lon1, lat1, azi1, dist) in [
         (0.0, 0.0, 45.0, f64::NAN),
         (0.0, 0.0, 45.0, f64::INFINITY),
@@ -436,7 +436,7 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
         (0.0, 0.0, f64::NAN, 0.0),
         (0.0, 0.0, f64::INFINITY, 1000.0),
     ] {
-        let dir = geodesic_direct(lon1, lat1, azi1, dist);
+        let dir = direct(lon1, lat1, azi1, dist);
         assert!(
             dir.lon_deg.is_nan() && dir.lat_deg.is_nan() && dir.azi2_deg.is_nan(),
             "expected all-NaN for ({lon1}, {lat1}, {azi1}, {dist}), got {dir:?}"
@@ -444,14 +444,14 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
     }
 
     // Large finite longitudes reduce modulo 360° before subtraction without losing the smaller operand.
-    assert_eq!(geodesic_distance_m(1e20, 0.0, 280.0, 0.0), 0.0);
-    assert_eq!(geodesic_distance_m(-1e20, 0.0, 80.0, 0.0), 0.0);
-    let one_deg_eq = geodesic_distance_m(1e20, 0.0, 281.0, 0.0);
+    assert_eq!(distance_m(1e20, 0.0, 280.0, 0.0), 0.0);
+    assert_eq!(distance_m(-1e20, 0.0, 80.0, 0.0), 0.0);
+    let one_deg_eq = distance_m(1e20, 0.0, 281.0, 0.0);
     assert!(
         (one_deg_eq - 111_319.490_793).abs() < 1e-3,
         "expected ~1° equatorial arc, got {one_deg_eq}"
     );
-    let huge_span = geodesic_distance_m(-f64::MAX, 0.0, f64::MAX, 0.0);
+    let huge_span = distance_m(-f64::MAX, 0.0, f64::MAX, 0.0);
     assert!(
         huge_span.is_finite(),
         "huge longitude span should stay finite"
@@ -465,50 +465,50 @@ fn geodesic_zero_distance_coincident_and_non_finite_direct() {
 
 #[test]
 fn geodesic_equatorial_meridional_and_antipodal_symmetry() {
-    // Strictly equatorial east and west arcs match WGS84_A * dlon exactly
+    // Strictly equatorial east and west arcs match Ellipsoid::WGS84.a() * dlon exactly
     for dlon in [10.0_f64, 90.0, 170.0] {
-        let east = geodesic_inverse(0.0, 0.0, dlon, 0.0);
-        let west = geodesic_inverse(0.0, 0.0, -dlon, 0.0);
-        let expected = WGS84_A * dlon.to_radians();
+        let east = inverse(0.0, 0.0, dlon, 0.0);
+        let west = inverse(0.0, 0.0, -dlon, 0.0);
+        let expected = Ellipsoid::WGS84.a() * dlon.to_radians();
         assert!((east.distance_m - expected).abs() < DIST_TOL_M);
         assert!((west.distance_m - expected).abs() < DIST_TOL_M);
         assert!(azi_diff_deg(east.azi1_deg, 90.0) < AZI_TOL_DEG);
         assert!(azi_diff_deg(west.azi1_deg, -90.0) < AZI_TOL_DEG);
 
-        let dir = geodesic_direct(0.0, 0.0, 90.0, expected);
+        let dir = direct(0.0, 0.0, 90.0, expected);
         assert!(dir.lat_deg.abs() < 1e-12);
         assert!((dir.lon_deg - dlon).abs() < 1e-9);
     }
 
     // Meridional arcs: north, south, and over-the-pole (lon12 == 180°)
-    let north = geodesic_inverse(15.0, -30.0, 15.0, 45.0);
-    let south = geodesic_inverse(15.0, 45.0, 15.0, -30.0);
+    let north = inverse(15.0, -30.0, 15.0, 45.0);
+    let south = inverse(15.0, 45.0, 15.0, -30.0);
     assert!((north.distance_m - south.distance_m).abs() < DIST_TOL_M);
     assert!(azi_diff_deg(north.azi1_deg, 0.0) < AZI_TOL_DEG);
     assert!(azi_diff_deg(south.azi1_deg, 180.0) < AZI_TOL_DEG);
 
-    let over_pole = geodesic_inverse(10.0, 60.0, -170.0, 60.0);
-    let to_pole = geodesic_inverse(10.0, 60.0, 10.0, 90.0);
+    let over_pole = inverse(10.0, 60.0, -170.0, 60.0);
+    let to_pole = inverse(10.0, 60.0, 10.0, 90.0);
     assert!((over_pole.distance_m - 2.0 * to_pole.distance_m).abs() < DIST_TOL_M);
 
     // Exact antipodes across varied latitudes share the half-meridian distance
     let half_meridian = 20_003_931.458_625;
     for (lon, lat) in [(0.0, 0.0), (25.0, 40.0), (-73.5, -52.25)] {
         let anti_lon = if lon > 0.0 { lon - 180.0 } else { lon + 180.0 };
-        let inv = geodesic_inverse(lon, lat, anti_lon, -lat);
+        let inv = inverse(lon, lat, anti_lon, -lat);
         assert!(
             (inv.distance_m - half_meridian).abs() < DIST_TOL_M,
             "antipode ({lon},{lat}) dist={}",
             inv.distance_m
         );
-        let dir = geodesic_direct(lon, lat, inv.azi1_deg, inv.distance_m);
-        let err = geodesic_inverse(dir.lon_deg, dir.lat_deg, anti_lon, -lat).distance_m;
+        let dir = direct(lon, lat, inv.azi1_deg, inv.distance_m);
+        let err = inverse(dir.lon_deg, dir.lat_deg, anti_lon, -lat).distance_m;
         assert!(err < ROUNDTRIP_TOL_M, "antipode roundtrip err={err}");
     }
 
     // Inverse distance symmetry across hemispheres
-    let fwd = geodesic_inverse(-74.006, 40.7128, 139.6917, 35.6895);
-    let rev = geodesic_inverse(139.6917, 35.6895, -74.006, 40.7128);
+    let fwd = inverse(-74.006, 40.7128, 139.6917, 35.6895);
+    let rev = inverse(139.6917, 35.6895, -74.006, 40.7128);
     assert!((fwd.distance_m - rev.distance_m).abs() < DIST_TOL_M);
 }
 
@@ -521,7 +521,7 @@ fn clamp_nonneg_never_returns_negative_zero() {
     }
     assert_eq!(clamp_nonneg(2.5), 2.5);
     // Exact equatorial antipodes go over the pole: half the meridian, never 0.
-    let d = geodesic_inverse(0.0, 0.0, 180.0, 0.0).distance_m;
+    let d = inverse(0.0, 0.0, 180.0, 0.0).distance_m;
     assert!((d - 20_003_931.458_625).abs() < 1e-3, "{d}");
 }
 
@@ -534,7 +534,7 @@ fn geodesic_inverse_returns_nan_for_non_finite_or_out_of_range_latitudes() {
         (0.0, 95.0, 1.0, 0.0),
         (0.0, 0.0, 1.0, -90.1),
     ] {
-        let inv = geodesic_inverse(lon1, lat1, lon2, lat2);
+        let inv = inverse(lon1, lat1, lon2, lat2);
         assert!(
             inv.distance_m.is_nan(),
             "expected NaN for ({lon1},{lat1})->({lon2},{lat2})"
@@ -546,37 +546,37 @@ fn geodesic_inverse_returns_nan_for_non_finite_or_out_of_range_latitudes() {
 
 #[test]
 fn distance_only_handles_invalid_and_coincident_points() {
-    assert_eq!(geodesic_distance_m(10., 90., -20., 90.), 0.);
-    assert!(geodesic_distance_m(0., -91., 0., 0.).is_nan());
-    assert!(geodesic_distance_m(0., 0., f64::NAN, 0.).is_nan());
-    let same = geodesic_inverse(10., 90., -20., 90.);
+    assert_eq!(distance_m(10., 90., -20., 90.), 0.);
+    assert!(distance_m(0., -91., 0., 0.).is_nan());
+    assert!(distance_m(0., 0., f64::NAN, 0.).is_nan());
+    let same = inverse(10., 90., -20., 90.);
     assert_eq!((same.azi1_deg, same.azi2_deg), (0., 0.));
-    let bad = geodesic_inverse(0., -91., 0., 0.);
+    let bad = inverse(0., -91., 0., 0.);
     assert!(bad.azi1_deg.is_nan() && bad.azi2_deg.is_nan());
 }
 
 #[test]
 fn inverse_over_the_pole_near_antipodal_longitude() {
     // Same-hemisphere high-latitude points with dlon ~ 180 go over the pole.
-    let r = geodesic_inverse(0.0, 89.0, 179.999999, 89.0);
+    let r = inverse(0.0, 89.0, 179.999999, 89.0);
     assert!((r.distance_m - 223_387.73).abs() < 1.0, "{}", r.distance_m);
     assert!(azi_diff_deg(r.azi1_deg, 0.0) < 1e-3, "{}", r.azi1_deg);
     // Continuity through exactly 180 deg.
-    let e = geodesic_inverse(0.0, 89.0, 180.0, 89.0);
+    let e = inverse(0.0, 89.0, 180.0, 89.0);
     assert!(
         (e.distance_m - r.distance_m).abs() < 1.0,
         "{}",
         e.distance_m
     );
     // South-pole equivalents.
-    let s = geodesic_inverse(0.0, -89.0, 179.999999, -89.0);
+    let s = inverse(0.0, -89.0, 179.999999, -89.0);
     assert!((s.distance_m - 223_387.73).abs() < 1.0, "{}", s.distance_m);
     assert!(azi_diff_deg(s.azi1_deg, 180.0) < 1e-3, "{}", s.azi1_deg);
-    let se = geodesic_inverse(0.0, -89.0, 180.0, -89.0);
+    let se = inverse(0.0, -89.0, 180.0, -89.0);
     assert!(
         (se.distance_m - s.distance_m).abs() < 1.0,
         "{}",
         se.distance_m
     );
-    assert!((geodesic_distance_m(0.0, 89.0, 179.999999, 89.0) - 223_387.73).abs() < 1.0);
+    assert!((distance_m(0.0, 89.0, 179.999999, 89.0) - 223_387.73).abs() < 1.0);
 }

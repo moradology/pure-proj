@@ -13,11 +13,11 @@
 //! - **Units:** angles are always degrees; projected coordinates are in the CRS's
 //!   [`LinearUnit`] (metres unless the CRS says otherwise).
 //! - **Axis order:** always `(x, y)` / `(lon, lat)`, whatever order the authority declares.
-//! - **Failures:** the raw hot-path methods ([`CrsModel::from_lonlat_deg`],
-//!   [`CrsModel::to_lonlat_deg`], [`Transformer::points`], [`Transformer::points_soa`]) signal
+//! - **Failures:** the raw hot-path methods ([`CrsModel::from_lonlat_deg_raw`],
+//!   [`CrsModel::to_lonlat_deg_raw`], [`Transformer::points`], [`Transformer::points_soa`]) signal
 //!   failure with NaN; everything else returns a [`Result`] with a [`CrsError`] or
 //!   [`TransformError`].
-//! - **Web Mercator latitude clamping:** [`CrsModel::from_lonlat_deg`] clamps `EPSG:3857`
+//! - **Web Mercator latitude clamping:** [`CrsModel::from_lonlat_deg_raw`] clamps `EPSG:3857`
 //!   latitudes to `±85.05112878°` ([`tiles::WEB_MERCATOR_MAX_LAT`]) for tile-matrix use,
 //!   whereas [`Transformer::point`], [`Transformer::points`], and [`Transformer::points_soa`] do
 //!   **not** clamp and project the open interval `(-90°, +90°)` (returning
@@ -31,7 +31,7 @@
 //! | Resolve an EPSG code, URI, PROJ string, or WKT | [`CrsModel::from_epsg`], [`CrsModel::from_user_str`], [`CrsModel::from_wkt`], [`epsg_codes`] |
 //! | Transform points and boxes between CRSs | [`CrsModel::transformer_to`], [`Transformer`] |
 //! | Inspect a CRS | [`CrsModel::projection`], [`CrsModel::datum_bridge`], [`CrsModel::epsg`] |
-//! | Raster footprints and longitude wrapping | [`CrsModel::wgs84_bounds`], [`GeoBounds`], [`LonDomain`], [`edge_bounds`] |
+//! | Raster footprints and longitude wrapping | [`CrsModel::wgs84_bounds`], [`GeoBounds`], [`LonDomain`] |
 //! | Validate declared WKT/PROJJSON parameters | [`wkt::DeclaredCrs`] |
 //! | Projection parameter structs | [`projections`] |
 //! | Datum shift and geoid grids | [`grids`] |
@@ -50,7 +50,7 @@
 //! let (x, y) = CrsModel::WGS84
 //!     .transformer_to(&mercator)
 //!     .point(-122.4194, 37.7749)?;
-//! let (lon, lat) = mercator.to_lonlat_deg(x, y);
+//! let (lon, lat) = mercator.to_lonlat_deg_raw(x, y);
 //! assert!((lon - (-122.4194)).abs() < 1e-6);
 //! assert!((lat - 37.7749).abs() < 1e-6);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -60,7 +60,7 @@ mod affine;
 mod claims;
 mod crs;
 mod datum;
-pub mod edge_bounds;
+pub(crate) mod edge_bounds;
 mod ellipsoid;
 mod epsg;
 mod epsg_def;
@@ -117,7 +117,7 @@ pub mod sensor {
 }
 
 pub use affine::Affine2D;
-pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Projection};
+pub use crs::{CrsModel, DatumBridge, GeoBounds, GridFallback, LonDomain, Poles, Projection};
 pub use ellipsoid::{Ellipsoid, HelmertTransform};
 pub use error::{CrsError, TransformError};
 pub use pure_proj_core::{Bounds, InversionPolicy, LonSpan};
