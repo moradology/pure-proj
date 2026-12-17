@@ -55,7 +55,7 @@ fn nonzero_offsets_preserved_in_km_and_geos_radians() {
         false_northing: 0.0,
     }
     .build(None);
-    let (x, y) = tm_km.from_lonlat_deg(-123.0, 0.0);
+    let (x, y) = tm_km.from_lonlat_deg_raw(-123.0, 0.0);
     assert!((x - 500.0).abs() < 1e-9);
     assert!(y.abs() < 1e-9);
 
@@ -72,7 +72,7 @@ fn nonzero_offsets_preserved_in_km_and_geos_radians() {
         false_northing: -0.02,
     }
     .build(None);
-    let (gx, gy) = geos_rad.from_lonlat_deg(-75.0, 0.0);
+    let (gx, gy) = geos_rad.from_lonlat_deg_raw(-75.0, 0.0);
     assert!((gx - 0.01).abs() < 1e-9);
     assert!((gy - (-0.02)).abs() < 1e-9);
 }

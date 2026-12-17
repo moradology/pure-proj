@@ -33,10 +33,10 @@ fn epsg_3168_official_wkt2_wkt1_and_projjson_validate() {
     let model = CrsModel::from_epsg(3168).expect("EPSG:3168 built-in");
     let opts = ValidateOptions::new().with_epsg(3168);
 
-    // WKT2: extract_epsg, CrsModel::from_wkt, and DeclaredCrs::validate_against
+    // WKT2: extract_epsg, CrsModel::from_wkt_with_authority, and DeclaredCrs::validate_against
     assert_eq!(extract_epsg(WKT2_EPSG_3168), Some(3168));
     let (parsed_wkt2, code_wkt2) =
-        CrsModel::from_wkt(WKT2_EPSG_3168).expect("EPSG:3168 WKT2 must parse");
+        CrsModel::from_wkt_with_authority(WKT2_EPSG_3168).expect("EPSG:3168 WKT2 must parse");
     assert_eq!(code_wkt2, Some(3168));
     assert_eq!(parsed_wkt2, model);
 
@@ -48,10 +48,10 @@ fn epsg_3168_official_wkt2_wkt1_and_projjson_validate() {
         .validate_against_with(&model, &opts)
         .expect("EPSG:3168 WKT2 must validate with EPSG override");
 
-    // WKT1: extract_epsg, CrsModel::from_wkt, and DeclaredCrs::validate_against
+    // WKT1: extract_epsg, CrsModel::from_wkt_with_authority, and DeclaredCrs::validate_against
     assert_eq!(extract_epsg(WKT1_EPSG_3168), Some(3168));
     let (parsed_wkt1, code_wkt1) =
-        CrsModel::from_wkt(WKT1_EPSG_3168).expect("EPSG:3168 WKT1 must parse");
+        CrsModel::from_wkt_with_authority(WKT1_EPSG_3168).expect("EPSG:3168 WKT1 must parse");
     assert_eq!(code_wkt1, Some(3168));
     assert_eq!(parsed_wkt1, model);
 

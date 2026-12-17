@@ -538,7 +538,7 @@ mod tests {
             AXIS["geodetic longitude (Lon)",east,ORDER[2],ANGLEUNIT["degree",0.0174532925199433]],
             AXIS["ellipsoidal height (h)",up,ORDER[3],LENGTHUNIT["metre",1]],
             ID["EPSG",4979]]"#;
-        let (model, code) = CrsModel::from_wkt(wkt2_3d).unwrap();
+        let (model, code) = CrsModel::from_wkt_with_authority(wkt2_3d).unwrap();
         assert_eq!(code, Some(4979));
         assert!(model.is_geographic());
     }

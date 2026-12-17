@@ -27,9 +27,10 @@ mod epsg_table {
     use std::collections::HashMap;
 
     use crate::{
+        CrsModel,
         epsg::{lookup as lookup_epsg, unit_metres},
         epsg_table::EPSG_TABLE,
-        geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
+        geotiff::{GeoKeys, WGS84_LIKE_GCS},
     };
 
     const REFERENCE: &str = "epsg_reference.csv";
@@ -68,12 +69,10 @@ mod epsg_table {
                 keys.projected_cs_type = Some(code);
                 keys
             };
-            let crs = keys
-                .to_crs_model()
-                .unwrap_or_else(|e| panic!("EPSG:{code}: {e}"));
+            let crs = CrsModel::from_geokeys(&keys).unwrap_or_else(|e| panic!("EPSG:{code}: {e}"));
             let unit_m = unit_metres(def.unit);
 
-            let (fx, fy) = crs.from_lonlat_deg(lon, lat);
+            let (fx, fy) = crs.from_lonlat_deg_raw(lon, lat);
             let err_m = (fx - x).hypot(fy - y) * unit_m;
             assert!(
                 err_m < TOLERANCE_M,
@@ -83,7 +82,7 @@ mod epsg_table {
                 worst = (err_m, code);
             }
 
-            let (ilon, ilat) = crs.to_lonlat_deg(x, y);
+            let (ilon, ilat) = crs.to_lonlat_deg_raw(x, y);
             let dlon = (ilon - lon + 540.0).rem_euclid(360.0) - 180.0;
             let ground_m = (dlon * lat.to_radians().cos()).hypot(ilat - lat) * 111_320.0;
             assert!(
@@ -122,8 +121,8 @@ mod epsg_table {
                 keys
             };
             assert!(
-                keys.to_crs_model().is_err(),
-                "EPSG:{code} must be refused by GeoKeys::to_crs_model"
+                CrsModel::from_geokeys(&keys).is_err(),
+                "EPSG:{code} must be refused by CrsModel::from_geokeys"
             );
         }
 
@@ -143,8 +142,8 @@ mod epsg_table {
                 keys
             };
             assert!(
-                keys.to_crs_model().is_err(),
-                "geographic EPSG:{code} must be refused by GeoKeys::to_crs_model"
+                CrsModel::from_geokeys(&keys).is_err(),
+                "geographic EPSG:{code} must be refused by CrsModel::from_geokeys"
             );
         }
     }
@@ -165,8 +164,8 @@ mod epsg_table {
                 keys
             };
             assert!(
-                keys.to_crs_model().is_ok(),
-                "projected EPSG:{code} should resolve via GeoKeys::to_crs_model"
+                CrsModel::from_geokeys(&keys).is_ok(),
+                "projected EPSG:{code} should resolve via CrsModel::from_geokeys"
             );
         }
 
@@ -182,8 +181,8 @@ mod epsg_table {
                 keys
             };
             assert!(
-                keys.to_crs_model().is_ok(),
-                "geographic EPSG:{code} should resolve via GeoKeys::to_crs_model"
+                CrsModel::from_geokeys(&keys).is_ok(),
+                "geographic EPSG:{code} should resolve via CrsModel::from_geokeys"
             );
         }
     }
@@ -208,8 +207,8 @@ mod extended_epsg_table {
             EXTENDED_PROJ_TABLE,
         },
         epsg_table::EPSG_TABLE,
-        geodesic::geodesic_inverse,
-        geotiff::{GeoKeys, GeoKeysExt, WGS84_LIKE_GCS},
+        geodesic::inverse,
+        geotiff::{GeoKeys, WGS84_LIKE_GCS},
     };
 
     /// One centimetre tolerance against PROJ 9.8.1 in both directions.
@@ -294,35 +293,33 @@ mod extended_epsg_table {
                 .unwrap_or_else(|e| panic!("CrsModel::from_epsg({code}) failed: {e}"));
 
             let crs_gk = match kind {
-                "P" => ({
+                "P" => CrsModel::from_geokeys(&{
                     let mut keys = GeoKeys::default();
                     keys.projected_cs_type = Some(code);
                     keys
                 })
-                .to_crs_model()
-                .unwrap_or_else(|e| panic!("to_crs_model projected EPSG:{code} failed: {e}")),
-                "G" => ({
+                .unwrap_or_else(|e| panic!("from_geokeys projected EPSG:{code} failed: {e}")),
+                "G" => CrsModel::from_geokeys(&{
                     let mut keys = GeoKeys::default();
                     keys.model_type = Some(2);
                     keys.geographic_type = Some(code);
                     keys
                 })
-                .to_crs_model()
-                .unwrap_or_else(|e| panic!("to_crs_model geographic EPSG:{code} failed: {e}")),
+                .unwrap_or_else(|e| panic!("from_geokeys geographic EPSG:{code} failed: {e}")),
                 other => panic!("unexpected fixture kind {other:?}"),
             };
             assert_eq!(
                 crs_epsg, crs_gk,
-                "from_epsg and to_crs_model diverged on EPSG:{code}"
+                "from_epsg and from_geokeys diverged on EPSG:{code}"
             );
 
-            let (fx, fy) = crs_epsg.from_lonlat_deg(lon, lat);
+            let (fx, fy) = crs_epsg.from_lonlat_deg_raw(lon, lat);
             let fwd_err_m = match kind {
                 "P" => {
                     let unit_m = crs_epsg.linear_unit().metres();
                     (fx - ref_x).hypot(fy - ref_y) * unit_m
                 }
-                "G" => geodesic_inverse(fx, fy, ref_x, ref_y).distance_m,
+                "G" => inverse(fx, fy, ref_x, ref_y).distance_m,
                 _ => unreachable!(),
             };
             assert!(
@@ -333,8 +330,8 @@ mod extended_epsg_table {
                 worst_fwd = (fwd_err_m, code);
             }
 
-            let (ilon, ilat) = crs_epsg.to_lonlat_deg(ref_x, ref_y);
-            let inv_err_m = geodesic_inverse(ilon, ilat, inv_lon, inv_lat).distance_m;
+            let (ilon, ilat) = crs_epsg.to_lonlat_deg_raw(ref_x, ref_y);
+            let inv_err_m = inverse(ilon, ilat, inv_lon, inv_lat).distance_m;
             assert!(
                 inv_err_m < TOLERANCE_M,
                 "EPSG:{code} ({kind}): inverse({ref_x}, {ref_y}) = ({ilon}, {ilat}), PROJ says ({inv_lon}, {inv_lat}); off by {inv_err_m:.4} m"
@@ -387,13 +384,12 @@ mod extended_epsg_table {
             .find(|d| d.unit == 0)
             .expect("at least one metre-based extended projected CRS");
         assert_eq!(unit_metres(metre_def.unit), 1.0);
-        let conflict = ({
+        let conflict = CrsModel::from_geokeys(&{
             let mut keys = GeoKeys::default();
             keys.projected_cs_type = Some(metre_def.code);
             keys.proj_linear_units = Some(9002); // international feet conflict
             keys
-        })
-        .to_crs_model();
+        });
         assert!(
             conflict.is_err(),
             "conflicting linear unit override on extended EPSG:{} must fail",
@@ -439,8 +435,8 @@ mod extended_epsg_table {
             .is_ok()
         {
             let wkt_ok = r#"PROJCS["ED50 / UTM zone 38N",GEOGCS["ED50",DATUM["European_Datum_1950",SPHEROID["International 1924",6378388,297]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",45],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","23038"]]"#;
-            let (model, epsg) =
-                CrsModel::from_wkt(wkt_ok).expect("canonical ED50 WKT must validate");
+            let (model, epsg) = CrsModel::from_wkt_with_authority(wkt_ok)
+                .expect("canonical ED50 WKT must validate");
             assert_eq!(epsg, Some(23038));
             assert!(model.helmert().is_some());
 
@@ -463,8 +459,8 @@ mod extended_epsg_table {
             .is_ok()
         {
             let wkt_cuba = r#"PROJCS["NAD27 / Cuba Norte",GEOGCS["NAD27",DATUM["North_American_Datum_1927",SPHEROID["Clarke 1866",6378206.4,294.978698213898]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic_2SP"],PARAMETER["standard_parallel_1",22.35],PARAMETER["standard_parallel_2",22.35],PARAMETER["latitude_of_origin",22.35],PARAMETER["central_meridian",-81],PARAMETER["false_easting",500000],PARAMETER["false_northing",280296.016],UNIT["metre",1],AUTHORITY["EPSG","2085"]]"#;
-            let (_, epsg) =
-                CrsModel::from_wkt(wkt_cuba).expect("canonical Cuba NAD27 WKT must validate");
+            let (_, epsg) = CrsModel::from_wkt_with_authority(wkt_cuba)
+                .expect("canonical Cuba NAD27 WKT must validate");
             assert_eq!(epsg, Some(2085));
         }
 
@@ -474,8 +470,8 @@ mod extended_epsg_table {
             .is_ok()
         {
             let wkt_pl = r#"PROJCS["Pulkovo 1942(58) / Poland zone I",GEOGCS["Pulkovo 1942(58)",DATUM["Pulkovo_1942_58",SPHEROID["Krassowsky 1940",6378245,298.3]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Oblique_Stereographic"],PARAMETER["latitude_of_origin",50.625],PARAMETER["central_meridian",21.0833333333333],PARAMETER["scale_factor",0.9998],PARAMETER["false_easting",4637000],PARAMETER["false_northing",5647000],UNIT["metre",1],AUTHORITY["EPSG","2171"]]"#;
-            let (_, epsg) =
-                CrsModel::from_wkt(wkt_pl).expect("canonical Pulkovo 1942(58) WKT must validate");
+            let (_, epsg) = CrsModel::from_wkt_with_authority(wkt_pl)
+                .expect("canonical Pulkovo 1942(58) WKT must validate");
             assert_eq!(epsg, Some(2171));
         }
 

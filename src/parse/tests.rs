@@ -3,33 +3,33 @@ use super::*;
 #[test]
 fn parses_user_crs_strings() {
     assert_eq!(
-        CrsModel::from_user_str("EPSG:3857").unwrap(),
+        CrsModel::from_user_str_with_authority("EPSG:3857").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert_eq!(
-        CrsModel::from_user_str("CRS:84").unwrap(),
+        CrsModel::from_user_str_with_authority("CRS:84").unwrap(),
         (CrsModel::WGS84, Some(4326))
     );
     assert_eq!(
-        CrsModel::from_user_str("urn:ogc:def:crs:EPSG::32610")
+        CrsModel::from_user_str_with_authority("urn:ogc:def:crs:EPSG::32610")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("http://www.opengis.net/def/crs/EPSG/0/32610")
+        CrsModel::from_user_str_with_authority("http://www.opengis.net/def/crs/EPSG/0/32610")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=10 +south")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +south")
             .unwrap()
             .1,
         Some(32710)
     );
     assert_eq!(
-        CrsModel::from_user_str("EPSG:900913").unwrap(),
+        CrsModel::from_user_str_with_authority("EPSG:900913").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert!(CrsModel::from_user_str("not-a-crs").is_err());
@@ -131,7 +131,7 @@ fn wkt_non_ascii_utf8_never_panics_and_resolves_epsg() {
 fn proj4_resolves_nad27_and_nad83_datums() {
     // NAD27 UTM zone 10N -> EPSG:26710 and matches its exact datum-shifted transform
     let (proj_nad27_utm, code) =
-        CrsModel::from_user_str("+proj=utm +zone=10 +datum=NAD27").unwrap();
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +datum=NAD27").unwrap();
     let epsg_26710 = CrsModel::from_epsg(26710).unwrap();
     let epsg_32610 = CrsModel::from_epsg(32610).unwrap();
     assert_eq!(code, Some(26710));
@@ -156,50 +156,56 @@ fn proj4_resolves_nad27_and_nad83_datums() {
     );
 
     // NAD27 UTM with explicit compatible ellipsoid +ellps=clrk66
-    let (proj_nad27_clrk, code) =
-        CrsModel::from_user_str("+proj=utm +zone=10 +datum=NAD27 +ellps=clrk66 +units=m +no_defs")
-            .unwrap();
+    let (proj_nad27_clrk, code) = CrsModel::from_user_str_with_authority(
+        "+proj=utm +zone=10 +datum=NAD27 +ellps=clrk66 +units=m +no_defs",
+    )
+    .unwrap();
     assert_eq!(code, Some(26710));
     assert_eq!(proj_nad27_clrk, epsg_26710);
 
     // NAD27 geographic -> EPSG:4267
-    let (proj_nad27_ll, code) = CrsModel::from_user_str("+proj=longlat +datum=NAD27").unwrap();
+    let (proj_nad27_ll, code) =
+        CrsModel::from_user_str_with_authority("+proj=longlat +datum=NAD27").unwrap();
     assert_eq!(code, Some(4267));
     assert_eq!(proj_nad27_ll, CrsModel::from_epsg(4267).unwrap());
     assert!(!proj_nad27_ll.is_wgs84_degrees());
 
     // NAD83 UTM zone 10N -> EPSG:26910
     let (proj_nad83_utm, code) =
-        CrsModel::from_user_str("+proj=utm +zone=10 +datum=NAD83").unwrap();
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +datum=NAD83").unwrap();
     assert_eq!(code, Some(26910));
     assert_eq!(proj_nad83_utm, CrsModel::from_epsg(26910).unwrap());
 
     // NAD83 geographic -> EPSG:4269
-    let (proj_nad83_ll, code) = CrsModel::from_user_str("+proj=longlat +datum=NAD83").unwrap();
+    let (proj_nad83_ll, code) =
+        CrsModel::from_user_str_with_authority("+proj=longlat +datum=NAD83").unwrap();
     assert_eq!(code, Some(4269));
     assert_eq!(proj_nad83_ll, CrsModel::from_epsg(4269).unwrap());
 
     // WGS84 and compatible ellipsoids still resolve to WGS84 codes
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=10 +datum=WGS84")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +datum=WGS84")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=10 +ellps=WGS84")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +ellps=WGS84")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=10 +ellps=GRS80")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +ellps=GRS80")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=longlat +datum=WGS84 +pm=greenwich +towgs84=0,0,0").unwrap(),
+        CrsModel::from_user_str_with_authority(
+            "+proj=longlat +datum=WGS84 +pm=greenwich +towgs84=0,0,0"
+        )
+        .unwrap(),
         (CrsModel::WGS84, Some(4326))
     );
 }
@@ -242,21 +248,22 @@ fn proj4_handles_web_mercator_and_world_mercator() {
     // Standard GDAL/PROJ Web Mercator string -> EPSG:3857
     let web_merc = "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs";
     assert_eq!(
-        CrsModel::from_user_str(web_merc).unwrap(),
+        CrsModel::from_user_str_with_authority(web_merc).unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=merc +R=6378137 +nadgrids=@null").unwrap(),
+        CrsModel::from_user_str_with_authority("+proj=merc +R=6378137 +nadgrids=@null").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
 
     // Bare +proj=merc or WGS84 ellipsoidal Mercator -> EPSG:3395 (World Mercator), NOT 3857
     assert_eq!(
-        CrsModel::from_user_str("+proj=merc").unwrap(),
+        CrsModel::from_user_str_with_authority("+proj=merc").unwrap(),
         (CrsModel::WORLD_MERCATOR, Some(3395))
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=merc +datum=WGS84 +units=m +no_defs").unwrap(),
+        CrsModel::from_user_str_with_authority("+proj=merc +datum=WGS84 +units=m +no_defs")
+            .unwrap(),
         (CrsModel::WORLD_MERCATOR, Some(3395))
     );
 
@@ -293,11 +300,7 @@ fn wkt_refuses_contradicting_datum_ellipsoid_and_projection_issue_1267() {
     let err = CrsModel::from_wkt(nad27_as_32611_wkt1).unwrap_err();
     assert!(err.to_string().contains("32611"), "{err}");
     assert_eq!(crate::wkt::extract_epsg(nad27_as_32611_wkt1), None);
-    assert!(
-        CrsModel::from_wkt(nad27_as_32611_wkt1)
-            .map(|(m, _)| m)
-            .is_err()
-    );
+    assert!(CrsModel::from_wkt(nad27_as_32611_wkt1).is_err());
 
     // 2. NAD27 / Clarke 1866 UTM 11N WKT2 ending with ID["EPSG",32611]
     let nad27_as_32611_wkt2 = concat!(
@@ -497,7 +500,7 @@ fn wkt_accepts_valid_consistent_crs_definitions() {
     ];
 
     for (wkt, expected_code) in valid_cases {
-        let (model, code) = CrsModel::from_wkt(wkt)
+        let (model, code) = CrsModel::from_wkt_with_authority(wkt)
             .unwrap_or_else(|e| panic!("expected EPSG:{expected_code} WKT to succeed, got {e}"));
         assert_eq!(code, Some(u32::from(expected_code)));
         assert_eq!(
@@ -544,7 +547,7 @@ fn from_user_str_accepts_canonical_aliases_urns_urls_and_brackets() {
         ("+proj=latlong", CrsModel::WGS84, 4326),
     ];
     for (input, expected_model, expected_code) in cases {
-        let (model, code) = CrsModel::from_user_str(input)
+        let (model, code) = CrsModel::from_user_str_with_authority(input)
             .unwrap_or_else(|e| panic!("expected {input:?} to parse, got {e}"));
         assert_eq!(
             code,
@@ -556,19 +559,19 @@ fn from_user_str_accepts_canonical_aliases_urns_urls_and_brackets() {
 
     // UTM zone boundary + metre unit spellings
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=1 +units=metre")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=1 +units=metre")
             .unwrap()
             .1,
         Some(32601)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=60 +south +units=meter")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=60 +south +units=meter")
             .unwrap()
             .1,
         Some(32760)
     );
     assert_eq!(
-        CrsModel::from_user_str("OGC:CRS84").unwrap(),
+        CrsModel::from_user_str_with_authority("OGC:CRS84").unwrap(),
         (CrsModel::WGS84, Some(4326))
     );
     assert!(CrsModel::from_user_str("bogus-crs").is_err());
@@ -605,18 +608,21 @@ fn from_user_str_and_from_wkt_reject_invalid_and_unsupported_inputs() {
     ];
     for s in invalid_user_strs {
         assert!(
-            matches!(CrsModel::from_user_str(s), Err(CrsError::Invalid { .. })),
+            matches!(
+                CrsModel::from_user_str_with_authority(s),
+                Err(CrsError::Invalid { .. })
+            ),
             "expected InvalidCrsString for {s:?}"
         );
     }
 
-    // CrsModel::from_wkt rejections
+    // CrsModel::from_wkt_with_authority rejections
     assert!(matches!(
-        CrsModel::from_wkt(""),
+        CrsModel::from_wkt_with_authority(""),
         Err(CrsError::Invalid { .. })
     ));
     assert!(matches!(
-        CrsModel::from_wkt(r#"PROJCS["No Authority",UNIT["metre",1]]"#),
+        CrsModel::from_wkt_with_authority(r#"PROJCS["No Authority",UNIT["metre",1]]"#),
         Err(CrsError::Invalid { .. })
     ));
     assert!(CrsModel::from_wkt(r#"PROJCS["Unknown",AUTHORITY["EPSG","65534"]]"#).is_err());
@@ -627,7 +633,7 @@ fn wkt_single_pass_rejects_malformed_syntax_and_trailing_garbage_issue_1700() {
     // Missing outer closing bracket must be rejected even though ID["EPSG",4326] is present.
     let missing_outer = r#"PROJCRS["broken",ID["EPSG",4326]"#;
     assert!(matches!(
-        CrsModel::from_wkt(missing_outer),
+        CrsModel::from_wkt_with_authority(missing_outer),
         Err(CrsError::Invalid { .. })
     ));
     assert_eq!(crate::wkt::extract_epsg(missing_outer), None);
@@ -636,7 +642,7 @@ fn wkt_single_pass_rejects_malformed_syntax_and_trailing_garbage_issue_1700() {
     // Valid prefix followed by trailing unparsed garbage must be rejected.
     let trailing_garbage = r#"PROJCRS["WGS 84 / Pseudo-Mercator",ID["EPSG",3857]] garbage"#;
     assert!(matches!(
-        CrsModel::from_wkt(trailing_garbage),
+        CrsModel::from_wkt_with_authority(trailing_garbage),
         Err(CrsError::Invalid { .. })
     ));
     assert_eq!(crate::wkt::extract_epsg(trailing_garbage), None);
@@ -658,7 +664,7 @@ fn wkt_single_pass_rejects_malformed_syntax_and_trailing_garbage_issue_1700() {
     // Trailing comma without a following argument is malformed syntax.
     let trailing_comma = r#"PROJCRS["x",ID["EPSG",3857],]"#;
     assert!(matches!(
-        CrsModel::from_wkt(trailing_comma),
+        CrsModel::from_wkt_with_authority(trailing_comma),
         Err(CrsError::Invalid { .. })
     ));
     assert_eq!(crate::wkt::extract_epsg(trailing_comma), None);
@@ -670,7 +676,7 @@ fn wkt_single_pass_rejects_malformed_syntax_and_trailing_garbage_issue_1700() {
     // Unrecognized root keyword must be rejected before resolving its authority.
     let bad_root = r#"BANANA["x",ID["EPSG",4326]]"#;
     assert!(matches!(
-        CrsModel::from_wkt(bad_root),
+        CrsModel::from_wkt_with_authority(bad_root),
         Err(CrsError::Invalid { .. })
     ));
     assert_eq!(crate::wkt::extract_epsg(bad_root), None);
@@ -681,19 +687,19 @@ fn wkt_single_pass_rejects_malformed_syntax_and_trailing_garbage_issue_1700() {
 fn proj4_init_overrides_and_unknown_params_issue_1700() {
     // Harmless metadata flags and agreeing explicit modifiers on +init=epsg:... succeed.
     assert_eq!(
-        CrsModel::from_user_str("+init=epsg:3857 +wktext +no_defs").unwrap(),
+        CrsModel::from_user_str_with_authority("+init=epsg:3857 +wktext +no_defs").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert_eq!(
-        CrsModel::from_user_str("+init=epsg:3857 +no_defs +type=crs").unwrap(),
+        CrsModel::from_user_str_with_authority("+init=epsg:3857 +no_defs +type=crs").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert_eq!(
-        CrsModel::from_user_str("+init=epsg:3857 +units=m").unwrap(),
+        CrsModel::from_user_str_with_authority("+init=epsg:3857 +units=m").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
     assert_eq!(
-        CrsModel::from_user_str("EPSG:3857").unwrap(),
+        CrsModel::from_user_str_with_authority("EPSG:3857").unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
 
@@ -719,7 +725,10 @@ fn proj4_init_overrides_and_unknown_params_issue_1700() {
     ];
     for s in refused {
         assert!(
-            matches!(CrsModel::from_user_str(s), Err(CrsError::Invalid { .. })),
+            matches!(
+                CrsModel::from_user_str_with_authority(s),
+                Err(CrsError::Invalid { .. })
+            ),
             "expected PROJ string to be rejected, but got Ok: {s}"
         );
     }
@@ -736,29 +745,29 @@ fn mollweide_user_str_proj4_and_wkt_parsing() {
         "urn:ogc:def:crs:ESRI::54009",
         "http://www.opengis.net/def/crs/ESRI/0/54009",
     ] {
-        let (model, code) = CrsModel::from_user_str(s).unwrap();
+        let (model, code) = CrsModel::from_user_str_with_authority(s).unwrap();
         assert_eq!(model, expected, "input={s}");
         assert_eq!(code, Some(54009), "input={s}");
     }
 
     // PROJ4 strings
-    let (m, code) = CrsModel::from_user_str(
+    let (m, code) = CrsModel::from_user_str_with_authority(
         "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs +type=crs",
     )
     .unwrap();
     assert_eq!(m, expected);
     assert_eq!(code, Some(54009));
 
-    let (m_shifted, code_shifted) = CrsModel::from_user_str(
+    let (m_shifted, code_shifted) = CrsModel::from_user_str_with_authority(
         "+proj=moll +lon_0=15 +x_0=304.8 +y_0=0 +datum=WGS84 +units=ft +no_defs",
     )
     .unwrap();
     assert_eq!(code_shifted, None);
-    let (ox, oy) = m_shifted.from_lonlat_deg(15.0, 0.0);
+    let (ox, oy) = m_shifted.from_lonlat_deg_raw(15.0, 0.0);
     assert!((ox - 1000.0).abs() < 1e-9 && oy.abs() < 1e-9);
 
     let (m_sphere, code_sphere) =
-        CrsModel::from_user_str("+proj=moll +R=6371000 +units=m +no_defs").unwrap();
+        CrsModel::from_user_str_with_authority("+proj=moll +R=6371000 +units=m +no_defs").unwrap();
     assert_eq!(code_sphere, None);
     assert!(
         matches!(m_sphere.projection(), Projection::Mollweide(p) if (p.a - 6_371_000.0).abs() < 1e-9)
@@ -777,26 +786,29 @@ fn mollweide_user_str_proj4_and_wkt_parsing() {
     // WKT1_GDAL with AUTHORITY["ESRI","54009"]
     let wkt1_gdal = r#"PROJCS["World_Mollweide",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["central_meridian",0],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["ESRI","54009"]]"#;
     assert_eq!(
-        CrsModel::from_wkt(wkt1_gdal).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt1_gdal).unwrap(),
         (expected.clone(), Some(54009))
     );
 
     // WKT1_ESRI without top-level authority (as embedded in GDAL ESRI PE String)
     let wkt1_esri = r#"PROJCS["World_Mollweide",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],UNIT["Meter",1.0]]"#;
     assert_eq!(
-        CrsModel::from_wkt(wkt1_esri).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt1_esri).unwrap(),
         (expected.clone(), Some(54009))
     );
 
     // WKT2 with METHOD["Mollweide"] and ID["ESRI",54009]
     let wkt2 = r#"PROJCRS["World_Mollweide",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["Degree",0.0174532925199433]]],CONVERSION["World_Mollweide",METHOD["Mollweide"],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["Degree",0.0174532925199433],ID["EPSG",8802]],PARAMETER["False easting",0,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",0,LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]],ID["ESRI",54009]]"#;
-    assert_eq!(CrsModel::from_wkt(wkt2).unwrap(), (expected, Some(54009)));
+    assert_eq!(
+        CrsModel::from_wkt_with_authority(wkt2).unwrap(),
+        (expected, Some(54009))
+    );
 
     // Custom Mollweide WKT without authority (non-zero central meridian & feet)
     let wkt_custom = r#"PROJCS["Custom_Mollweide",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mollweide"],PARAMETER["Central_Meridian",15.0],PARAMETER["False_Easting",1000.0],PARAMETER["False_Northing",0.0],UNIT["Foot",0.3048]]"#;
-    let (custom_m, custom_code) = CrsModel::from_wkt(wkt_custom).unwrap();
+    let (custom_m, custom_code) = CrsModel::from_wkt_with_authority(wkt_custom).unwrap();
     assert_eq!(custom_code, None);
-    let (cx, cy) = custom_m.from_lonlat_deg(15.0, 0.0);
+    let (cx, cy) = custom_m.from_lonlat_deg_raw(15.0, 0.0);
     assert!((cx - 1000.0).abs() < 1e-6 && cy.abs() < 1e-6);
 
     // Contradicting WKT for ESRI:54009 (wrong central meridian) must be rejected
@@ -819,7 +831,7 @@ fn mollweide_user_str_proj4_and_wkt_parsing() {
 #[test]
 fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
     // 1. GOES-16 (+proj=geos, sweep=x)
-    let (goes_m, goes_code) = CrsModel::from_user_str(
+    let (goes_m, goes_code) = CrsModel::from_user_str_with_authority(
         "+proj=geos +h=35786023 +lon_0=-75 +sweep=x +datum=WGS84 +units=m +no_defs",
     )
     .unwrap();
@@ -834,16 +846,16 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
     ));
 
     // GOES-16 with explicit GRS80 (+a/+b) matches exact PROJ reference off-axis point
-    let (goes_grs80, _) = CrsModel::from_user_str(
+    let goes_grs80 = CrsModel::from_user_str(
         "+proj=geos +h=35786023 +lon_0=-75 +sweep=x +a=6378137 +b=6356752.31414 +units=m +no_defs",
     )
     .unwrap();
-    let (gx, gy) = goes_grs80.from_lonlat_deg(-100.0, 40.0);
+    let (gx, gy) = goes_grs80.from_lonlat_deg_raw(-100.0, 40.0);
     assert!(
         (gx - (-1_947_935.148_979_773_3)).abs() < 1e-3 && (gy - 3_852_931.246_131_861).abs() < 1e-3,
         "GOES-16 off-axis mismatch: ({gx}, {gy})"
     );
-    let (gx2, gy2) = goes_grs80.from_lonlat_deg(-55.0, 30.0);
+    let (gx2, gy2) = goes_grs80.from_lonlat_deg_raw(-55.0, 30.0);
     assert!(
         (gx2 - 1_821_988.025_964_811_2).abs() < 1e-3
             && (gy2 - 3_061_409.562_816_923_5).abs() < 1e-3,
@@ -851,12 +863,12 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
     );
 
     // 2. Meteosat (+proj=geos, sweep=y explicit and default)
-    let (met_y, met_code) = CrsModel::from_user_str(
+    let (met_y, met_code) = CrsModel::from_user_str_with_authority(
         "+proj=geos +h=35785831 +lon_0=0 +sweep=y +datum=WGS84 +units=m +no_defs",
     )
     .unwrap();
     assert_eq!(met_code, None);
-    let (met_default, _) =
+    let met_default =
         CrsModel::from_user_str("+proj=geos +h=35785831 +lon_0=0 +datum=WGS84 +units=m +no_defs")
             .unwrap();
     assert_eq!(met_y, met_default);
@@ -866,45 +878,45 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
     ));
 
     // Himawari-8 (sweep=y, WGS84) off-axis PROJ reference point
-    let (hima, _) = CrsModel::from_user_str(
+    let hima = CrsModel::from_user_str(
         "+proj=geos +h=35785863 +lon_0=140.7 +sweep=y +datum=WGS84 +units=m +no_defs",
     )
     .unwrap();
-    let (hx, hy) = hima.from_lonlat_deg(110.0, 20.0);
+    let (hx, hy) = hima.from_lonlat_deg_raw(110.0, 20.0);
     assert!(
         (hx - (-2_953_282.054_206_965_5)).abs() < 1e-3 && (hy - 2_086_583.615_838_211).abs() < 1e-3,
         "Himawari-8 off-axis mismatch: ({hx}, {hy})"
     );
 
     // Off-axis sweep=x vs sweep=y discrimination (> 10 km apart at off-axis points!)
-    let (goes_wrong_sweep, _) = CrsModel::from_user_str(
+    let goes_wrong_sweep = CrsModel::from_user_str(
         "+proj=geos +h=35786023 +lon_0=-75 +sweep=y +a=6378137 +b=6356752.31414 +units=m",
     )
     .unwrap();
-    let (wx, wy) = goes_wrong_sweep.from_lonlat_deg(-100.0, 40.0);
+    let (wx, wy) = goes_wrong_sweep.from_lonlat_deg_raw(-100.0, 40.0);
     assert!(
         (gx - wx).hypot(gy - wy) > 10_000.0,
         "sweep=x vs sweep=y must produce clearly distinct off-axis coordinates"
     );
-    let (met_x, _) =
+    let met_x =
         CrsModel::from_user_str("+proj=geos +h=35785831 +lon_0=0 +sweep=x +datum=WGS84 +units=m")
             .unwrap();
-    let (myx, myy) = met_y.from_lonlat_deg(15.0, 30.0);
-    let (mxx, mxy) = met_x.from_lonlat_deg(15.0, 30.0);
+    let (myx, myy) = met_y.from_lonlat_deg_raw(15.0, 30.0);
+    let (mxx, mxy) = met_x.from_lonlat_deg_raw(15.0, 30.0);
     assert!(
         (myx - mxx).hypot(myy - mxy) > 2_000.0,
         "Meteosat off-axis (15°, 30°) must distinguish sweep=y vs sweep=x"
     );
 
     // +to_meter, +units=km, +x_0/+y_0, +rf, and +R sphere
-    let (geos_km, _) = CrsModel::from_user_str(
+    let geos_km = CrsModel::from_user_str(
         "+proj=geos +h=35786023 +lon_0=-75 +sweep=x +x_0=10000 +y_0=-5000 +to_meter=1000 +datum=WGS84",
     )
     .unwrap();
-    let (ox, oy) = geos_km.from_lonlat_deg(-75.0, 0.0);
+    let (ox, oy) = geos_km.from_lonlat_deg_raw(-75.0, 0.0);
     assert!((ox - 10.0).abs() < 1e-9 && (oy + 5.0).abs() < 1e-9);
     assert!(
-        CrsModel::from_user_str(
+        CrsModel::from_user_str_with_authority(
             "+proj=geos +h=35786023 +lon_0=-75 +a=6378137 +rf=298.257222101 +units=km"
         )
         .is_ok()
@@ -934,7 +946,7 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
 
     // 3. WKT1 with EXTENSION["PROJ4", "...+sweep=x..."] (GDAL GOES-16)
     let wkt1_goes = r#"PROJCS["unnamed",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",-75],PARAMETER["satellite_height",35786023],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],EXTENSION["PROJ4","+proj=geos +h=35786023 +lon_0=-75 +sweep=x +datum=WGS84 +units=m +no_defs"]]"#;
-    let (wkt1_goes_m, wkt1_goes_code) = CrsModel::from_wkt(wkt1_goes).unwrap();
+    let (wkt1_goes_m, wkt1_goes_code) = CrsModel::from_wkt_with_authority(wkt1_goes).unwrap();
     assert_eq!(wkt1_goes_code, None);
     assert!(matches!(wkt1_goes_m.projection(),
         Projection::Geostationary(g)
@@ -943,18 +955,18 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
                 && (g.lon0.to_degrees() + 75.0).abs() < 1e-12
                 && (g.unit - 1.0).abs() < 1e-12
     ));
-    let (w1x, w1y) = wkt1_goes_m.from_lonlat_deg(-100.0, 40.0);
-    let (p4x, p4y) = goes_m.from_lonlat_deg(-100.0, 40.0);
+    let (w1x, w1y) = wkt1_goes_m.from_lonlat_deg_raw(-100.0, 40.0);
+    let (p4x, p4y) = goes_m.from_lonlat_deg_raw(-100.0, 40.0);
     assert!((w1x - p4x).hypot(w1y - p4y) < 1e-6);
 
     // WKT1 without EXTENSION defaults to SweepAxis::Y (Meteosat)
     let wkt1_met = r#"PROJCS["unnamed",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",0],PARAMETER["satellite_height",35785831],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1]]"#;
-    let (wkt1_met_m, _) = CrsModel::from_wkt(wkt1_met).unwrap();
+    let wkt1_met_m = CrsModel::from_wkt(wkt1_met).unwrap();
     assert_eq!(wkt1_met_m, met_y);
 
     // 4. WKT2 METHOD["Geostationary Satellite (Sweep X)"] & (Sweep Y)
     let wkt2_goes = r#"PROJCRS["GOES-16",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4326]],CONVERSION["GOES-16",METHOD["Geostationary Satellite (Sweep X)"],PARAMETER["Longitude of natural origin",-75,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Satellite Height",35786023,LENGTHUNIT["metre",1]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]]]"#;
-    let (wkt2_goes_m, wkt2_goes_code) = CrsModel::from_wkt(wkt2_goes).unwrap();
+    let (wkt2_goes_m, wkt2_goes_code) = CrsModel::from_wkt_with_authority(wkt2_goes).unwrap();
     assert_eq!(wkt2_goes_code, None);
     assert!(matches!(wkt2_goes_m.projection(),
         Projection::Geostationary(g)
@@ -963,11 +975,11 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
                 && (g.lon0.to_degrees() + 75.0).abs() < 1e-12
                 && (g.unit - 1.0).abs() < 1e-12
     ));
-    let (w2x, w2y) = wkt2_goes_m.from_lonlat_deg(-100.0, 40.0);
+    let (w2x, w2y) = wkt2_goes_m.from_lonlat_deg_raw(-100.0, 40.0);
     assert!((w2x - p4x).hypot(w2y - p4y) < 1e-6);
 
     let wkt2_met = r#"PROJCRS["Meteosat",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4326]],CONVERSION["Meteosat",METHOD["Geostationary_Satellite (Sweep Y)"],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Satellite Height",35785831,LENGTHUNIT["metre",1]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]]]"#;
-    let (wkt2_met_m, _) = CrsModel::from_wkt(wkt2_met).unwrap();
+    let wkt2_met_m = CrsModel::from_wkt(wkt2_met).unwrap();
     assert_eq!(wkt2_met_m, met_y);
 
     // 5. WKT contradiction & strict datum/TOWGS84 rejection
@@ -993,8 +1005,8 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
     // 6. Real GDAL 3.12 / rasterio 1.5 WKT formats
     // GOES-16 GRS80 serialized with "Unknown based on GRS 1980 ellipsoid"
     let wkt_gdal_goes_grs80 = r#"PROJCS["unnamed",GEOGCS["unknown",DATUM["Unknown based on GRS 1980 ellipsoid",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",-75],PARAMETER["satellite_height",35786023],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],EXTENSION["PROJ4","+proj=geos +h=35786023 +lon_0=-75 +sweep=x +a=6378137 +b=6356752.31414 +units=m +no_defs"]]"#;
-    let (gdal_goes_m, _) = CrsModel::from_wkt(wkt_gdal_goes_grs80).unwrap();
-    let (ggx, ggy) = gdal_goes_m.from_lonlat_deg(-100.0, 40.0);
+    let gdal_goes_m = CrsModel::from_wkt(wkt_gdal_goes_grs80).unwrap();
+    let (ggx, ggy) = gdal_goes_m.from_lonlat_deg_raw(-100.0, 40.0);
     assert!(
         (ggx - (-1_947_935.148_979_773_3)).abs() < 1e-2
             && (ggy - 3_852_931.246_131_861).abs() < 1e-2,
@@ -1003,22 +1015,20 @@ fn parses_geostationary_proj4_and_wkt1_wkt2_and_sweep_discrimination() {
 
     // Meteosat ESRI WKT: PARAMETER["Height", ...], Longitude_Of_Center, Option=0, NO PROJ4 extension
     let wkt_gdal_met_esri = r#"PROJCS["unnamed",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Longitude_Of_Center",0.0],PARAMETER["Height",35785831.0],PARAMETER["Option",0.0],UNIT["Meter",1.0]]"#;
-    let (gdal_met_m, _) = CrsModel::from_wkt(wkt_gdal_met_esri).unwrap();
+    let gdal_met_m = CrsModel::from_wkt(wkt_gdal_met_esri).unwrap();
     assert_eq!(gdal_met_m, met_y);
 
     // ESRI Option=1 selects SweepAxis::X; invalid Option=2 or conflicting Option vs PROJ4 rejected
     let wkt_opt1 = r#"PROJCS["unnamed",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["Longitude_Of_Center",-75.0],PARAMETER["Height",35786023.0],PARAMETER["Option",1.0],UNIT["Meter",1.0]]"#;
-    assert!(
-        matches!(CrsModel::from_wkt(wkt_opt1).unwrap().0.projection(),
-            Projection::Geostationary(g) if g.sweep == SweepAxis::X
-        )
-    );
+    assert!(matches!(CrsModel::from_wkt(wkt_opt1).unwrap().projection(),
+        Projection::Geostationary(g) if g.sweep == SweepAxis::X
+    ));
     let wkt_opt2 = wkt_opt1.replace(r#"PARAMETER["Option",1.0]"#, r#"PARAMETER["Option",2.0]"#);
     assert!(CrsModel::from_wkt(&wkt_opt2).is_err());
 
     // WKT1 in kilometres: satellite_height is in outer PROJCS UNIT (35786.023 km -> 35786023 m)
     let wkt_km = r#"PROJCS["GOES_KM",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Geostationary_Satellite"],PARAMETER["central_meridian",-75],PARAMETER["satellite_height",35786.023],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["kilometre",1000],EXTENSION["PROJ4","+proj=geos +h=35786023 +lon_0=-75 +sweep=x +datum=WGS84 +units=km +no_defs"]]"#;
-    let (km_m, _) = CrsModel::from_wkt(wkt_km).unwrap();
+    let km_m = CrsModel::from_wkt(wkt_km).unwrap();
     assert!(matches!(km_m.projection(),
         Projection::Geostationary(g)
             if g.sweep == SweepAxis::X
@@ -1047,11 +1057,11 @@ fn epsg_4979_consistent_across_from_epsg_wkt2_and_proj_init() {
     assert_eq!(CrsModel::from_epsg(4979).unwrap(), CrsModel::WGS84);
 
     assert_eq!(
-        CrsModel::from_user_str("EPSG:4979").unwrap(),
+        CrsModel::from_user_str_with_authority("EPSG:4979").unwrap(),
         (CrsModel::WGS84, Some(4979))
     );
     assert_eq!(
-        CrsModel::from_user_str("+init=epsg:4979").unwrap(),
+        CrsModel::from_user_str_with_authority("+init=epsg:4979").unwrap(),
         (CrsModel::WGS84, Some(4979))
     );
 
@@ -1067,20 +1077,16 @@ fn epsg_4979_consistent_across_from_epsg_wkt2_and_proj_init() {
         r#"ID["EPSG",4979]]"#,
     );
     assert_eq!(
-        CrsModel::from_wkt(wkt2_4979).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt2_4979).unwrap(),
         (CrsModel::WGS84, Some(4979))
     );
+    assert_eq!(CrsModel::from_wkt(wkt2_4979).unwrap(), CrsModel::WGS84);
     assert_eq!(
-        CrsModel::from_wkt(wkt2_4979).map(|(m, _)| m).unwrap(),
+        CrsModel::from_user_str("+init=epsg:4979").unwrap(),
         CrsModel::WGS84
     );
-    assert_eq!(
-        CrsModel::from_user_str("+init=epsg:4979")
-            .map(|(m, _)| m)
-            .unwrap(),
-        CrsModel::WGS84
-    );
-    assert_eq!(CrsModel::from_epsg(4979).unwrap(), CrsModel::WGS84);
+    assert_eq!(CrsModel::try_from(4979_u32).unwrap().epsg(), Some(4326));
+    assert_eq!(CrsModel::try_from(wkt2_4979).unwrap().epsg(), Some(4326));
 }
 
 #[test]
@@ -1106,7 +1112,7 @@ fn proj4_rejects_conflicting_repeated_params_and_accepts_identical_issue_1964() 
         "+proj=geos +h=35786023 +to_meter=1 +to_meter=1000 +datum=WGS84",
     ];
     for s in conflicting {
-        let err = CrsModel::from_user_str(s).expect_err(&format!(
+        let err = CrsModel::from_user_str_with_authority(s).expect_err(&format!(
             "expected conflicting repeated PROJ param to be rejected: {s}"
         ));
         assert!(
@@ -1131,14 +1137,16 @@ fn proj4_rejects_conflicting_repeated_params_and_accepts_identical_issue_1964() 
         );
     }
     assert_eq!(
-        CrsModel::from_user_str("+proj=utm +zone=10 +zone=10 +datum=WGS84")
+        CrsModel::from_user_str_with_authority("+proj=utm +zone=10 +zone=10 +datum=WGS84")
             .unwrap()
             .1,
         Some(32610)
     );
     assert_eq!(
-        CrsModel::from_user_str("+proj=merc +a=6378137 +b=6378137 +k=1 +k_0=1.0 +nadgrids=@null")
-            .unwrap(),
+        CrsModel::from_user_str_with_authority(
+            "+proj=merc +a=6378137 +b=6378137 +k=1 +k_0=1.0 +nadgrids=@null"
+        )
+        .unwrap(),
         (CrsModel::WEB_MERCATOR, Some(3857))
     );
 }
@@ -1161,7 +1169,7 @@ fn bounded_identifier_grammar_accepts_canonical_and_rejects_malformed_suffixes()
         ("EPSG: 4326", 4326),
     ];
     for (s, expected_code) in valid {
-        let (_, code) = CrsModel::from_user_str(s)
+        let (_, code) = CrsModel::from_user_str_with_authority(s)
             .unwrap_or_else(|e| panic!("expected {s:?} to parse, got {e}"));
         assert_eq!(code, Some(expected_code), "code mismatch for {s:?}");
     }
@@ -1189,7 +1197,10 @@ fn bounded_identifier_grammar_accepts_canonical_and_rejects_malformed_suffixes()
     ];
     for bad in invalid {
         assert!(
-            matches!(CrsModel::from_user_str(bad), Err(CrsError::Invalid { .. })),
+            matches!(
+                CrsModel::from_user_str_with_authority(bad),
+                Err(CrsError::Invalid { .. })
+            ),
             "expected malformed CRS string {bad:?} to be rejected"
         );
     }

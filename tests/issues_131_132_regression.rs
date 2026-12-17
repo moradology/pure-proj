@@ -59,7 +59,7 @@ fn issue_131_wgs84_bounds_affine_captures_curved_edges_on_large_projected_extent
                     2 => (x0, y0 + t * (y1 - y0)),
                     _ => (x1, y0 + t * (y1 - y0)),
                 };
-                let (lon, lat) = crs.to_lonlat_deg(x, y);
+                let (lon, lat) = crs.to_lonlat_deg_raw(x, y);
                 if lon.is_finite() && lat.is_finite() {
                     ref_south = ref_south.min(lat);
                     ref_north = ref_north.max(lat);
@@ -226,7 +226,10 @@ fn issue_132_line_pole_bounds_detect_poles_away_from_central_meridian() {
     let affine = Affine2D::from_gdal([1.0e6, 1.0e6 / 100.0, 0.0, 8.4e6, 0.0, -0.4e6 / 100.0]);
     assert_eq!(
         crs_8857.poles_inside_raster(&affine, 100.0, 100.0, true),
-        (true, false)
+        pure_proj::Poles {
+            north: true,
+            south: false
+        }
     );
     let gb = crs_8857.wgs84_bounds_affine(&affine, 100, 100);
     assert!((gb.north - 90.0).abs() < 1e-6, "got {gb:?}");
@@ -237,7 +240,10 @@ fn issue_132_line_pole_bounds_detect_poles_away_from_central_meridian() {
         Affine2D::from_gdal([1.5e7, 1.0e6 / 100.0, 0.0, 8.4e6, 0.0, -0.4e6 / 100.0]);
     assert_eq!(
         crs_8857.poles_inside_raster(&far_east_affine, 100.0, 100.0, true),
-        (false, false)
+        pure_proj::Poles {
+            north: false,
+            south: false
+        }
     );
 }
 

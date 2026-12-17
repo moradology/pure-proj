@@ -23,7 +23,7 @@ fn explicit_osgb36_shifts_replace_only_the_datum_bridge() {
         ("0,0,0", -2.0, 52.000682526986),
     ] {
         let wkt = osgb36(shift);
-        let (model, code) = CrsModel::from_wkt(&wkt).unwrap();
+        let (model, code) = CrsModel::from_wkt_with_authority(&wkt).unwrap();
         let (x, y) = model
             .transformer_to(&CrsModel::WGS84)
             .point(-2., 52.)
@@ -42,7 +42,7 @@ fn explicit_osgb36_shifts_replace_only_the_datum_bridge() {
             r#"PROJCS["British National Grid",{wkt},PROJECTION["Transverse_Mercator"],
             PARAMETER["central_meridian",-2],UNIT["metre",1],AUTHORITY["EPSG","27700"]]"#
         );
-        let (grid, code) = CrsModel::from_wkt(&projected).unwrap();
+        let (grid, code) = CrsModel::from_wkt_with_authority(&projected).unwrap();
         assert_eq!(code, None);
         assert_eq!(grid.helmert(), model.helmert());
         assert_eq!(
@@ -61,13 +61,16 @@ fn matching_and_rounded_shifts_preserve_authority() {
     ] {
         let wkt = osgb36(shift);
         assert_eq!(
-            CrsModel::from_wkt(&wkt).unwrap(),
+            CrsModel::from_wkt_with_authority(&wkt).unwrap(),
             (CrsModel::from_epsg(4277).unwrap(), Some(4277))
         );
         assert_eq!(extract_epsg(&wkt), Some(4277));
     }
     let changed_scale = osgb36("446.448,-125.157,542.06,0.1502,0.247,0.8421,20.4894");
-    assert_eq!(CrsModel::from_wkt(&changed_scale).unwrap().1, None);
+    assert_eq!(
+        CrsModel::from_wkt_with_authority(&changed_scale).unwrap().1,
+        None
+    );
 }
 
 #[test]

@@ -773,9 +773,9 @@ fn wkt2_utm_scale_in_parts_per_million() {
             CONVERSION["UTM zone 31N",METHOD["Transverse Mercator"],
             PARAMETER["Scale factor at natural origin",999600,SCALEUNIT["parts per million",1E-6]]],
             CS[Cartesian,2],LENGTHUNIT["metre",1],ID["EPSG",32631]]"#;
-    let (utm, code) = CrsModel::from_wkt(wkt).unwrap();
+    let (utm, code) = CrsModel::from_wkt_with_authority(wkt).unwrap();
     assert_eq!(code, Some(32631));
-    let (x, y) = utm.from_lonlat_deg(3.0, 45.0);
+    let (x, y) = utm.from_lonlat_deg_raw(3.0, 45.0);
     assert!((x - 500_000.0).abs() < 0.001 && (y - 4_982_950.400).abs() < 0.001);
     assert!(CrsModel::from_wkt(&wkt.replace("1E-6", "1E-5")).is_err());
 }
@@ -1015,7 +1015,10 @@ fn top_level_epsg_code_filters_inner_components_and_picks_last_valid_epsg() {
             r#"GEOGCS["S-JTSK",DATUM["{datum_name}",SPHEROID["Bessel 1841",6377397.155,299.1528128,AUTHORITY["EPSG","7004"]],AUTHORITY["EPSG","{datum_epsg}"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","{code}"]]"#
         );
         assert_eq!(extract_epsg(&wkt), Some(code));
-        assert_eq!(CrsModel::from_wkt(&wkt).unwrap().1, Some(code));
+        assert_eq!(
+            CrsModel::from_wkt_with_authority(&wkt).unwrap().1,
+            Some(code)
+        );
     }
 
     // Non-EPSG authorities and zero/invalid codes are skipped; last valid EPSG wins
@@ -1300,7 +1303,7 @@ fn parse_wkt_rejects_multi_megabyte_input_fast() {
     let t = std::time::Instant::now();
     assert_eq!(limit_of(&big), Some(WktLimit::Bytes));
     assert!(matches!(
-        CrsModel::from_wkt(&big),
+        CrsModel::from_wkt_with_authority(&big),
         Err(crate::CrsError::WktLimitExceeded {
             limit: WktLimit::Bytes
         })
@@ -1325,7 +1328,7 @@ fn parse_wkt_rejects_too_many_siblings_in_one_node() {
     wide.push(']');
     assert_eq!(limit_of(&wide), Some(WktLimit::NodeArgs));
     assert!(matches!(
-        CrsModel::from_wkt(&wide),
+        CrsModel::from_wkt_with_authority(&wide),
         Err(crate::CrsError::WktLimitExceeded {
             limit: WktLimit::NodeArgs
         })
@@ -1387,7 +1390,7 @@ fn from_wkt_error_does_not_echo_huge_input() {
     let mut s = String::from("PROJCS[\"");
     s.push_str(&"b".repeat(100_000));
     s.push_str("\",UNIT[\"m\",0]]");
-    match CrsModel::from_wkt(&s) {
+    match CrsModel::from_wkt_with_authority(&s) {
         Err(crate::CrsError::Invalid { input, .. }) => {
             assert!(input.chars().count() <= 257, "{}", input.len());
         }
@@ -1725,7 +1728,7 @@ fn hom_wkt_validation_uses_projection_centre_lonc_not_derived_lon0() {
     let wkt = r#"PROJCS["Kertau (RSO) / RSO Malaya (m)",GEOGCS["Kertau (RSO)",DATUM["Kertau_RSO",SPHEROID["Everest 1830 (RSO 1969)",6377295.664,300.8017]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Hotine_Oblique_Mercator"],PARAMETER["latitude_of_center",4],PARAMETER["longitude_of_center",102.25],PARAMETER["azimuth",323.0257905],PARAMETER["rectified_grid_angle",323.130102361111],PARAMETER["scale_factor",0.99984],PARAMETER["false_easting",804670.24],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","3168"]]"#;
     assert_eq!(extract_epsg(wkt), Some(3168));
     assert_eq!(
-        CrsModel::from_wkt(wkt).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt).unwrap(),
         (model.clone(), Some(3168))
     );
 
@@ -1744,7 +1747,7 @@ fn krovak_wkt_validates_origin_scale_and_false_origins() {
     let declared = DeclaredCrs::from_wkt(wkt).unwrap();
     assert_eq!(declared.projection().unwrap().k0, Some(0.9999));
     assert_eq!(
-        CrsModel::from_wkt(wkt).unwrap(),
+        CrsModel::from_wkt_with_authority(wkt).unwrap(),
         (model.clone(), Some(5514))
     );
 
@@ -1850,7 +1853,7 @@ fn unsupported_and_geocentric_wkt_roots_are_rejected_before_epsg_resolution() {
     ] {
         let declared = DeclaredCrs::from_wkt(wkt).unwrap();
         assert_eq!(declared.kind, DeclaredKind::Geographic, "{wkt}");
-        let (model, code) = CrsModel::from_wkt(wkt).unwrap();
+        let (model, code) = CrsModel::from_wkt_with_authority(wkt).unwrap();
         assert_eq!(code, Some(4326));
         assert!(model.is_geographic());
     }
@@ -1890,14 +1893,14 @@ fn validate_rejects_mutated_params_on_special_and_eqc_projections() {
     // 1. Hardcoded EPSG:27700 (Transverse Mercator, lat0 = 49°): mutated lat0 must fail.
     let bng_bad_lat0 = r#"PROJCRS["OSGB36 / British National Grid",BASEGEOGCRS["OSGB36",DATUM["OSGB 1936",ELLIPSOID["Airy 1830",6377563.396,299.3249646,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["British National Grid",METHOD["Transverse Mercator"],PARAMETER["Latitude of natural origin",54,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",-2,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor at natural origin",0.9996012717,SCALEUNIT["unity",1]],PARAMETER["False easting",400000,LENGTHUNIT["metre",1]],PARAMETER["False northing",-100000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",27700]]"#;
     assert!(matches!(
-        CrsModel::from_wkt(bng_bad_lat0),
+        CrsModel::from_wkt_with_authority(bng_bad_lat0),
         Err(crate::CrsError::Mismatch(_))
     ));
 
     // 2. Hardcoded EPSG:5514 (Krovak): mutated false easting, lat0, k0, and pseudo std parallel must fail.
     let krovak_bad_fe = r#"PROJCRS["S-JTSK / Krovak East North",BASEGEOGCRS["S-JTSK",DATUM["System of the Unified Trigonometrical Cadastral Network",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["Krovak East North",METHOD["Krovak (North Orientated)"],PARAMETER["Latitude of projection centre",49.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of origin",24.8333333333333,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Latitude of pseudo standard parallel",78.5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Scale factor on pseudo standard parallel",0.9999,SCALEUNIT["unity",1]],PARAMETER["False easting",500,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",5514]]"#;
     assert!(matches!(
-        CrsModel::from_wkt(krovak_bad_fe),
+        CrsModel::from_wkt_with_authority(krovak_bad_fe),
         Err(crate::CrsError::Mismatch(_))
     ));
 
@@ -1906,7 +1909,7 @@ fn validate_rejects_mutated_params_on_special_and_eqc_projections() {
     {
         let eqc_bad_lat_ts = r#"PROJCRS["WGS 84 / World Equidistant Cylindrical",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]],CONVERSION["World Equidistant Cylindrical",METHOD["Equidistant Cylindrical"],PARAMETER["Latitude of 1st standard parallel",5,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["Longitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],PARAMETER["False easting",0,LENGTHUNIT["metre",1]],PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],CS[Cartesian,2],ID["EPSG",4087]]"#;
         assert!(matches!(
-            CrsModel::from_wkt(eqc_bad_lat_ts),
+            CrsModel::from_wkt_with_authority(eqc_bad_lat_ts),
             Err(crate::CrsError::Mismatch(_))
         ));
     }
@@ -1954,7 +1957,7 @@ fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
     assert!(CrsModel::from_wkt(&wrapped_3168).is_ok());
 
     // Each HOM parameter tampered individually must fail with its specific MismatchKind.
-    let err_lat = CrsModel::from_wkt(&base_3168.replace(
+    let err_lat = CrsModel::from_wkt_with_authority(&base_3168.replace(
         r#"PARAMETER["latitude_of_center",4]"#,
         r#"PARAMETER["latitude_of_center",40]"#,
     ))
@@ -1964,7 +1967,7 @@ fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
         crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::LatitudeOfOrigin { .. })
     ));
 
-    let err_k0 = CrsModel::from_wkt(&base_3168.replace(
+    let err_k0 = CrsModel::from_wkt_with_authority(&base_3168.replace(
         r#"PARAMETER["scale_factor",0.99984]"#,
         r#"PARAMETER["scale_factor",0.5]"#,
     ))
@@ -1974,7 +1977,7 @@ fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
         crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::ScaleFactor { .. })
     ));
 
-    let err_az = CrsModel::from_wkt(&base_3168.replace(
+    let err_az = CrsModel::from_wkt_with_authority(&base_3168.replace(
         r#"PARAMETER["azimuth",323.0257905]"#,
         r#"PARAMETER["azimuth",90]"#,
     ))
@@ -1984,7 +1987,7 @@ fn hotine_oblique_mercator_validates_all_parameters_and_preserves_variants() {
         crate::CrsError::Mismatch(ref m) if matches!(m.kind(), MismatchKind::Azimuth { .. })
     ));
 
-    let err_rga = CrsModel::from_wkt(&base_3168.replace(
+    let err_rga = CrsModel::from_wkt_with_authority(&base_3168.replace(
         r#"PARAMETER["rectified_grid_angle",323.130102361111]"#,
         r#"PARAMETER["rectified_grid_angle",0]"#,
     ))
@@ -2019,7 +2022,7 @@ fn wkt_horizontal_axis_directions() {
         )
     };
     for (a, b) in [("east", "north"), ("north", "east")] {
-        let (model, _) = CrsModel::from_wkt(&projected("Mollweide", a, b)).unwrap();
+        let model = CrsModel::from_wkt(&projected("Mollweide", a, b)).unwrap();
         let (x, y) = model.projection().forward_deg(1.0, 2.0);
         assert!((x - 100185.08827080029).abs() < 1e-8 && (y - 247270.49102313418).abs() < 1e-8);
     }
@@ -2052,7 +2055,7 @@ fn wkt_horizontal_axis_directions() {
             r#"PROJCS["World",PROJECTION["Mollweide"],EXTENSION["PROJ4","+proj=moll +axis={axis}"]]"#
         );
         assert!(
-            CrsModel::from_wkt(&ext)
+            CrsModel::from_wkt_with_authority(&ext)
                 .unwrap_err()
                 .to_string()
                 .contains("+axis")
@@ -2094,7 +2097,7 @@ fn north_polar_laea_accepts_south_axes_with_meridians() {
         AXIS["easting (X)",south,MERIDIAN[90,ANGLEUNIT["degree",0.0174532925199433]],ORDER[1],LENGTHUNIT["metre",1]],
         AXIS["northing (Y)",south,MERIDIAN[180,ANGLEUNIT["degree",0.0174532925199433]],ORDER[2],LENGTHUNIT["metre",1]],
         ID["EPSG",6931]]"#;
-    CrsModel::from_wkt(wkt).unwrap();
+    CrsModel::from_wkt_with_authority(wkt).unwrap();
 }
 
 #[test]
@@ -2146,10 +2149,10 @@ fn gdal_polar_wkt1_axes() {
             ),
         ),
     ] {
-        let (_, authority) = CrsModel::from_wkt(&wkt).unwrap();
+        let (_, authority) = CrsModel::from_wkt_with_authority(&wkt).unwrap();
         assert_eq!(authority, Some(code));
         let xy = wkt.replace("Easting", "X").replace("Northing", "Y");
-        CrsModel::from_wkt(&xy).unwrap();
+        CrsModel::from_wkt_with_authority(&xy).unwrap();
         let idless = xy.replace(&format!(r#",AUTHORITY["EPSG","{code}"]"#), "");
         DeclaredCrs::from_wkt(&idless).unwrap();
     }

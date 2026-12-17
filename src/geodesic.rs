@@ -8,7 +8,7 @@
 
 use std::f64::consts::PI;
 
-use crate::wrap_degrees;
+use crate::{Ellipsoid, wrap_degrees};
 
 pub use crate::local_frame::LocalFrame;
 
@@ -25,21 +25,15 @@ pub fn normalize_geographic_lon(lon: f64) -> Option<f64> {
     Some(wrap_degrees(lon))
 }
 
-/// WGS84 semi-major axis in metres.
-pub const WGS84_A: f64 = 6_378_137.0;
-/// WGS84 flattening.
-pub const WGS84_F: f64 = 1.0 / 298.257_223_563;
 /// WGS84 semi-minor axis in metres.
-pub const WGS84_B: f64 = WGS84_A * (1.0 - WGS84_F);
-/// WGS84 first eccentricity squared (`2f - f^2`).
-pub const WGS84_E2: f64 = WGS84_F * (2.0 - WGS84_F);
+const B: f64 = Ellipsoid::WGS84.a() * F1;
 
 /// `1 - f` on WGS84.
-const F1: f64 = 1.0 - WGS84_F;
+const F1: f64 = 1.0 - Ellipsoid::WGS84.f();
 /// Second eccentricity squared `e'^2 = e^2 / (1 - e^2)`.
-const EP2: f64 = WGS84_E2 / (1.0 - WGS84_E2);
+const EP2: f64 = Ellipsoid::WGS84.e2() / (1.0 - Ellipsoid::WGS84.e2());
 /// Third flattening `n = f / (2 - f)`.
-const N: f64 = WGS84_F / (2.0 - WGS84_F);
+const N: f64 = Ellipsoid::WGS84.f() / (2.0 - Ellipsoid::WGS84.f());
 /// Floor for `cos(beta)` at exact poles (`sqrt(f64::MIN_POSITIVE)`).
 const TINY: f64 = 1.491_668_146_240_041_3e-154;
 /// Machine-precision convergence tolerances (Karney 2013).
@@ -418,7 +412,7 @@ fn eval_lambda12(
     let eps = k2 / (2.0 * (1.0 + (1.0 + k2).sqrt()) + k2);
     let c3 = c3f(eps);
     let b312 = sin_cos_series(ssig2, csig2, &c3) - sin_cos_series(ssig1, csig1, &c3);
-    let eta = -WGS84_F * salp0 * a3f(eps) * (sig12 + b312);
+    let eta = -Ellipsoid::WGS84.f() * salp0 * a3f(eps) * (sig12 + b312);
 
     // Residual v = (omg12 - lam12_target) + eta, computed via angle subtraction to avoid
     // cancellation near pi.
@@ -507,7 +501,7 @@ fn inverse_start(
     let ssig12 = salp1.hypot(calp1);
     let csig12 = sbet1 * sbet2 + cbet1 * cbet2 * comg12;
 
-    if shortline || csig12 >= 0.0 || ssig12 >= 6.0 * WGS84_F * PI * cbet1 * cbet1 {
+    if shortline || csig12 >= 0.0 || ssig12 >= 6.0 * Ellipsoid::WGS84.f() * PI * cbet1 * cbet1 {
         return if salp1 > 0.0 {
             norm2(salp1, calp1)
         } else {
@@ -519,7 +513,7 @@ fn inverse_start(
     let lam12s = (slam12).atan2(-clam12);
     let k2 = cbet1 * cbet1 * EP2;
     let eps = k2 / (2.0 * (1.0 + (1.0 + k2).sqrt()) + k2);
-    let lamscale = WGS84_F * cbet1 * a3f(eps) * PI;
+    let lamscale = Ellipsoid::WGS84.f() * cbet1 * a3f(eps) * PI;
     let betscale = lamscale * cbet1;
     let x = -lam12s / lamscale;
     let y = sbet12a / betscale;
@@ -543,18 +537,13 @@ fn inverse_start(
 /// # Examples
 ///
 /// ```
-/// use pure_proj::geodesic::geodesic_inverse;
+/// use pure_proj::geodesic::inverse;
 ///
-/// let inv = geodesic_inverse(0.0, 0.0, 1.0, 0.0);
+/// let inv = inverse(0.0, 0.0, 1.0, 0.0);
 /// assert!((inv.distance_m - 111_319.491).abs() < 1e-3);
 /// assert!((inv.azi1_deg - 90.0).abs() < 1e-9);
 /// ```
-pub fn geodesic_inverse(
-    lon1_deg: f64,
-    lat1_deg: f64,
-    lon2_deg: f64,
-    lat2_deg: f64,
-) -> GeodesicInverse {
+pub fn inverse(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> GeodesicInverse {
     let solution = inverse_solution(lon1_deg, lat1_deg, lon2_deg, lat2_deg);
     GeodesicInverse {
         distance_m: solution.distance_m,
@@ -565,13 +554,13 @@ pub fn geodesic_inverse(
 
 /// Return WGS84 geodesic distance in metres without converting the endpoint
 /// directions to bearings. Coordinates are longitude and latitude in degrees.
-/// Invalid coordinates return NaN, as in [`geodesic_inverse`].
+/// Invalid coordinates return NaN, as in [`inverse`].
 ///
 /// ```
-/// use pure_proj::geodesic::geodesic_distance_m;
-/// assert!((geodesic_distance_m(0., 0., 1., 0.) - 111_319.491).abs() < 0.001);
+/// use pure_proj::geodesic::distance_m;
+/// assert!((distance_m(0., 0., 1., 0.) - 111_319.491).abs() < 0.001);
 /// ```
-pub fn geodesic_distance_m(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> f64 {
+pub fn distance_m(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> f64 {
     inverse_solution(lon1_deg, lat1_deg, lon2_deg, lat2_deg).distance_m
 }
 
@@ -682,7 +671,7 @@ fn inverse_solution(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) 
             },
             false,
         );
-        (WGS84_B * s12b, sa1, ca1, sa2, ca2)
+        (B * s12b, sa1, ca1, sa2, ca2)
     } else if lon12 == 0.0 || lon12 == 180.0 {
         // Meridian (same longitude or exact opposite meridians / antipodes).
         let ca1 = if lon12 == 0.0 { 1.0 } else { -1.0 };
@@ -708,10 +697,10 @@ fn inverse_solution(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) 
             },
             false,
         );
-        (WGS84_B * s12b, sa1, ca1, sa2, ca2)
+        (B * s12b, sa1, ca1, sa2, ca2)
     } else if lat1 == 0.0 && lat2 == 0.0 && lon12 <= 180.0 * F1 {
         // Strictly equatorial geodesic.
-        (WGS84_A * lam12, 1.0, 0.0, 1.0, 0.0)
+        (Ellipsoid::WGS84.a() * lam12, 1.0, 0.0, 1.0, 0.0)
     } else {
         // General ellipsoidal inverse via Karney's bracketed Newton iteration.
         let (mut sa1, mut ca1) = inverse_start(p1, p2, lam12, slam12, clam12);
@@ -778,7 +767,7 @@ fn inverse_solution(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) 
             },
             false,
         );
-        (WGS84_B * s12b, sa1, ca1, last_eval.salp2, last_eval.calp2)
+        (B * s12b, sa1, ca1, last_eval.salp2, last_eval.calp2)
     };
 
     // Undo canonicalization flips on azimuths.
@@ -810,18 +799,13 @@ fn inverse_solution(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) 
 /// # Examples
 ///
 /// ```
-/// use pure_proj::geodesic::geodesic_direct;
+/// use pure_proj::geodesic::direct;
 ///
-/// let end = geodesic_direct(0.0, 0.0, 90.0, 111_319.490_793);
+/// let end = direct(0.0, 0.0, 90.0, 111_319.490_793);
 /// assert!((end.lon_deg - 1.0).abs() < 1e-7);
 /// assert!(end.lat_deg.abs() < 1e-12);
 /// ```
-pub fn geodesic_direct(
-    lon1_deg: f64,
-    lat1_deg: f64,
-    azi1_deg: f64,
-    distance_m: f64,
-) -> GeodesicDirect {
+pub fn direct(lon1_deg: f64, lat1_deg: f64, azi1_deg: f64, distance_m: f64) -> GeodesicDirect {
     if !lon1_deg.is_finite()
         || !lat1_deg.is_finite()
         || !azi1_deg.is_finite()
@@ -871,7 +855,7 @@ pub fn geodesic_direct(
     let stau1 = ssig1 * c + csig1 * s;
     let ctau1 = csig1 * c - ssig1 * s;
 
-    let tau12 = distance_m / (WGS84_B * (1.0 + a1m1));
+    let tau12 = distance_m / (B * (1.0 + a1m1));
     let (s_tau12, c_tau12) = tau12.sin_cos();
     let stau2 = stau1 * c_tau12 + ctau1 * s_tau12;
     let ctau2 = ctau1 * c_tau12 - stau1 * s_tau12;
@@ -893,7 +877,7 @@ pub fn geodesic_direct(
 
     let c3 = c3f(eps);
     let b312 = sin_cos_series(ssig2, csig2, &c3) - sin_cos_series(ssig1, csig1, &c3);
-    let lam12 = omg12 - WGS84_F * salp0 * a3f(eps) * (sig12 + b312);
+    let lam12 = omg12 - Ellipsoid::WGS84.f() * salp0 * a3f(eps) * (sig12 + b312);
 
     let lon_deg = wrap_degrees(lon + lam12.to_degrees());
     let azi2_deg = atan2d(salp0, calp0 * csig2);

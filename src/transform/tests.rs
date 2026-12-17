@@ -124,7 +124,7 @@ fn bounds_normalises_corner_order_and_rejects_bad_boxes() {
     let wgs = CrsModel::WGS84;
     let t = wgs.transformer_to(&wgs);
     assert_eq!(
-        t.bounds(Bounds::new(10.0, 5.0, -10.0, -5.0)),
+        t.bounds([10.0, 5.0, -10.0, -5.0]),
         Ok(Bounds::new(-10.0, -5.0, 10.0, 5.0))
     );
     assert_eq!(
@@ -178,13 +178,16 @@ fn geo_types_adapters_match_point_and_bounds() {
 }
 
 #[test]
-fn owned_transformer_from_epsg_and_one_shot_transform_point() {
+fn owned_transformer_from_epsg_and_borrowed_transformer() {
     let owned = Transformer::from_epsg(4326, 32632).unwrap();
     let wgs = CrsModel::WGS84;
     let utm = CrsModel::from_epsg(32632).unwrap();
     let borrowed = wgs.transformer_to(&utm);
     assert_eq!(owned, borrowed);
-    assert_eq!(owned.point(9.0, 45.0), wgs.transform_point(&utm, 9.0, 45.0));
+    assert_eq!(
+        owned.point(9.0, 45.0),
+        wgs.transformer_to(&utm).point(9.0, 45.0)
+    );
     let inv = owned.inverse();
     let (x, y) = owned.point(9.0, 45.0).unwrap();
     let (lon, lat) = inv.point(x, y).unwrap();
@@ -360,7 +363,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
         1e-7,
     );
     let mut global_3857 = global_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut global_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut global_3857);
     assert_batch_parity(
         "3857->4326 valid",
         &merc.transformer_to(&wgs84),
@@ -422,9 +425,9 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
     // 2. UTM32N / UTM32S <-> 4326 / 3857 / UTM33N / UTM32_ft
     let mut utm_ll = grid_points(15, 10, 6.0, 12.0, 42.0, 52.0);
     let mut utm_xy = utm_ll.clone();
-    wgs84.transformer_to(&utm32n).points(&mut utm_xy);
+    let _ = wgs84.transformer_to(&utm32n).points(&mut utm_xy);
     let mut utm_3857 = utm_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut utm_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut utm_3857);
 
     assert_batch_parity(
         "4326->UTM32N valid",
@@ -506,7 +509,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
         1e-8,
     );
     let mut utm_s_xy = utm_s_ll.clone();
-    wgs84.transformer_to(&utm32s).points(&mut utm_s_xy);
+    let _ = wgs84.transformer_to(&utm32s).points(&mut utm_s_xy);
     assert_batch_parity(
         "UTM32S->4326",
         &utm32s.transformer_to(&wgs84),
@@ -517,9 +520,9 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
     // 3. Albers <-> 4326 / 3857 / LCC
     let mut albers_ll = grid_points(15, 10, -120.0, -75.0, 26.0, 48.0);
     let mut albers_xy = albers_ll.clone();
-    wgs84.transformer_to(&albers).points(&mut albers_xy);
+    let _ = wgs84.transformer_to(&albers).points(&mut albers_xy);
     let mut albers_3857 = albers_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut albers_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut albers_3857);
     assert_batch_parity(
         "4326->Albers valid",
         &wgs84.transformer_to(&albers),
@@ -568,9 +571,9 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
     // 4. LCC <-> 4326 / 3857
     let mut lcc_ll = grid_points(15, 10, -4.0, 8.0, 42.0, 51.0);
     let mut lcc_xy = lcc_ll.clone();
-    wgs84.transformer_to(&lcc).points(&mut lcc_xy);
+    let _ = wgs84.transformer_to(&lcc).points(&mut lcc_xy);
     let mut lcc_3857 = lcc_ll.clone();
-    wgs84.transformer_to(&merc).points(&mut lcc_3857);
+    let _ = wgs84.transformer_to(&merc).points(&mut lcc_3857);
     assert_batch_parity(
         "4326->LCC valid",
         &wgs84.transformer_to(&lcc),
@@ -615,7 +618,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
         1e-7,
     );
     let mut merc_xy = merc_ll.clone();
-    wgs84.transformer_to(&merc_ellip).points(&mut merc_xy);
+    let _ = wgs84.transformer_to(&merc_ellip).points(&mut merc_xy);
     assert_batch_parity(
         "Mercator->4326",
         &merc_ellip.transformer_to(&wgs84),
@@ -637,7 +640,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
         1e-7,
     );
     let mut polar_n_xy = polar_n_ll.clone();
-    wgs84.transformer_to(&polar_n).points(&mut polar_n_xy);
+    let _ = wgs84.transformer_to(&polar_n).points(&mut polar_n_xy);
     assert_batch_parity(
         "PolarN->4326",
         &polar_n.transformer_to(&wgs84),
@@ -653,7 +656,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
         1e-7,
     );
     let mut polar_s_xy = polar_s_ll.clone();
-    wgs84.transformer_to(&polar_s).points(&mut polar_s_xy);
+    let _ = wgs84.transformer_to(&polar_s).points(&mut polar_s_xy);
     assert_batch_parity(
         "PolarS->4326",
         &polar_s.transformer_to(&wgs84),
@@ -662,7 +665,7 @@ fn batch_parity_hot_pairs_valid_and_mixed_edge_cases() {
     );
 
     let mut eqc_xy = utm_ll[..100].to_vec();
-    wgs84.transformer_to(&eqc).points(&mut eqc_xy);
+    let _ = wgs84.transformer_to(&eqc).points(&mut eqc_xy);
     assert_batch_parity(
         "Equirectangular m->ft",
         &eqc.transformer_to(&eqc_ft),
@@ -696,7 +699,7 @@ fn batch_parity_helmert_and_shift_grid_datums() {
     uk_ll.extend_from_slice(&[[f64::NAN, 52.0], [0.0, 95.0]]);
     assert_batch_parity("4326->OSGB36", &wgs84.transformer_to(&osgb), &uk_ll, 1e-6);
     let mut uk_xy = uk_ll[..100].to_vec();
-    wgs84.transformer_to(&osgb).points(&mut uk_xy);
+    let _ = wgs84.transformer_to(&osgb).points(&mut uk_xy);
     uk_xy.push([f64::NAN, 200_000.0]);
     assert_batch_parity("OSGB36->4326", &osgb.transformer_to(&wgs84), &uk_xy, 1e-11);
     assert_batch_parity("OSGB36->3857", &osgb.transformer_to(&merc), &uk_xy, 1e-6);
@@ -1073,7 +1076,7 @@ fn batch_parity_all_20_projection_variants() {
         );
 
         let mut proj_pts = ll.clone();
-        wgs84.transformer_to(&crs).points(&mut proj_pts);
+        let _ = wgs84.transformer_to(&crs).points(&mut proj_pts);
         assert_batch_parity(
             &format!("{name}->4326"),
             &crs.transformer_to(&wgs84),

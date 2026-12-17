@@ -4,7 +4,7 @@
 //! Specifically guards against fabricated/nonexistent EPSG codes such as `EPSG:26723` (NAD27 UTM
 //! stops at zone 22N = `EPSG:26722`, whereas NAD83 UTM extends to zone 23N = `EPSG:26923`), and
 //! verifies cross-API consistency across `CrsModel::from_epsg`, `epsg_codes()`,
-//! `CrsModel::from_user_str`, and `DatumCode::of_crs_epsg`.
+//! `CrsModel::from_user_str_with_authority`, and `DatumCode::of_crs_epsg`.
 
 use pure_proj::grids::DatumCode;
 use pure_proj::{CrsError, CrsModel, epsg_codes};
@@ -43,7 +43,7 @@ fn nad27_and_nad83_utm_registry_boundaries_match_proj_9_8_1() {
             "DatumCode::of_crs_epsg({code}) must be NAD27"
         );
         let proj = format!("+proj=utm +zone={zone} +datum=NAD27");
-        let (parsed, parsed_code) = CrsModel::from_user_str(&proj)
+        let (parsed, parsed_code) = CrsModel::from_user_str_with_authority(&proj)
             .unwrap_or_else(|e| panic!("from_user_str({proj:?}) failed: {e}"));
         assert_eq!(parsed_code, Some(code));
         assert_eq!(parsed, model);
@@ -89,7 +89,7 @@ fn nad27_and_nad83_utm_registry_boundaries_match_proj_9_8_1() {
             "epsg_codes() missing valid NAD83 UTM EPSG:{code}"
         );
         let proj = format!("+proj=utm +zone={zone} +datum=NAD83");
-        let (parsed, parsed_code) = CrsModel::from_user_str(&proj)
+        let (parsed, parsed_code) = CrsModel::from_user_str_with_authority(&proj)
             .unwrap_or_else(|e| panic!("from_user_str({proj:?}) failed: {e}"));
         assert_eq!(parsed_code, Some(code));
         assert_eq!(parsed, model);
@@ -128,7 +128,7 @@ fn nad27_and_nad83_utm_registry_boundaries_match_proj_9_8_1() {
     ];
     for &(code, lon, lat, exp_x, exp_y, tol_m) in ref_cases {
         let m = CrsModel::from_epsg(code).unwrap();
-        let (x, y) = m.from_lonlat_deg(lon, lat);
+        let (x, y) = m.from_lonlat_deg_raw(lon, lat);
         let err = (x - exp_x).hypot(y - exp_y);
         assert!(
             err < tol_m,
@@ -173,8 +173,8 @@ fn epsg_codes_list_is_sorted_unique_resolvable_and_hole_free() {
         let cm = -183.0 + 6.0 * f64::from(zone);
         let lon = cm + (rng.next_f64() - 0.5) * 4.0;
         let lat = 25.0 + rng.next_f64() * 35.0;
-        let (x, y) = m.from_lonlat_deg(lon, lat);
-        let (rlon, rlat) = m.to_lonlat_deg(x, y);
+        let (x, y) = m.from_lonlat_deg_raw(lon, lat);
+        let (rlon, rlat) = m.to_lonlat_deg_raw(x, y);
         assert!(
             (rlon - lon).abs() < 1e-6 && (rlat - lat).abs() < 1e-6,
             "EPSG:{code}"
@@ -186,8 +186,8 @@ fn epsg_codes_list_is_sorted_unique_resolvable_and_hole_free() {
         let cm = -183.0 + 6.0 * f64::from(zone);
         let lon = cm + (rng.next_f64() - 0.5) * 4.0;
         let lat = 25.0 + rng.next_f64() * 35.0;
-        let (x, y) = m.from_lonlat_deg(lon, lat);
-        let (rlon, rlat) = m.to_lonlat_deg(x, y);
+        let (x, y) = m.from_lonlat_deg_raw(lon, lat);
+        let (rlon, rlat) = m.to_lonlat_deg_raw(x, y);
         assert!(
             (rlon - lon).abs() < 1e-6 && (rlat - lat).abs() < 1e-6,
             "EPSG:{code}"

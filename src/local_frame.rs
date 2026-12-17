@@ -1,5 +1,5 @@
 //! Local east/north frame of a CRS at a point: grid convergence, scale, and the grid → ground
-//! Jacobian, from central finite differences of [`CrsModel::to_lonlat_deg`].
+//! Jacobian, from central finite differences of [`CrsModel::to_lonlat_deg_raw`].
 
 use crate::{CrsModel, Ellipsoid};
 
@@ -38,7 +38,7 @@ impl CrsModel {
             return None;
         }
         let ll = |x: f64, y: f64| {
-            let (lon, lat) = self.to_lonlat_deg(x, y);
+            let (lon, lat) = self.to_lonlat_deg_raw(x, y);
             (lon.is_finite() && lat.is_finite() && lat.abs() <= 90.0).then_some((lon, lat))
         };
         let (lon, lat) = ll(x, y)?;
@@ -113,7 +113,7 @@ mod tests {
 
     fn frame(epsg: u32, lon: f64, lat: f64) -> LocalFrame {
         let crs = CrsModel::from_epsg(epsg).unwrap();
-        let (x, y) = crs.from_lonlat_deg(lon, lat);
+        let (x, y) = crs.from_lonlat_deg_raw(lon, lat);
         crs.local_frame(x, y).unwrap()
     }
 

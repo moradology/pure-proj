@@ -108,8 +108,8 @@ fn polar_laea_inverse_and_roundtrip_near_poles() {
                     } else {
                         r * az.cos()
                     };
-                    let (lon, lat) = crs.to_lonlat_deg(x, y);
-                    let (rx, ry) = crs.from_lonlat_deg(lon, lat);
+                    let (lon, lat) = crs.to_lonlat_deg_raw(x, y);
+                    let (rx, ry) = crs.from_lonlat_deg_raw(lon, lat);
                     let err = (rx - x).hypot(ry - y);
                     total_checks += 1;
                     if err > 1e-5 || !lat.is_finite() || !lon.is_finite() {
@@ -138,6 +138,6 @@ fn polar_laea_inverse_and_roundtrip_near_poles() {
 #[test]
 fn epsg_6932_south_pole_projects_to_exact_origin() {
     let ease_south = CrsModel::from_epsg(6932).unwrap();
-    let (x, y) = ease_south.from_lonlat_deg(37.0, -90.0);
+    let (x, y) = ease_south.from_lonlat_deg_raw(37.0, -90.0);
     assert_eq!((x, y), (0.0, 0.0));
 }

@@ -719,6 +719,15 @@ pub(crate) fn normalize_lon(lon: f64) -> f64 {
     }
 }
 
+/// Geographic poles contained in a raster footprint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Poles {
+    /// The raster contains the North Pole.
+    pub north: bool,
+    /// The raster contains the South Pole.
+    pub south: bool,
+}
+
 impl CrsModel {
     /// WGS84 geographic longitude/latitude in degrees (`EPSG:4326`).
     pub const WGS84: Self = Self::new(Projection::Geographic);
@@ -860,6 +869,9 @@ impl CrsModel {
     }
 
     /// The canonical EPSG code of this CRS, if it matches a known definition.
+    ///
+    /// This can differ from the declared code. Use [Self::from_wkt_with_authority]
+    /// or [Self::from_user_str_with_authority] to retain the parser’s authority code.
     ///
     /// Fast-paths `4326`, `3857`, `3395`, and the 120 WGS84 UTM zones, then checks the special
     /// datum-shifted codes and the built-in projected tables. `None` for custom projections.
@@ -1068,24 +1080,6 @@ impl CrsModel {
         Transformer::new(self, dst)
     }
 
-    /// One-shot checked point transform from this CRS into `dst`.
-    ///
-    /// Equivalent to `self.transformer_to(dst).point(x, y)`. For transforming many points,
-    /// construct a [`Transformer`] once and call [`Transformer::point`] or [`Transformer::points`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Transformer::point`].
-    #[inline]
-    pub fn transform_point(
-        &self,
-        dst: &CrsModel,
-        x: f64,
-        y: f64,
-    ) -> Result<(f64, f64), TransformError> {
-        self.transformer_to(dst).point(x, y)
-    }
-
     /// Raw forward map from WGS84 `(lon_deg, lat_deg)` into this CRS's `(x, y)`.
     ///
     /// Hot-path API: failures come back as NaN.
@@ -1096,7 +1090,7 @@ impl CrsModel {
     /// open interval `(-90°, +90°)` (returning [`TransformError::OutsideDestinationDomain`] at
     /// `±90°`).
     #[inline(always)]
-    pub fn from_lonlat_deg(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
+    pub fn from_lonlat_deg_raw(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
         match &self.datum {
             DatumBridge::Wgs84 => self.proj.forward_deg(lon_deg, lat_deg),
             bridge => {
@@ -1109,7 +1103,7 @@ impl CrsModel {
     /// Raw inverse map from this CRS's `(x, y)` to WGS84 `(lon_deg, lat_deg)`, with longitude
     /// normalised into `[-180, 180]`. Failures come back as NaN.
     #[inline]
-    pub fn to_lonlat_deg(&self, x: f64, y: f64) -> (f64, f64) {
+    pub fn to_lonlat_deg_raw(&self, x: f64, y: f64) -> (f64, f64) {
         let (lon, lat) = self.proj.inverse_deg(x, y);
         let (lon, lat) = match &self.datum {
             DatumBridge::Wgs84 => (lon, lat),
@@ -1125,7 +1119,7 @@ impl CrsModel {
             DatumBridge::Wgs84 => self.proj.forward_from_3857(mx, my),
             _ => {
                 let (lon, lat) = mercator_to_lonlat_deg(mx, my);
-                self.from_lonlat_deg(lon, lat)
+                self.from_lonlat_deg_raw(lon, lat)
             }
         }
     }
@@ -1201,14 +1195,14 @@ impl CrsModel {
         (sxx, syx): (f64, f64),
         (sxy, syy): (f64, f64),
     ) -> Option<f64> {
-        let (lo0, la0) = self.to_lonlat_deg(sx0, sy0);
-        let (lox, lax) = self.to_lonlat_deg(sxx, syx);
-        let (loy, lay) = self.to_lonlat_deg(sxy, syy);
+        let (lo0, la0) = self.to_lonlat_deg_raw(sx0, sy0);
+        let (lox, lax) = self.to_lonlat_deg_raw(sxx, syx);
+        let (loy, lay) = self.to_lonlat_deg_raw(sxy, syy);
         if ![lo0, la0, lox, lax, loy, lay].iter().all(|v| v.is_finite()) {
             return None;
         }
-        let dx_m = crate::geodesic::geodesic_inverse(lo0, la0, lox, lax).distance_m;
-        let dy_m = crate::geodesic::geodesic_inverse(lo0, la0, loy, lay).distance_m;
+        let dx_m = crate::geodesic::inverse(lo0, la0, lox, lax).distance_m;
+        let dy_m = crate::geodesic::inverse(lo0, la0, loy, lay).distance_m;
         if !dx_m.is_finite() || !dy_m.is_finite() {
             return None;
         }
@@ -1262,7 +1256,7 @@ impl CrsModel {
         let mut acc = GeoBoundsAcc::new();
         acc.walk_edges(f64::from(width), f64::from(height), 16, |col, row| {
             let (sx, sy) = poly.pixel_to_crs(col, row);
-            Some(self.to_lonlat_deg(sx, sy))
+            Some(self.to_lonlat_deg_raw(sx, sy))
         });
         match acc.finish() {
             Some(b) => b,
@@ -1325,7 +1319,7 @@ impl CrsModel {
         let domain = self.lon_domain(pixel_to_crs, width);
         let sample_pt = |col: f64, row: f64| -> Option<(f64, f64)> {
             let (sx, sy) = pixel_to_crs.forward(col, row);
-            Some(self.to_lonlat_deg(sx, sy))
+            Some(self.to_lonlat_deg_raw(sx, sy))
         };
 
         let mut acc = GeoBoundsAcc::new();
@@ -1343,7 +1337,7 @@ impl CrsModel {
                 let len_sq = dx * dx + dy * dy;
                 if len_sq > 0.0 {
                     let t = (((px - x) * dx + (py - y) * dy) / len_sq).clamp(0.0, 1.0);
-                    acc.include_lat(self.to_lonlat_deg(x + t * dx, y + t * dy).1);
+                    acc.include_lat(self.to_lonlat_deg_raw(x + t * dx, y + t * dy).1);
                 }
             }
         }
@@ -1374,13 +1368,16 @@ impl CrsModel {
             self.sample_lobe_bounds(&mut acc, [bx0, by0, bx1, by1], |sx, sy| {
                 let (col, row) = crs_to_pixel.forward(sx, sy);
                 (col >= -1e-6 && col <= w + 1e-6 && row >= -1e-6 && row <= h + 1e-6)
-                    .then(|| self.to_lonlat_deg(sx, sy))
+                    .then(|| self.to_lonlat_deg_raw(sx, sy))
             });
         }
 
         // A raster enclosing a pole spans all longitudes for polar/azimuthal projections; for
         // cylindrical/pseudocylindrical ones the pole is a line, so only latitude extends.
-        let (north_pole, south_pole) = self.poles_inside_raster(pixel_to_crs, w, h, true);
+        let Poles {
+            north: north_pole,
+            south: south_pole,
+        } = self.poles_inside_raster(pixel_to_crs, w, h, true);
         if north_pole || south_pole {
             if !self.has_line_poles() {
                 acc.force_globe_lon();
@@ -1457,7 +1454,7 @@ impl CrsModel {
         w: f64,
         h: f64,
         include_line_poles: bool,
-    ) -> (bool, bool) {
+    ) -> Poles {
         let skip = matches!(
             self.proj,
             Projection::WebMercator
@@ -1466,10 +1463,10 @@ impl CrsModel {
                 | Projection::Mercator(_)
         ) || (!include_line_poles && self.has_line_poles());
         if skip {
-            return (false, false);
+            return Poles::default();
         }
         let Some(crs_to_pixel) = pixel_to_crs.invert() else {
-            return (false, false);
+            return Poles::default();
         };
         let contains_pole = |pole_lat: f64| -> bool {
             if let Some((seg_x0, seg_x1, py_crs)) = self.line_pole_segment(pole_lat) {
@@ -1481,7 +1478,7 @@ impl CrsModel {
                     && b.1.is_finite()
                     && segment_intersects_rect(a, b, w, h);
             }
-            let (px_crs, py_crs) = self.from_lonlat_deg(0.0, pole_lat);
+            let (px_crs, py_crs) = self.from_lonlat_deg_raw(0.0, pole_lat);
             if px_crs.is_finite() && py_crs.is_finite() {
                 let (col, row) = crs_to_pixel.forward(px_crs, py_crs);
                 col >= 0.0 && col <= w && row >= 0.0 && row <= h
@@ -1489,7 +1486,10 @@ impl CrsModel {
                 false
             }
         };
-        (contains_pole(90.0), contains_pole(-90.0))
+        Poles {
+            north: contains_pole(90.0),
+            south: contains_pole(-90.0),
+        }
     }
 
     /// Clip horizontal and vertical sections of a symmetric projection footprint to the box.

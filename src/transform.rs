@@ -205,6 +205,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// allocations. Every point matches [`Self::point`] on valid inputs, non-finite inputs, and
     /// domain/pole rejections.
     #[inline]
+    #[must_use]
     pub fn points(&self, xy: &mut [[f64; 2]]) -> usize {
         batch::transform_points_aos(&self.as_borrowed(), xy)
     }
@@ -234,12 +235,15 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     /// assert!(xs[2] > 0.0 && ys[2] > 0.0);
     /// ```
     #[inline]
+    #[must_use]
     pub fn points_soa(&self, xs: &mut [f64], ys: &mut [f64]) -> usize {
         batch::transform_points_soa(&self.as_borrowed(), xs, ys)
     }
 
     /// Transform an axis-aligned box (corners in either order) by sampling its four edges,
     /// projection footprint boundaries, and enclosed poles, plus an 8×8 interior grid.
+    ///
+    /// Pass a [Bounds] or an array in `[x0, y0, x1, y1]` order.
     ///
     /// For Web Mercator at an enclosed pole the true extent is unbounded; the finite estimate
     /// reaches at least the tile-matrix edge.
@@ -248,7 +252,8 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
     ///
     /// [`TransformError::NonFiniteInput`], [`TransformError::LatitudeOutOfRange`] for a
     /// geographic box entirely beyond a pole, or [`TransformError::NoFiniteSamples`].
-    pub fn bounds(&self, bbox: Bounds) -> Result<Bounds, TransformError> {
+    pub fn bounds(&self, bbox: impl Into<Bounds>) -> Result<Bounds, TransformError> {
+        let bbox = bbox.into();
         let (src, dst) = (self.src.borrow(), self.dst.borrow());
         let Bounds {
             min_x: raw_x0,
@@ -403,7 +408,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
                         false
                     }
                 } else {
-                    let (px, py) = src.from_lonlat_deg(0.0, pole_lat);
+                    let (px, py) = src.from_lonlat_deg_raw(0.0, pole_lat);
                     px.is_finite() && py.is_finite() && px >= x0 && px <= x1 && py >= y0 && py <= y1
                 };
                 if hit {
@@ -428,7 +433,7 @@ impl<S: Borrow<CrsModel>, D: Borrow<CrsModel>> Transformer<S, D> {
                             acc.min_y = acc.min_y.min(-ORIGIN_SHIFT);
                         }
                     } else if !is_line_pole {
-                        let (dx, dy) = dst.from_lonlat_deg(0.0, pole_lat);
+                        let (dx, dy) = dst.from_lonlat_deg_raw(0.0, pole_lat);
                         acc.push_point((dx.is_finite() && dy.is_finite()).then_some((dx, dy)));
                     }
                 }

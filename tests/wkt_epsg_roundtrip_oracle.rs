@@ -86,7 +86,7 @@ fn authentic_proj981_wkt1_and_wkt2_roundtrip() {
                     r.epsg
                 ));
             }
-            match CrsModel::from_wkt(wkt) {
+            match CrsModel::from_wkt_with_authority(wkt) {
                 Ok((model, code)) => {
                     if code != Some(r.epsg) || model != expected_model {
                         failures.push(format!(
@@ -183,7 +183,7 @@ fn bare_unit_9003_still_rejected_while_tampered_datums_fail_validation() {
         );
         assert!(
             matches!(
-                CrsModel::from_wkt(&tampered_wgs84),
+                CrsModel::from_wkt_with_authority(&tampered_wgs84),
                 Err(CrsError::Mismatch { .. })
             ),
             "WGS 84 datum claiming EPSG:{code} must fail with Mismatch"
@@ -195,7 +195,7 @@ fn bare_unit_9003_still_rejected_while_tampered_datums_fail_validation() {
         );
         assert!(
             matches!(
-                CrsModel::from_wkt(&tampered_nad27),
+                CrsModel::from_wkt_with_authority(&tampered_nad27),
                 Err(CrsError::Mismatch { .. })
             ),
             "NAD27 datum claiming EPSG:{code} must fail with Mismatch"
@@ -206,7 +206,7 @@ fn bare_unit_9003_still_rejected_while_tampered_datums_fail_validation() {
     let tampered_9003 = r#"GEOGCS["IGS97",DATUM["North_American_Datum_1927",SPHEROID["Clarke 1866",6378206.4,294.978698213898]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","9003"]]"#;
     assert!(
         matches!(
-            CrsModel::from_wkt(tampered_9003),
+            CrsModel::from_wkt_with_authority(tampered_9003),
             Err(CrsError::Mismatch { .. })
         ),
         "NAD27/Clarke 1866 claiming EPSG:9003 must fail with Mismatch"
@@ -268,7 +268,7 @@ fn seeded_sjtsk_and_igs97_wkt_validation_sweep() {
                     r#"{kw}["IGS97",DATUM["IGS97",ELLIPSOID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],{auth}]"#
                 )
             };
-            let res = CrsModel::from_wkt(&wkt);
+            let res = CrsModel::from_wkt_with_authority(&wkt);
             if tampered {
                 if !matches!(res, Err(CrsError::Mismatch { .. })) {
                     failures.push(format!("case {i}: tampered 9003 got {res:?}"));
@@ -301,7 +301,7 @@ fn seeded_sjtsk_and_igs97_wkt_validation_sweep() {
             let wkt = format!(
                 r#"{kw}["S-JTSK",DATUM["{dname}",ELLIPSOID["Bessel 1841",6377397.155,299.1528128]{dauth}],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],{auth}]"#
             );
-            let res = CrsModel::from_wkt(&wkt);
+            let res = CrsModel::from_wkt_with_authority(&wkt);
             if tampered {
                 if !matches!(res, Err(CrsError::Mismatch { .. })) {
                     failures.push(format!("case {i}: tampered {code} got {res:?}"));

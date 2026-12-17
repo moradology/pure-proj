@@ -1,5 +1,5 @@
 use pure_proj::CrsModel;
-use pure_proj::geodesic::geodesic_inverse;
+use pure_proj::geodesic::inverse;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // WGS84 lon/lat -> UTM zone 10N (EPSG:32610)
@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!((lon + 122.4194).abs() < 1e-9 && (lat - 37.7749).abs() < 1e-9);
 
     // Geodesic distance, San Francisco -> New York
-    let inv = geodesic_inverse(-122.4194, 37.7749, -74.0060, 40.7128);
+    let inv = inverse(-122.4194, 37.7749, -74.0060, 40.7128);
     println!("{:.1} km", inv.distance_m / 1000.0);
     Ok(())
 }

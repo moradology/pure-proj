@@ -76,8 +76,8 @@ fn lookup_projected_known_methods_and_variants() {
     let (model, unit) = lookup_projected(4087).expect("EPSG:4087 must exist");
     assert_eq!(unit, 0);
     assert!(matches!(model.projection(), Projection::Equirectangular(_)));
-    let (x, y) = model.from_lonlat_deg(10.0, 20.0);
-    let (lon, lat) = model.to_lonlat_deg(x, y);
+    let (x, y) = model.from_lonlat_deg_raw(10.0, 20.0);
+    let (lon, lat) = model.to_lonlat_deg_raw(x, y);
     assert!((lon - 10.0).abs() < 1e-9);
     assert!((lat - 20.0).abs() < 1e-9);
 }
@@ -104,9 +104,9 @@ fn lookup_projected_unit_scaling_metres_vs_feet() {
     // Verify coordinate round-trip in international feet.
     let (_, _, _, p, _) = lookup_proj_params(6129).expect("params for EPSG:6129");
     let (lon0, lat0) = (p[1], p[0]);
-    let (x, y) = feet_model.from_lonlat_deg(lon0 + 0.1, lat0 + 0.1);
+    let (x, y) = feet_model.from_lonlat_deg_raw(lon0 + 0.1, lat0 + 0.1);
     assert!(x.is_finite() && y.is_finite());
-    let (lon, lat) = feet_model.to_lonlat_deg(x, y);
+    let (lon, lat) = feet_model.to_lonlat_deg_raw(x, y);
     assert!((lon - (lon0 + 0.1)).abs() < 1e-6);
     assert!((lat - (lat0 + 0.1)).abs() < 1e-6);
 }
@@ -221,12 +221,12 @@ fn lookup_geographic_known_codes_and_helmert_shifts() {
     // EPSG:4121 (GGRS87) has a non-trivial Helmert shift relative to WGS84.
     let ggrs87 = lookup_geographic(4121).expect("EPSG:4121 must exist");
     let (lon_in, lat_in) = (23.7275, 37.9838);
-    let (lon_local, lat_local) = ggrs87.from_lonlat_deg(lon_in, lat_in);
+    let (lon_local, lat_local) = ggrs87.from_lonlat_deg_raw(lon_in, lat_in);
     assert!(
         (lon_local - lon_in).abs() > 1e-6 || (lat_local - lat_in).abs() > 1e-6,
         "expected non-zero datum shift for EPSG:4121"
     );
-    let (lon_back, lat_back) = ggrs87.to_lonlat_deg(lon_local, lat_local);
+    let (lon_back, lat_back) = ggrs87.to_lonlat_deg_raw(lon_local, lat_local);
     assert!((lon_back - lon_in).abs() < 1e-6);
     assert!((lat_back - lat_in).abs() < 1e-6);
 }

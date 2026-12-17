@@ -218,22 +218,22 @@ fn crs_model_with_grid() {
 
     let gda94 = CrsModel::from_epsg(4283).unwrap();
     let shifted = with_lax_grid(&gda94, &g);
-    let (lon, lat) = shifted.to_lonlat_deg(141.5, -31.25);
+    let (lon, lat) = shifted.to_lonlat_deg_raw(141.5, -31.25);
     assert!(close((lon, lat), g.forward(141.5, -31.25).unwrap()));
-    let (x, y) = shifted.from_lonlat_deg(lon, lat);
+    let (x, y) = shifted.from_lonlat_deg_raw(lon, lat);
     assert!((x - 141.5).abs() < 1e-12 && (y + 31.25).abs() < 1e-12);
     // Outside the grid: no shift (Helmert-free base) instead of failing.
     assert_eq!(
-        shifted.to_lonlat_deg(10.0, 10.0),
-        gda94.to_lonlat_deg(10.0, 10.0)
+        shifted.to_lonlat_deg_raw(10.0, 10.0),
+        gda94.to_lonlat_deg_raw(10.0, 10.0)
     );
 
     // NAD27 keeps its Helmert fallback outside the grid.
     let nad27 = CrsModel::from_epsg(4267).unwrap();
     let nad27_g = with_lax_grid(&nad27, &g);
     assert_eq!(
-        nad27_g.to_lonlat_deg(-100.0, 40.0),
-        nad27.to_lonlat_deg(-100.0, 40.0)
+        nad27_g.to_lonlat_deg_raw(-100.0, 40.0),
+        nad27.to_lonlat_deg_raw(-100.0, 40.0)
     );
 
     // A grid-shifted UTM still unwraps to its Transverse Mercator and keeps its unit.
@@ -394,14 +394,17 @@ fn strict_grid_model_has_no_fallback() {
         .clone()
         .with_shift_grid(g, GridFallback::Fail)
         .unwrap();
-    assert_eq!(strict.to_lonlat_deg(5.0, 5.0), lax.to_lonlat_deg(5.0, 5.0));
     assert_eq!(
-        lax.to_lonlat_deg(-100.0, 40.0),
-        nad27.to_lonlat_deg(-100.0, 40.0)
+        strict.to_lonlat_deg_raw(5.0, 5.0),
+        lax.to_lonlat_deg_raw(5.0, 5.0)
     );
-    let (lon, lat) = strict.to_lonlat_deg(-100.0, 40.0);
+    assert_eq!(
+        lax.to_lonlat_deg_raw(-100.0, 40.0),
+        nad27.to_lonlat_deg_raw(-100.0, 40.0)
+    );
+    let (lon, lat) = strict.to_lonlat_deg_raw(-100.0, 40.0);
     assert!(lon.is_nan() && lat.is_nan());
-    assert!(strict.from_lonlat_deg(-100.0, 40.0).0.is_nan());
+    assert!(strict.from_lonlat_deg_raw(-100.0, 40.0).0.is_nan());
 }
 
 #[test]

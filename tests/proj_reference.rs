@@ -6,7 +6,6 @@
 //! for the user-defined cases use the keys GDAL writes for that projection.
 
 use pure_proj::geotiff::GeoKeys;
-use pure_proj::geotiff::GeoKeysExt;
 use pure_proj::projections::{Geostationary, RotatedPole, SweepAxis};
 use pure_proj::{CrsModel, Ellipsoid, LinearUnit, Projection};
 
@@ -28,7 +27,7 @@ const TOLERANCE_M: f64 = 1e-3;
 fn forward_and_inverse_match_proj() {
     let mut checked = 0;
     for case in cases() {
-        let crs = match case.keys.to_crs_model() {
+        let crs = match CrsModel::from_geokeys(&case.keys) {
             Ok(crs) => crs,
             // Datum-shifted cases need the extended EPSG tables.
             Err(_) if !cfg!(feature = "epsg-extended") => continue,
@@ -40,7 +39,7 @@ fn forward_and_inverse_match_proj() {
             _ => 1.0,
         };
         for &(lon, lat, x, y) in case.points {
-            let (fx, fy) = crs.from_lonlat_deg(lon, lat);
+            let (fx, fy) = crs.from_lonlat_deg_raw(lon, lat);
             let err_m = (fx - x).hypot(fy - y) * unit_m;
             assert!(
                 err_m < TOLERANCE_M,
@@ -48,7 +47,7 @@ fn forward_and_inverse_match_proj() {
                 case.name
             );
 
-            let (ilon, ilat) = crs.to_lonlat_deg(x, y);
+            let (ilon, ilat) = crs.to_lonlat_deg_raw(x, y);
             let dlon = (ilon - lon + 540.0).rem_euclid(360.0) - 180.0;
             // A degree of longitude shrinks towards the poles; compare on the ground.
             let ground_m = (dlon * lat.to_radians().cos()).hypot(ilat - lat) * 111_320.0;
@@ -71,7 +70,7 @@ fn geos_and_rotated_pole_match_proj() {
     let mut checked = 0;
     for case in model_cases() {
         for &(lon, lat, x, y) in case.points {
-            let (fx, fy) = case.model.from_lonlat_deg(lon, lat);
+            let (fx, fy) = case.model.from_lonlat_deg_raw(lon, lat);
             let err_m = (fx - x).hypot(fy - y) * case.scale_m;
             assert!(
                 err_m < TOLERANCE_M,
@@ -79,7 +78,7 @@ fn geos_and_rotated_pole_match_proj() {
                 case.name
             );
 
-            let (ilon, ilat) = case.model.to_lonlat_deg(x, y);
+            let (ilon, ilat) = case.model.to_lonlat_deg_raw(x, y);
             let dlon = (ilon - lon + 540.0).rem_euclid(360.0) - 180.0;
             let ground_m = (dlon * lat.to_radians().cos()).hypot(ilat - lat) * 111_320.0;
             assert!(
