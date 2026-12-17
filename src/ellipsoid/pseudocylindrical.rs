@@ -266,6 +266,15 @@ impl Mollweide {
     /// `sqrt(2)`
     const C_Y: f64 = std::f64::consts::SQRT_2;
 
+    fn u_minus_sin(u: f64) -> f64 {
+        if u < 1e-2 {
+            let u2 = u * u;
+            u * u2 * (1.0 / 6.0 - u2 * (1.0 / 120.0 - u2 * (1.0 / 5040.0 - u2 / 362_880.0)))
+        } else {
+            u - u.sin()
+        }
+    }
+
     /// Construct a Mollweide projection using `ellip.a` as the sphere radius, with central meridian
     /// `lon0_deg` (degrees) and false easting/northing in CRS linear units (`unit` defaults to metres).
     pub fn new(ellip: Ellipsoid, lon0_deg: f64, false_easting: f64, false_northing: f64) -> Self {
@@ -308,12 +317,7 @@ impl Mollweide {
             let mut last = f64::INFINITY;
             for _ in 0..20 {
                 let u = 2.0 * eps;
-                let f = if u < 1e-2 {
-                    let u2 = u * u;
-                    u * u2 * (1.0 / 6.0 - u2 * (1.0 / 120.0 - u2 * (1.0 / 5040.0 - u2 / 362_880.0)))
-                } else {
-                    u - u.sin()
-                };
+                let f = Self::u_minus_sin(u);
                 let s_eps = eps.sin();
                 let df = 4.0 * s_eps * s_eps;
                 if df == 0.0 {
@@ -380,7 +384,8 @@ impl Mollweide {
         }
         let x = (easting - self.false_easting) * self.unit;
         let y = (northing - self.false_northing) * self.unit;
-        let sin_t = y / (self.a * Self::C_Y);
+        let height = self.a * Self::C_Y;
+        let sin_t = y / height;
         if sin_t.abs() > 1.0 + 1e-12 {
             return (f64::NAN, f64::NAN);
         }
@@ -391,13 +396,29 @@ impl Mollweide {
             }
             return (self.lon0, sin_t.signum() * std::f64::consts::FRAC_PI_2);
         }
-        let theta = sin_t.asin();
-        let cos_t = theta.cos();
-        let dlon = x / (self.a * Self::C_X * cos_t);
-        if dlon.abs() > std::f64::consts::PI + 1e-9 {
-            return (f64::NAN, f64::NAN);
+        // Subtract before dividing to retain the distance to the pole.
+        let cos_sq = ((height - y.abs()) / height) * (1.0 + sin_t.abs());
+        let cos_t = cos_sq.sqrt();
+        let mut dlon = x / (self.a * Self::C_X * cos_t);
+        if dlon.abs() > std::f64::consts::PI {
+            // Rounding y can amplify longitude error by 1/cos²(theta).
+            // Bound the excess in the normalized ellipse equation instead.
+            let nx = x / (self.a * Self::C_X * std::f64::consts::PI);
+            if nx * nx > cos_sq + 8.0 * f64::EPSILON {
+                return (f64::NAN, f64::NAN);
+            }
+            dlon = std::f64::consts::PI.copysign(x);
         }
-        let sin_lat = ((2.0 * theta + (2.0 * theta).sin()) / std::f64::consts::PI).clamp(-1.0, 1.0);
-        (self.lon0 + dlon, sin_lat.asin())
+        let lat = if cos_t < 0.1 {
+            // Invert the complementary equation used by forward without
+            // rounding sin(latitude) to one.
+            let u = 2.0 * cos_t.asin();
+            let half_delta_sin = (Self::u_minus_sin(u) / std::f64::consts::TAU).sqrt();
+            (std::f64::consts::FRAC_PI_2 - 2.0 * half_delta_sin.asin()).copysign(y)
+        } else {
+            let u = 2.0 * sin_t.asin();
+            ((u + u.sin()) / std::f64::consts::PI).asin()
+        };
+        (self.lon0 + dlon, lat)
     }
 }

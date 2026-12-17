@@ -1300,3 +1300,57 @@ fn warp_row_from_tm_is_bit_exact_with_out_of_domain_pixel_in_chunk() {
         assert_eq!(r[0].to_bits(), r0[i].to_bits(), "row {i}");
     }
 }
+
+#[test]
+fn mollweide_polar_corners() {
+    let moll = CrsModel::world_mollweide();
+    let wgs = CrsModel::WGS84;
+    let forward = wgs.transformer_to(&moll);
+    let inverse = moll.transformer_to(&wgs);
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            let lon = sx * 179.999999;
+            let lat = sy * 89.99999;
+            let (x, y) = forward.point(lon, lat).unwrap();
+            assert!((x - sx * 595.046346594504).abs() < 1e-6);
+            assert!((y - sy * 9_020_047.843_166_796).abs() < 1e-8);
+            let (lo, la) = inverse.point(x, y).unwrap();
+            assert!((lo - lon).abs() < 3e-5 && (la - lat).abs() < 1e-10);
+            for (bx, by) in [(x * 1.001, y), (sx * 19e6, 0.0), (0.0, sy * 9_020_048.0)] {
+                assert_eq!(inverse.point(bx, by), Err(TransformError::InverseNotFinite));
+            }
+        }
+    }
+}
+
+#[test]
+fn mollweide_polar_sweep() {
+    let moll = CrsModel::world_mollweide();
+    let wgs = CrsModel::WGS84;
+    let forward = wgs.transformer_to(&moll);
+    let inverse = moll.transformer_to(&wgs);
+    for sign in [-1.0, 1.0] {
+        for (latitude, lon_tol) in [
+            (89.9, 1e-9),
+            (89.99, 1e-8),
+            (89.999, 1e-7),
+            (89.9999, 3e-6),
+            (89.99999, 3e-5),
+            (89.999999, 1e-3),
+            (90.0, 1e-12),
+        ] {
+            let lat = sign * latitude;
+            for i in -180..=180 {
+                let lon = f64::from(i);
+                let (x, y) = forward.point(lon, lat).unwrap();
+                let (lo, la) = inverse.point(x, y).unwrap();
+                let expected = if latitude == 90.0 { 0.0 } else { lon };
+                let error = (lo - expected).abs();
+                assert!(
+                    error.min(360.0 - error) < lon_tol && (la - lat).abs() < 1e-10,
+                    "({lon}, {lat}) -> ({lo}, {la})"
+                );
+            }
+        }
+    }
+}
