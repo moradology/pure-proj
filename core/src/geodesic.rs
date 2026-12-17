@@ -31,6 +31,7 @@ pub const WGS84_B: f64 = WGS84_A * F1;
 pub const WGS84_E2: f64 = WGS84_F * (2.0 - WGS84_F);
 
 /// Wrap a finite angle into `[-180, 180]`, preserving both endpoints.
+#[doc(hidden)]
 #[inline]
 pub fn wrap_degrees(angle: f64) -> f64 {
     if (-180.0..=180.0).contains(&angle) {

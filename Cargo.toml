@@ -37,7 +37,7 @@ geo-types = ["dep:geo-types", "pure-proj-core/geo-types"]
 
 [dependencies]
 pure-proj-core = { path = "core", version = "0.2.0", features = ["std"] }
-pure-proj-sensor = { path = "sensor", version = "0.1.1", features = ["std"] }
+pure-proj-sensor = { path = "sensor", version = "0.2.0", features = ["std"] }
 geo-types = { version = "0.7.9", optional = true, default-features = false }
 serde_json = { version = "1", optional = true }
 thiserror = "2"
