@@ -316,6 +316,14 @@ impl CrsClaims {
         Ok(())
     }
 
+    // North is already supported. Only a pair of meridian-qualified south
+    // axes needs an exception to the usual orientation check.
+    pub(crate) fn south_meridian_pair<'a>(axes: impl Iterator<Item = Option<&'a str>>) -> bool {
+        axes.take(2)
+            .map(|direction| direction.is_some_and(|d| d.eq_ignore_ascii_case("south")))
+            .eq([true, true])
+    }
+
     /// Both formats normalize axis order, but the model has no general axis sign transform.
     pub(crate) fn validate_axis_direction(
         &mut self,
@@ -323,7 +331,7 @@ impl CrsClaims {
         method_epsg: Option<u32>,
         index: usize,
         direction: &str,
-        has_meridian: bool,
+        polar_pair: bool,
     ) -> Result<(), String> {
         // Without a CRS ID, EPSG method 9819 still identifies native Krovak
         // unambiguously. The north-orientated variant uses method 1041.
@@ -338,7 +346,7 @@ impl CrsClaims {
             (index == 0 && south) || (index == 1 && west)
         } else {
             // Polar axes can both point south along different meridians.
-            !west && (!south || has_meridian)
+            !west && (!south || (polar_pair && index < 2))
         };
         if !supported {
             return Err(format!(

@@ -327,6 +327,15 @@ impl LambertConformalConic {
         (lat.abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-10
     }
 
+    // Use identical arithmetic for the origin and projected point. Near
+    // the opposite pole even tiny relative errors survive subtraction.
+    #[inline]
+    fn radius(a: f64, e: f64, f_const: f64, n: f64, lat: f64) -> f64 {
+        let (sin_lat, cos_lat) = lat.sin_cos();
+        let psi = (sin_lat / cos_lat).asinh() - e * (e * sin_lat).atanh();
+        a * f_const * (-n * psi).exp()
+    }
+
     /// Two standard parallels `lat1_deg`/`lat2_deg`, latitude of false origin `lat0_deg` and
     /// central meridian `lon0_deg` (all in degrees), with false easting/northing in CRS linear units
     /// (EPSG method 9802, GeoTIFF `CT_LambertConfConic_2SP`; `unit` defaults to metres).
@@ -365,7 +374,7 @@ impl LambertConformalConic {
         let rho0 = if Self::at_pole(lat0) {
             0.0
         } else {
-            ellip.a * f_const * isometric_t(ellip.e, lat0).powf(n)
+            Self::radius(ellip.a, ellip.e, f_const, n, lat0)
         };
 
         Self {
@@ -423,9 +432,7 @@ impl LambertConformalConic {
             }
             0.0
         } else {
-            let (sin_lat, cos_lat) = lat_rad.sin_cos();
-            let psi = (sin_lat / cos_lat).asinh() - self.e * (self.e * sin_lat).atanh();
-            self.a * self.f_const * (-self.n * psi).exp()
+            Self::radius(self.a, self.e, self.f_const, self.n, lat_rad)
         };
         let theta = self.n * wrap_dlon(lon_rad - self.lon0);
         let (st, ct) = theta.sin_cos();
