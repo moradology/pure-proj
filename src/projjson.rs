@@ -296,19 +296,23 @@ pub(crate) fn declared_from_projjson(val: &Value) -> Result<DeclaredCrs, String>
     // direction independently, including on authority-backed CRSs.
     if let Some(axes) = axes {
         let model = claims.epsg.and_then(|code| CrsModel::from_epsg(code).ok());
+        fn direction(axis: &Value) -> Option<&str> {
+            axis.get("direction")?.as_str().map(str::trim)
+        }
+        let polar_pair = CrsClaims::south_meridian_pair(axes.iter().map(|axis| {
+            axis.get("meridian")?.as_object()?;
+            direction(axis)
+        }));
         for (i, axis) in axes.iter().enumerate() {
-            let Some(direction) = axis.get("direction") else {
-                continue;
-            };
-            let direction = direction
-                .as_str()
+            let direction = direction(axis)
+                .filter(|d| !d.is_empty())
                 .ok_or_else(|| format!("invalid PROJJSON AXIS direction at position {}", i + 1))?;
             claims.validate_axis_direction(
                 model.as_ref().map(CrsModel::projection),
                 method_epsg,
                 i,
-                direction.trim(),
-                axis.get("meridian").is_some_and(Value::is_object),
+                direction,
+                polar_pair,
             )?;
         }
     }
@@ -536,7 +540,7 @@ mod tests {
         let v = json!({
             "type": "ProjectedCRS",
             "base_crs": {"datum": {"ellipsoid": {"semi_major_axis": 1e308, "semi_minor_axis": 1e-308}}},
-            "coordinate_system": {"axis": [{"unit": {"conversion_factor": 1e308}}]},
+            "coordinate_system": {"axis": [{"direction": "east", "unit": {"conversion_factor": 1e308}}]},
             "conversion": {"parameters": [
                 {"name": "Longitude of natural origin", "value": 1e308,
                  "unit": {"conversion_factor": 1e307}},

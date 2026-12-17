@@ -1954,31 +1954,25 @@ impl<'a> WktNode<'a> {
             },
             _ => false,
         };
-        let polar_pair = north_polar
-            && self.keyword.eq_ignore_ascii_case("PROJCS")
-            && axes
-                .clone()
-                .take(2)
-                .map(|axis| {
-                    axis.axis_direction()
-                        .is_ok_and(|d| d.eq_ignore_ascii_case("south"))
-                })
-                .eq([true, true]);
+        let implicit_meridians = north_polar && self.keyword.eq_ignore_ascii_case("PROJCS");
         let method_epsg = self
             .find_child(&["CONVERSION"])
             .and_then(|conv| conv.find_child(&["METHOD"]))
             .and_then(Self::epsg_code)
             .map(u32::from);
-        for (i, axis) in axes.enumerate() {
-            if polar_pair && i < 2 {
-                continue;
+        let polar_pair = CrsClaims::south_meridian_pair(axes.clone().map(|axis| {
+            if !implicit_meridians {
+                axis.find_child(&["MERIDIAN"])?;
             }
+            axis.axis_direction().ok()
+        }));
+        for (i, axis) in axes.enumerate() {
             claims.validate_axis_direction(
                 projection,
                 method_epsg,
                 i,
                 axis.axis_direction()?,
-                axis.find_child(&["MERIDIAN"]).is_some(),
+                polar_pair,
             )?;
         }
         Ok(())
