@@ -1,0 +1,16 @@
+[package]
+name = "pure-proj-footprint"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: keeps the size probe out of the library build.
+[workspace]
+
+[dependencies]
+pure-proj = { path = "../../.." }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
