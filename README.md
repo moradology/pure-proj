@@ -123,6 +123,20 @@ outside what was measured, and `pure-proj` supports only Helmert shifts (see
 [Limitations](#limitations)). Figures come from one machine with background load; see
 [`benchmarks/proj-compare`](benchmarks/proj-compare) to reproduce them.
 
+### Size and EPSG coverage
+
+`pure-proj` adds about 0.5 MiB to a stripped release binary, EPSG tables included. A pyproj wheel
+ships about 16.4 MiB for PROJ: 9.8 MiB of `proj.db`, 4.4 MiB of `libproj` and 2.2 MiB of libtiff
+and its codecs, with SQLite and libcurl taken from the OS. In exchange, `pure-proj` resolves
+3,960 of the 5,346 current EPSG projected CRSs (74%) and 299 of the 611 latitude/longitude CRSs.
+It has no 3D, geocentric, vertical or compound CRSs.
+
+![pure-proj vs PROJ: size on disk, and EPSG codes resolved by CRS kind and by projection formula](https://raw.githubusercontent.com/moradology/pure-proj/main/benchmarks/footprint.png)
+
+Coverage is counted against the same `proj.db` the tables are generated from (see
+[EPSG data version](#epsg-data-version)). See [`benchmarks/footprint`](benchmarks/footprint) to
+reproduce the figure.
+
 ## Features
 
 - **EPSG table:** 3,247 projected codes, 842 extended projected codes (datum-shifted), 70 shifted geographic codes, and 229 WGS84-like geographic codes. CI tests every projected entry in the core table against PROJ reference coordinates (`tests/data/*.csv`) to within 1 mm.

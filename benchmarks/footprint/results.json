@@ -1,0 +1,221 @@
+{
+ "target": "Darwin arm64",
+ "proj_version": "9.8.1",
+ "epsg_version": "v12.029",
+ "bytes": {
+  "pure_proj": 513040,
+  "proj": {
+   "proj.db": 10223616,
+   "libjpeg": 458672,
+   "liblzma": 185536,
+   "libproj": 4642368,
+   "libsharpyuv": 69872,
+   "libtiff": 547040,
+   "libwebp": 354320,
+   "libzstd": 670240
+  }
+ },
+ "pure_proj_epsg_codes": 4429,
+ "pure_proj_deprecated_codes_accepted": 169,
+ "proj_crs_all_authorities": 13775,
+ "epsg_current_by_kind": {
+  "projected": {
+   "proj": 5346,
+   "pure_proj": 3960
+  },
+  "geographic 2D": {
+   "proj": 611,
+   "pure_proj": 299
+  },
+  "geographic 3D": {
+   "proj": 241,
+   "pure_proj": 1
+  },
+  "geocentric": {
+   "proj": 228,
+   "pure_proj": 0
+  },
+  "vertical": {
+   "proj": 298,
+   "pure_proj": 0
+  },
+  "compound": {
+   "proj": 460,
+   "pure_proj": 0
+  }
+ },
+ "epsg_projected_by_method": {
+  "Transverse Mercator": {
+   "proj": 3828,
+   "pure_proj": 2758
+  },
+  "Lambert Conic Conformal (2SP)": {
+   "proj": 955,
+   "pure_proj": 868
+  },
+  "Lambert Conic Conformal (1SP)": {
+   "proj": 240,
+   "pure_proj": 190
+  },
+  "Albers Equal Area": {
+   "proj": 40,
+   "pure_proj": 37
+  },
+  "Colombia Urban": {
+   "proj": 32,
+   "pure_proj": 0
+  },
+  "Cassini-Soldner": {
+   "proj": 30,
+   "pure_proj": 0
+  },
+  "Transverse Mercator (South Orientated)": {
+   "proj": 28,
+   "pure_proj": 0
+  },
+  "Polar Stereographic (variant B)": {
+   "proj": 28,
+   "pure_proj": 26
+  },
+  "Hotine Oblique Mercator (variant A)": {
+   "proj": 22,
+   "pure_proj": 19
+  },
+  "Lambert Azimuthal Equal Area": {
+   "proj": 21,
+   "pure_proj": 21
+  },
+  "Oblique Stereographic": {
+   "proj": 19,
+   "pure_proj": 7
+  },
+  "Lambert Conic Conformal (West Orientated)": {
+   "proj": 15,
+   "pure_proj": 0
+  },
+  "Hotine Oblique Mercator (variant B)": {
+   "proj": 12,
+   "pure_proj": 6
+  },
+  "Polar Stereographic (variant A)": {
+   "proj": 10,
+   "pure_proj": 10
+  },
+  "Mercator (variant A)": {
+   "proj": 8,
+   "pure_proj": 2
+  },
+  "Azimuthal Equidistant": {
+   "proj": 7,
+   "pure_proj": 0
+  },
+  "Lambert Conic Conformal (1SP variant B)": {
+   "proj": 4,
+   "pure_proj": 0
+  },
+  "American Polyconic": {
+   "proj": 4,
+   "pure_proj": 0
+  },
+  "Mercator (variant B)": {
+   "proj": 3,
+   "pure_proj": 2
+  },
+  "Lambert Conic Conformal (2SP Michigan)": {
+   "proj": 3,
+   "pure_proj": 0
+  },
+  "Lambert Azimuthal Equal Area (Spherical)": {
+   "proj": 3,
+   "pure_proj": 2
+  },
+  "Krovak (North Orientated)": {
+   "proj": 3,
+   "pure_proj": 2
+  },
+  "Krovak": {
+   "proj": 3,
+   "pure_proj": 2
+  },
+  "Equal Earth": {
+   "proj": 3,
+   "pure_proj": 3
+  },
+  "Transverse Mercator Zoned Grid System": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Polar Stereographic (variant C)": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Laborde Oblique Mercator": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Krovak Modified (North Orientated)": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Krovak Modified": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Bonne (South Orientated)": {
+   "proj": 2,
+   "pure_proj": 0
+  },
+  "Tunisia Mining Grid": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Transverse Mercator 3D": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Popular Visualisation Pseudo Mercator": {
+   "proj": 1,
+   "pure_proj": 1
+  },
+  "New Zealand Map Grid": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Modified Azimuthal Equidistant": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Local Orthographic": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Lambert Cylindrical Equal Area (Spherical)": {
+   "proj": 1,
+   "pure_proj": 1
+  },
+  "Lambert Cylindrical Equal Area": {
+   "proj": 1,
+   "pure_proj": 1
+  },
+  "Lambert Conic Near-Conformal": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Lambert Conic Conformal (2SP Belgium)": {
+   "proj": 1,
+   "pure_proj": 1
+  },
+  "Hyperbolic Cassini-Soldner": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Guam Projection": {
+   "proj": 1,
+   "pure_proj": 0
+  },
+  "Equidistant Cylindrical": {
+   "proj": 1,
+   "pure_proj": 1
+  }
+ }
+}
