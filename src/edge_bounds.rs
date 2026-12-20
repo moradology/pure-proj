@@ -1,4 +1,14 @@
 //! Raster edge-walk bounding-box accumulation: [`EdgeBoundsAcc`] and [`walk_edge_bounds`].
+//!
+//! These walk the edges of a pixel grid through any `(col, row) -> Option<(x, y)>` closure,
+//! such as a raster's affine geotransform followed by [`CrsModel::to_lonlat_deg_raw`], or an
+//! [RPC model](crate::sensor::RpcModel). Besides the bounds they report whether every sample
+//! projected (`all_ok`) and whether the walk jumped across a seam (`crosses_seam`), so the
+//! caller can choose a fallback. For a box in one CRS transformed into another,
+//! [`Transformer::bounds`] also samples the interior, footprint boundaries and poles.
+//!
+//! [`CrsModel::to_lonlat_deg_raw`]: crate::CrsModel::to_lonlat_deg_raw
+//! [`Transformer::bounds`]: crate::Transformer::bounds
 
 use crate::{GeoBounds, LonSpan, wrap_degrees};
 
@@ -18,19 +28,19 @@ pub(crate) trait PolylineBoundsAcc {
 /// along any edge jumped by more than `jump_threshold` in `x` (`crosses_seam`, e.g. `180.0`
 /// for geographic degrees or `ORIGIN_SHIFT` for Web Mercator metres).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct EdgeBoundsAcc {
+pub struct EdgeBoundsAcc {
     /// Minimum accumulated `x` (`+inf` until a finite point is pushed).
-    pub(crate) min_x: f64,
+    pub min_x: f64,
     /// Minimum accumulated `y` (`+inf` until a finite point is pushed).
-    pub(crate) min_y: f64,
+    pub min_y: f64,
     /// Maximum accumulated `x` (`-inf` until a finite point is pushed).
-    pub(crate) max_x: f64,
+    pub max_x: f64,
     /// Maximum accumulated `y` (`-inf` until a finite point is pushed).
-    pub(crate) max_y: f64,
+    pub max_y: f64,
     /// `true` while every pushed point was `Some` with finite coordinates.
-    pub(crate) all_ok: bool,
+    pub all_ok: bool,
     /// `true` once consecutive finite edge samples jumped in `x` by more than the jump threshold.
-    pub(crate) crosses_seam: bool,
+    pub crosses_seam: bool,
     jump_threshold: f64,
 }
 
@@ -38,7 +48,7 @@ impl EdgeBoundsAcc {
     /// Create an empty accumulator. `jump_threshold` is the `x` distance (in target CRS units)
     /// between consecutive edge samples above which `crosses_seam` is set.
     #[inline]
-    pub(crate) fn new(jump_threshold: f64) -> Self {
+    pub fn new(jump_threshold: f64) -> Self {
         Self {
             min_x: f64::INFINITY,
             min_y: f64::INFINITY,
@@ -52,7 +62,7 @@ impl EdgeBoundsAcc {
 
     /// Returns `true` when all four accumulated bounds are finite (at least one finite point was pushed).
     #[inline]
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.min_x.is_finite()
             && self.min_y.is_finite()
             && self.max_x.is_finite()
@@ -61,13 +71,13 @@ impl EdgeBoundsAcc {
 
     /// Accumulated bounds as `[min_x, min_y, max_x, max_y]` in target CRS units.
     #[inline]
-    pub(crate) fn bounds(&self) -> [f64; 4] {
+    pub fn bounds(&self) -> [f64; 4] {
         [self.min_x, self.min_y, self.max_x, self.max_y]
     }
 
     /// Accumulate a single projected point without seam-jump tracking.
     #[inline]
-    pub(crate) fn push_point(&mut self, pt: Option<(f64, f64)>) {
+    pub fn push_point(&mut self, pt: Option<(f64, f64)>) {
         if let Some((x, y)) = pt
             && x.is_finite()
             && y.is_finite()
@@ -85,7 +95,7 @@ impl EdgeBoundsAcc {
     /// sequence and flagging `crosses_seam` whenever consecutive finite `x` samples jump by more
     /// than `jump_threshold`.
     #[inline]
-    pub(crate) fn walk_polyline<I, F>(&mut self, pts: I, mut project: F)
+    pub fn walk_polyline<I, F>(&mut self, pts: I, mut project: F)
     where
         I: IntoIterator<Item = (f64, f64)>,
         F: FnMut(f64, f64) -> Option<(f64, f64)>,
@@ -114,7 +124,7 @@ impl EdgeBoundsAcc {
 
     /// Walk all four edges of `[0..width] × [0..height]` with `steps` segments per edge
     /// (clamped to at least 1 segment so all four corners are always sampled).
-    pub(crate) fn walk_edges<F>(&mut self, width: f64, height: f64, steps: usize, mut project: F)
+    pub fn walk_edges<F>(&mut self, width: f64, height: f64, steps: usize, mut project: F)
     where
         F: FnMut(f64, f64) -> Option<(f64, f64)>,
     {
@@ -139,7 +149,27 @@ impl EdgeBoundsAcc {
 
 /// Walk all four edges of a `[0..width] × [0..height]` raster with `steps` segments per edge,
 /// projecting each sample via `project` and flagging `x` jumps exceeding `jump_threshold`.
-pub(crate) fn walk_edge_bounds<F>(
+///
+/// # Examples
+///
+/// A raster whose west edge sits at 170°E and which spans 20° of longitude, with
+/// longitudes wrapped into `[-180, 180]`:
+///
+/// ```
+/// use pure_proj::edge_bounds::walk_edge_bounds;
+///
+/// let pixel_to_lonlat = |col: f64, row: f64| {
+///     let lon = 170.0 + 0.25 * col;
+///     let lat = 45.0 - 0.25 * row;
+///     Some((if lon > 180.0 { lon - 360.0 } else { lon }, lat))
+/// };
+/// let acc = walk_edge_bounds(80.0, 40.0, 16, 180.0, pixel_to_lonlat);
+/// assert!(acc.all_ok && acc.is_valid());
+/// // The walk stepped from 180° to -178.75°, so the planar bounds are not the footprint.
+/// assert!(acc.crosses_seam);
+/// assert_eq!(acc.bounds(), [-178.75, 35.0, 180.0, 45.0]);
+/// ```
+pub fn walk_edge_bounds<F>(
     width: f64,
     height: f64,
     steps: usize,
