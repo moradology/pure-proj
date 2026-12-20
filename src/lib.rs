@@ -31,7 +31,7 @@
 //! | Resolve an EPSG code, URI, PROJ string, or WKT | [`CrsModel::from_epsg`], [`CrsModel::from_user_str`], [`CrsModel::from_wkt`], [`epsg_codes`] |
 //! | Transform points and boxes between CRSs | [`CrsModel::transformer_to`], [`Transformer`] |
 //! | Inspect a CRS | [`CrsModel::projection`], [`CrsModel::datum_bridge`], [`CrsModel::epsg`] |
-//! | Raster footprints and longitude wrapping | [`CrsModel::wgs84_bounds`], [`GeoBounds`], [`LonDomain`] |
+//! | Raster footprints and longitude wrapping | [`CrsModel::wgs84_bounds`], [`GeoBounds`], [`LonDomain`], [`edge_bounds`] |
 //! | Validate declared WKT/PROJJSON parameters | [`wkt::DeclaredCrs`] |
 //! | Projection parameter structs | [`projections`] |
 //! | Datum shift and geoid grids | [`grids`] |
@@ -60,7 +60,7 @@ mod affine;
 mod claims;
 mod crs;
 mod datum;
-pub(crate) mod edge_bounds;
+pub mod edge_bounds;
 mod ellipsoid;
 mod epsg;
 mod epsg_def;
