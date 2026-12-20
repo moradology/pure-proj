@@ -1089,7 +1089,9 @@ impl CrsModel {
     /// [`Self::transformer_to`] / [`Transformer::point`] does **not** clamp and projects the full
     /// open interval `(-90°, +90°)` (returning [`TransformError::OutsideDestinationDomain`] at
     /// `±90°`).
-    #[inline(always)]
+    // On wasm32 every caller shares one out-of-line copy, which keeps binaries small; the
+    // projection kernels are already out of line there. Native inlining is unchanged.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub fn from_lonlat_deg_raw(&self, lon_deg: f64, lat_deg: f64) -> (f64, f64) {
         match &self.datum {
             DatumBridge::Wgs84 => self.proj.forward_deg(lon_deg, lat_deg),
@@ -1102,7 +1104,9 @@ impl CrsModel {
 
     /// Raw inverse map from this CRS's `(x, y)` to WGS84 `(lon_deg, lat_deg)`, with longitude
     /// normalised into `[-180, 180]`. Failures come back as NaN.
-    #[inline]
+    // Not `#[inline]` on wasm32: each calling crate would get its own copy of the whole
+    // inverse projection dispatch. Native inlining is unchanged.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn to_lonlat_deg_raw(&self, x: f64, y: f64) -> (f64, f64) {
         let (lon, lat) = self.proj.inverse_deg(x, y);
         let (lon, lat) = match &self.datum {
